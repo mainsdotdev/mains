@@ -1,11 +1,19 @@
 import { openUserDecisions } from "./user-decision-runtime";
+import { runSessionRegistry } from "./run-session-registry";
+import type { RunTarget } from "@mains/contracts/runs";
 import type { PlanDecisionPayload } from "@mains/contracts/plan-decision";
 import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
 import { ok } from "@mains/contracts/service-response";
 import type { IpcInvokeContext } from "../../ipc-kit/handler-registry";
 import { runsService } from "./runs.service";
+import { mobileHandoffTargets } from "./run-handoff";
+import { createHistorySync } from "./run-history-sync";
+import { runShareService } from "./run-share.service";
+import type { ConversationShareTarget, CreateConversationSharePayload } from "@mains/contracts/conversation-share";
 import { chatSectionsService } from "./chat-sections.service";
+import { ACCOUNT_ID } from "../account/account.constants";
+import type { MobileCodeChatsQuery } from "@mains/contracts/chat-sections";
 import { runForPairedDevice } from "./runs.device-projection";
 import { runQueueProjections } from "./run-queue-projection";
 import type { PublishRunQueuePayload } from "@mains/contracts/run-queue-projection";
@@ -26,13 +34,10 @@ import type {
   MoveRunToCollectionPayload,
   SetRunPinnedPayload,
 } from "./runs.dto";
-import {
-  handleToolApprovalResponse,
-  listPendingApprovals,
-} from "./user-input-broker";
+import { handleToolApprovalResponse } from "./user-input-broker";
 import { CHANNELS } from "@mains/contracts/channels";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
-import type { StartRunHandoffPayload } from "@mains/contracts/run-handoff";
+import type { HandoffInPlacePayload, StartRunHandoffPayload } from "@mains/contracts/run-handoff";
 import type { ListRunOutputsPayload, ReadRunOutputPayload, ReadRunAttachmentPayload } from "@mains/contracts/run-outputs";
 import type { AnswerAsyncQuestionsPayload, DismissAsyncQuestionsPayload } from "@mains/contracts/async-questions";
 import type { CreateRealtimeConversationPayload, RunRealtimeStartPayload, RunRealtimeStopPayload } from "@mains/contracts/realtime";
@@ -46,6 +51,7 @@ import type {
   ReadRunTextFilePayload,
   RunSteerPayload,
   RunInputStatusPayload,
+  RunCompactContextPayload,
 } from "@mains/contracts/runs";
 
 // ─────────────────────────────────────────────────────────────
@@ -54,6 +60,7 @@ import type {
 // IPC Handlers
 // ─────────────────────────────────────────────────────────────
 export function registerRunsIpc(): void {
+  runSessionRegistry.open();
   runQueueProjections.clear();
   ipcMain.handle(CHANNELS.runs.publishQueue, handle(async (payload: PublishRunQueuePayload) => {
     if (!await runsService.getRunById(payload?.runId)) throw new Error("Run not found");
@@ -65,10 +72,22 @@ export function registerRunsIpc(): void {
     return { queues: runQueueProjections.read(runId) };
   }));
   openUserDecisions();
-  const getHistory = handle((payload: ReadRunHistoryPayload, hiddenProviderId?: string) => runsService.getHistoryPage(payload, hiddenProviderId));
+  const syncHistory = createHistorySync();
+  const getHistory = handle(async (payload: ReadRunHistoryPayload, ctx: IpcInvokeContext) => {
+    const page = await runsService.getHistoryPage(payload, ctx.hiddenProviderId);
+    return syncHistory(ctx, payload, page);
+  });
   ipcMain.handle(CHANNELS.runs.getHistory, (ctx: IpcInvokeContext, payload: ReadRunHistoryPayload) =>
-    getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload, ctx?.hiddenProviderId));
+    getHistory(ctx, ctx?.deviceId ? { ...payload, profile: "mobile" } : payload, ctx ?? {}));
   ipcMain.handle(CHANNELS.runs.readHistoryContent, handle((payload: ReadRunHistoryContentPayload) => runsService.readHistoryContent(payload)));
+  ipcMain.handle(CHANNELS.runs.getShare, (ctx: IpcInvokeContext, runId: string, includeFiles?: boolean, includeMedia?: boolean) =>
+    handle(() => runShareService.read(
+      runId, ctx?.hiddenProviderId, includeFiles === true ? runsService.getOutputArtifacts : undefined, includeMedia === true,
+    ))(ctx));
+  ipcMain.handle(CHANNELS.runs.createShare, (ctx: IpcInvokeContext, payload: CreateConversationSharePayload) =>
+    handle(() => runShareService.create(payload, ctx?.hiddenProviderId, runsService.getOutputArtifacts))(ctx));
+  ipcMain.handle(CHANNELS.runs.revokeShare, (ctx: IpcInvokeContext, payload: ConversationShareTarget) =>
+    handle(() => runShareService.revoke(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.listOutputs, handle((payload: ListRunOutputsPayload) => runsService.listOutputs(payload)));
   ipcMain.handle(CHANNELS.runs.readOutputFile, handle((payload: ReadRunOutputPayload) => runsService.readOutputFile(payload)));
   ipcMain.handle(CHANNELS.runs.createRealtimeConversation, handle((payload: CreateRealtimeConversationPayload) => runsService.createRealtimeConversation(payload)));
@@ -114,13 +133,25 @@ export function registerRunsIpc(): void {
   ipcMain.handle(
     CHANNELS.runs.listRecent,
     (ctx: IpcInvokeContext, options: RunExperienceOptions) => handle(() =>
-      ctx?.hiddenProviderId && options?.providerId === ctx.hiddenProviderId ? [] : runsService.listRecentRuns(options),
+      runsService.listRecentRuns(options, ctx?.hiddenProviderId),
     )(ctx),
   );
   ipcMain.handle(CHANNELS.runs.listPinned,
-    handle(async () => (await runsService.listPinnedChats()).map(runForPairedDevice)));
-  ipcMain.handle(CHANNELS.runs.listChatSections, handle(chatSectionsService.list));
-  ipcMain.handle(CHANNELS.runs.listChatSectionChats, handle(chatSectionsService.listChats));
+    (ctx: IpcInvokeContext, includeCode?: boolean) =>
+      handle(async () => (await runsService.listPinnedChats(includeCode === true, ctx?.hiddenProviderId)).map(runForPairedDevice))(ctx));
+  ipcMain.handle(CHANNELS.runs.listChatSections, (ctx: IpcInvokeContext, accountId: string) =>
+    handle(() => {
+      if (ctx?.deviceId && accountId !== ACCOUNT_ID) throw new Error("Invalid account");
+      return chatSectionsService.list(accountId);
+    })(ctx));
+  ipcMain.handle(CHANNELS.runs.listMobileCodeChats, (ctx: IpcInvokeContext, input: MobileCodeChatsQuery) =>
+    handle(() => {
+      const page = chatSectionsService.listMobileChats(input, ctx?.hiddenProviderId);
+      return { ...page, chats: page.chats.map(runForPairedDevice) };
+    })(ctx));
+  ipcMain.handle(CHANNELS.runs.listChatSectionChats,
+    (ctx: IpcInvokeContext, input: Parameters<typeof chatSectionsService.listChats>[0]) =>
+      handle(() => chatSectionsService.listChats(input, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.createChatSection, handle(chatSectionsService.create));
   ipcMain.handle(CHANNELS.runs.renameChatSection, handle(chatSectionsService.rename));
   ipcMain.handle(CHANNELS.runs.deleteChatSection, handle(chatSectionsService.delete));
@@ -161,9 +192,8 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.updateConversationSettings,
-    handle((id: string, settings: ConversationSettings) =>
-      runsService.updateConversationSettings(id, settings),
-    ),
+    (ctx: IpcInvokeContext, id: string, settings: ConversationSettings, expectedTarget?: RunTarget) =>
+      handle(() => runsService.updateConversationSettings(id, settings, expectedTarget, ctx?.hiddenProviderId))(ctx),
   );
 
   const moveToCollection = handle((payload: MoveRunToCollectionPayload) => runsService.moveRunToCollection(payload));
@@ -178,7 +208,7 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(CHANNELS.runs.setPinned, (ctx: IpcInvokeContext, payload: SetRunPinnedPayload) =>
     handle(async () => {
-      const run = await runsService.setRunPinned(payload, !!ctx?.deviceId);
+      const run = await runsService.setRunPinned(payload, !!ctx?.deviceId, ctx?.hiddenProviderId);
       return ctx?.deviceId ? runForPairedDevice(run) : run;
     })(ctx));
 
@@ -228,7 +258,7 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.execute,
-    (ctx: IpcInvokeContext, payload: StartRunPayload) => handle(() => runsService.executeRun(payload, ctx?.hiddenProviderId))(ctx),
+    (ctx: IpcInvokeContext, payload: StartRunPayload) => handle(() => runsService.executeRun(payload, ctx?.hiddenProviderId, "interactive"))(ctx),
   );
 
   ipcMain.handle(
@@ -238,7 +268,7 @@ export function registerRunsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.runs.continue,
-    (ctx: IpcInvokeContext, payload: ContinueRunPayload) => handle(() => runsService.continueRun(payload, ctx?.hiddenProviderId))(ctx),
+    (ctx: IpcInvokeContext, payload: ContinueRunPayload) => handle(() => runsService.continueRun(payload, ctx?.hiddenProviderId, "interactive", !!ctx?.deviceId))(ctx),
   );
 
   ipcMain.handle(
@@ -246,10 +276,19 @@ export function registerRunsIpc(): void {
     (ctx: IpcInvokeContext, payload: ForkRunPayload) => handle(() => runsService.forkRun(payload, ctx?.hiddenProviderId))(ctx),
   );
   ipcMain.handle(CHANNELS.runs.previewHandoff, handle((runId: string) => runsService.previewHandoff(runId)));
+  ipcMain.handle(CHANNELS.runs.mobileHandoffTargets,
+    (ctx: IpcInvokeContext, runId: string) => handle(() => mobileHandoffTargets(runId, ctx?.hiddenProviderId))(ctx));
+  ipcMain.handle(CHANNELS.runs.handoffInPlace,
+    (ctx: IpcInvokeContext, payload: HandoffInPlacePayload) => handle(async () => {
+      const updated = await runsService.handoffInPlace(payload, ctx?.hiddenProviderId, !!ctx?.deviceId);
+      return ctx?.deviceId ? runForPairedDevice(updated) : updated;
+    })(ctx));
   ipcMain.handle(CHANNELS.runs.startHandoff, handle((payload: StartRunHandoffPayload) => runsService.startHandoff(payload)));
 
   ipcMain.handle(CHANNELS.runs.steer, (ctx: IpcInvokeContext, payload: RunSteerPayload) =>
     handle(() => runsService.steerRun(payload, ctx?.hiddenProviderId))(ctx));
+  ipcMain.handle(CHANNELS.runs.compactContext, (ctx: IpcInvokeContext, payload: RunCompactContextPayload) =>
+    handle(() => runsService.compactContext(payload, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.inputStatus, handle((payload: RunInputStatusPayload) => runsService.getInputStatus(payload)));
   ipcMain.handle(CHANNELS.runs.getFollowUpSuggestion, handle((runId: string, turnId: number) => runsService.getFollowUpSuggestion(runId, turnId)));
   ipcMain.handle(CHANNELS.runs.decidePlan, handle((payload: PlanDecisionPayload) => runsService.decidePlan(payload)));
@@ -359,7 +398,7 @@ export function registerRunsIpc(): void {
   // after the push went out, or is reopening on a notification.
   ipcMain.handle(
     CHANNELS.runs.listPendingApprovals,
-    handle((runId?: string) => listPendingApprovals(runId)),
+    (ctx: IpcInvokeContext, runId?: string) => handle(() => runsService.pendingApprovals(runId, ctx?.hiddenProviderId))(ctx),
   );
 }
 
@@ -368,6 +407,7 @@ export function unregisterRunsIpc(): void {
   ipcMain.removeHandler(CHANNELS.runs.publishQueue);
   ipcMain.removeHandler(CHANNELS.runs.getQueue);
   ipcMain.removeHandler(CHANNELS.runs.steer);
+  ipcMain.removeHandler(CHANNELS.runs.compactContext);
   ipcMain.removeHandler(CHANNELS.runs.inputStatus);
   ipcMain.removeHandler(CHANNELS.runs.getFollowUpSuggestion);
   ipcMain.removeHandler(CHANNELS.runs.decidePlan);
@@ -385,6 +425,7 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.listRecent,
     CHANNELS.runs.listPinned,
     CHANNELS.runs.listChatSections,
+    CHANNELS.runs.listMobileCodeChats,
     CHANNELS.runs.listChatSectionChats,
     CHANNELS.runs.createChatSection,
     CHANNELS.runs.renameChatSection,
@@ -410,6 +451,9 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.getDetails,
     CHANNELS.runs.getHistory,
     CHANNELS.runs.readHistoryContent,
+    CHANNELS.runs.getShare,
+    CHANNELS.runs.createShare,
+    CHANNELS.runs.revokeShare,
     CHANNELS.runs.execute,
     CHANNELS.runs.abort,
     CHANNELS.runs.continue,
@@ -417,8 +461,10 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.createRealtimeConversation,
     CHANNELS.runs.stopRealtime,
     CHANNELS.runs.fork,
+    CHANNELS.runs.mobileHandoffTargets,
     CHANNELS.runs.previewHandoff,
     CHANNELS.runs.startHandoff,
+    CHANNELS.runs.handoffInPlace,
     CHANNELS.runs.executeReview,
     CHANNELS.runs.canResume,
     CHANNELS.runs.deleteSession,

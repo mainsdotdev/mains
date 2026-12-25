@@ -1,7 +1,8 @@
 import type { Assistant } from "@mains/contracts/assistants";
 import { runHandoffSourceId } from "@mains/contracts/run-handoff";
 import type { PlanDecisionResult } from "@mains/contracts/plan-decision";
-import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useEffect } from "react";
+import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useContext, useEffect } from "react";
+import { OpenWorkspaceEditorPaneContext } from "@/components/layout/split/context";
 import {
   ToolCallGroup,
   InfoGroup,
@@ -13,16 +14,16 @@ import {
 } from "./tools/tool-call-group";
 import { ToolCallItem } from "./tools/tool-call-item";
 import { ContextCompactionActivity, ContextCompactionSeparator } from "./context-compaction-separator";
+import { ModelChangeNotice } from "./model-change-notice";
 import { PlanDisplay } from "./tools/plan-display";
 import { demoteStaleRunningTools } from "./tools/_shared";
 import { EditorContent } from "./editor-content";
 import { IssueTabContent } from "./issue-tab-content";
-import { SignalTabContent } from "./signal-tab-content";
-import { NoteTabContent } from "./note-tab-content";
 import { TurnRail } from "./turn-rail";
 import type { TranscriptHistory } from "../hooks/use-run-history";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { useTranscriptScroll } from "../hooks/use-transcript-scroll";
+import { useRunActivity } from "../hooks/use-run-activity";
 import { RealtimeVoiceBar } from "./realtime-voice-bar";
 import { projectVoiceTranscriptEvents } from "../lib/voice-transcript-view";
 import { assistantTranscriptGroups, isAssistantReplyStreaming } from "../lib/assistant-transcript-view";
@@ -33,39 +34,37 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import type { Run, RunEvent, Workspace } from "../types";
 import type {
   IssueWithEntity,
-  SignalWithEntity,
   RunTurn,
-  ModelInfo,
   ModelUsageEntry,
 } from "@/lib/redux/api";
 import {
   buildTurnRenderRows,
   matchTurnsToGroups,
-  matchModelChangesToPromptGroups,
+  matchPromptTurns,
   isUserPromptGroup,
   hasLatestAssistantReply,
   lastPromptSuggestionIndex,
   type SessionInfo,
 } from "../lib/transcript-rows";
+import type { ForkTarget } from "../lib/fork-conversation";
 
 const EMPTY_TURNS: RunTurn[] = [];
-import { isIssueTab, getIssueEntityId, isSignalTab, getSignalEntityId, isNoteTab, getNoteId, isNewRunTab } from "../lib/repo-utils";
+import { isIssueTab, getIssueEntityId, isNewRunTab } from "../lib/repo-utils";
 import { AsciiLoader } from "./ascii-loader";
 import { selectActiveTool } from "../lib/select-active-tool";
 import { selectActiveCompaction } from "../lib/select-active-compaction";
 import { ProviderAuthNotice } from "./provider-auth-notice";
 import { classifyRunErrorKind } from "../../../../shared/run-errors";
-import { ArrowUp, Brain, BrowserCursor, ChevronDown } from "@/components/ui/icons";
+import { ArrowUp, BrowserCursor, ChevronDown } from "@/components/ui/icons";
 import {
   useGetAppSettingsQuery,
   useGetProviderAccountInfoQuery,
   useGetProviderModelsQuery,
 } from "@/lib/redux/api";
-import { getProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, getProviderVariantById } from "@/lib/provider-variants";
 import { isDocumentRenderImage } from "@/lib/document-viewer";
 import { dedupeGeneratedImageCopies } from "../lib/dedupe-generated-images";
-import { resolveModelDisplayName } from "@/lib/model-display";
-import { Button, Text, Tooltip } from "@/components/ui";
+import { Button, Text, Tooltip, toast } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
 import { ResponseFooter } from "./response-footer";
 import { RunHandoffSource } from "./run-handoff-source";
@@ -181,61 +180,6 @@ function UsageTooltipContent({ turn }: { turn: RunTurn }) {
   );
 }
 
-function ModelChangeNotice({
-  fromModel,
-  toModel,
-  variant,
-  models,
-}: {
-  fromModel: string;
-  toModel: string;
-  variant: NonNullable<WorkspaceEventsProps["variant"]>;
-  models: ModelInfo[];
-}) {
-  const fromLabel = resolveModelDisplayName(fromModel, models, variant);
-  const toLabel = resolveModelDisplayName(toModel, models, variant);
-
-  return (
-    <div
-      role="note"
-      aria-label={`Model changed from ${fromLabel} to ${toLabel}`}
-      className="flex items-center gap-3 py-1"
-    >
-      <div className="min-w-6 flex-1 border-t border-dashed border-primary-300/80 dark:border-primary-800" />
-      <Text
-        as="div"
-        size="s"
-        tone="faint"
-        className="flex shrink-0 items-center gap-1.5"
-      >
-        <Brain className="size-4 shrink-0" aria-hidden />
-        <span>
-          Model changed from {fromLabel} to {toLabel}.
-        </span>
-        <Tooltip
-          position="top-left"
-          className="max-w-72 whitespace-normal px-3 py-2 text-center"
-          content={
-            <span>
-              A different model may interpret the conversation differently.
-              <br />
-              Earlier context may be condensed to fit the new model.
-            </span>
-          }
-        >
-          <Button
-            aria-label="About changing models"
-            className="flex size-4 shrink-0 items-center justify-center rounded-full border border-current text-[10px] font-semibold leading-none opacity-90 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none"
-          >
-            i
-          </Button>
-        </Tooltip>
-      </Text>
-      <div className="min-w-6 flex-1 border-t border-dashed border-primary-300/80 dark:border-primary-800" />
-    </div>
-  );
-}
-
 /** Session time bar with dot separator, copy button, fork button, and usage tooltip */
 function SessionTimeBar({
   info,
@@ -243,23 +187,15 @@ function SessionTimeBar({
   revealOnHover = false,
 }: {
   info: SessionInfo;
-  onFork?: (responseContent: string) => void;
+  onFork?: () => void;
   revealOnHover?: boolean;
 }) {
-  const handleFork = useCallback(() => {
-    if (onFork) {
-      onFork(info.responseContent);
-    }
-  }, [onFork, info.responseContent]);
-
-  if (info.elapsed <= 0) return null;
-
   const turn = info.turn;
   const hasUsage = turn && (turn.inputTokens || turn.outputTokens || turn.cacheReadTokens || turn.cacheWriteTokens || turn.costMicros);
 
   return (
-    <ResponseFooter content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork ? handleFork : undefined}
-      duration={hasUsage ? (
+    <ResponseFooter content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork}
+      duration={info.elapsed <= 0 ? undefined : hasUsage ? (
         <Tooltip
           content={<UsageTooltipContent turn={turn} />}
           position="top-right"
@@ -359,7 +295,7 @@ function AgentTurnMessagesAccordion({
             >
               <span className="min-w-0 wrap-break-word">{label}</span>
               <ArrowUp
-                className={`size-3.5 shrink-0 opacity-70 transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-90"}`}
+                className={`size-3.5 shrink-0 translate-y-px opacity-70 transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-90"}`}
               />
             </Button>
           </div>
@@ -413,10 +349,9 @@ interface WorkspaceEventsProps {
   currentWorkspace: Workspace | null;
   eventsEndRef: RefObject<HTMLDivElement>;
   issueTabs: IssueWithEntity[];
-  signalTabs?: SignalWithEntity[];
   turns?: RunTurn[];
   variant?: ProviderVariant;
-  onForkRun?: (sourceRunId: string, message: string) => Promise<string | null>;
+  onForkRun?: (sourceRunId: string, target?: ForkTarget) => Promise<string | null>;
   onSuggestionSelect?: (suggestion: string) => void;
   onFollowUpAnchorChange?: (anchor: FollowUpAnchor | null) => void;
   onApplyPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
@@ -440,9 +375,8 @@ export function WorkspaceEvents({
   isSubmitting = false,
   eventsEndRef,
   issueTabs,
-  signalTabs = [],
   turns = EMPTY_TURNS,
-  variant = "copilot",
+  variant = "claude",
   onForkRun,
   onSuggestionSelect,
   onFollowUpAnchorChange,
@@ -453,21 +387,16 @@ export function WorkspaceEvents({
   history,
 }: WorkspaceEventsProps) {
   const replica = useReplicaView();
+  const openFilePane = useContext(OpenWorkspaceEditorPaneContext);
   const descriptor = getProviderVariant(variant);
   const isEditorActive = activeTab === "editor" && !isSubmitting;
   const isIssueActive = isIssueTab(activeTab);
-  const isSignalActive = isSignalTab(activeTab);
-  const isNoteActive = isNoteTab(activeTab);
   const isNewRunActive = isNewRunTab(activeTab);
   const activeIssue = isIssueActive
     ? issueTabs.find((t) => t.issue.entityId === getIssueEntityId(activeTab))
     : null;
-  const activeSignal = isSignalActive
-    ? signalTabs.find((t) => t.signal.entityId === getSignalEntityId(activeTab))
-    : null;
-  const activeNoteId = isNoteActive ? getNoteId(activeTab) : null;
   const isRunTabActive =
-    !isEditorActive && !isIssueActive && !isSignalActive && !isNoteActive && (!isNewRunActive || isSubmitting);
+    !isEditorActive && !isIssueActive && (!isNewRunActive || isSubmitting);
 
   // Check if current run is still running
   const activeRun = runs.find((r) => r.id === activeTab);
@@ -475,27 +404,36 @@ export function WorkspaceEvents({
   const sourceRunId = runHandoffSourceId(activeRun?.configSnapshot);
   const [viewCache] = useState(createTranscriptViewCache);
   const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(activeTab) : null, [isRunTabActive, activeTab, viewCache]);
-  const { data: providerModels = [] } = useGetProviderModelsQuery(
-    activeRun?.providerId ?? "",
-    { skip: !!replica || !activeRun?.providerId },
+  const { data: providerModels = [], refetch: refetchModels, isFetching: isFetchingModels } = useGetProviderModelsQuery(
+    transcriptProviderId,
+    { skip: !!replica || !activeRun },
   );
 
-  // Being signed out entirely is already reported above the composer, with a
-  // recheck the run-anchored notice does not offer. The notice below is for the
-  // case that probe cannot see: a run that died on a refresh-token failure while
-  // the account still reads as signed in. Same query as the composer's, so RTK
-  // Query serves it from cache rather than probing twice.
-  const { data: providerAccountInfo } = useGetProviderAccountInfoQuery(
-    descriptor.providerId,
-    { refetchOnFocus: false, skip: !!replica },
-  );
+  // The composer handles signed-out accounts. A run can still fail with an
+  // expired token or invalid API key while the CLI reports an account.
+  const authProvider = getProviderVariantById(transcriptProviderId) ?? descriptor;
+  const {
+    currentData: providerAccountInfo,
+    refetch: refetchAccountInfo,
+    isFetching: isFetchingAccountInfo,
+  } = useGetProviderAccountInfoQuery(transcriptProviderId, { refetchOnFocus: false, skip: !!replica });
   const providerSignedOut =
     !!providerAccountInfo && providerAccountInfo.account === null;
   const activeRunFailedOnAuth =
     activeRun?.status === "failed" &&
     classifyRunErrorKind(activeRun.lastError) === "auth";
+  const recheckAuth = async () => {
+    const [account, models] = await Promise.all([refetchAccountInfo(), refetchModels()]);
+    if (account.isError || models.isError) {
+      toast.error(`Couldn’t check access to ${authProvider.label}. Try again.`);
+    } else if (account.data?.account) {
+      toast(`${authProvider.label} found your account. Resend your message to verify access.`);
+    }
+  };
   const isRunning =
     (isSubmitting || activeRun?.status === "running" || activeRun?.status === "queued") && (!replica || replica.online === true);
+  const activity = useRunActivity(activeRun?.providerId === "codex" && activeRun.status === "running" ? activeRun.id : null);
+  const sleeping = !hasPendingUserInput && activity.some((stream) => stream.kind === "sleep");
   const isRunCompleted =
     activeRun?.status === "succeeded" ||
     activeRun?.status === "failed" ||
@@ -568,12 +506,19 @@ export function WorkspaceEvents({
     () => matchTurnsToGroups(eventGroups, turns, activeRun?.startedAt, isRunCompleted, appearance === "assistant" ? "conversation" : "turns"),
     [eventGroups, turns, activeRun?.startedAt, isRunCompleted, appearance],
   );
-  const modelChanges = useMemo(
-    () => matchModelChangesToPromptGroups(eventGroups, turns),
-    [eventGroups, turns],
+  // The run can switch providers before its refreshed history arrives. Keep
+  // the fallback tied to the displayed turns until their provider stamps arrive.
+  const [historyProviders] = useState(() => new WeakMap<RunTurn[], string>());
+  const historyProviderId = historyProviders.get(turns) ?? activeRun?.providerId;
+  useEffect(() => {
+    if (turns.length && historyProviderId) historyProviders.set(turns, historyProviderId);
+  }, [historyProviders, turns, historyProviderId]);
+  const { promptProviders, modelChanges } = useMemo(
+    () => matchPromptTurns(eventGroups, turns, historyProviderId),
+    [eventGroups, turns, historyProviderId],
   );
 
-  // Last session time index — fork button only shown on the last one
+  // Providers without per-turn forks can only branch the latest session.
   const lastSessionIndex = useMemo(() => {
     let last = -1;
     for (const idx of sessionTimes.keys()) {
@@ -591,13 +536,8 @@ export function WorkspaceEvents({
       label: typeof event.metadata?.label === "string" ? event.metadata.label : undefined,
     })) ?? [], [lastSuggestionGroup]);
 
-  const handleFork = useCallback(
-    (_responseContent: string) => {
-      if (!activeRun || !onForkRun) return;
-      onForkRun(activeRun.id, "Continue from where this session left off.");
-    },
-    [activeRun, onForkRun],
-  );
+  const canFork = !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica &&
+    !activeRun?.configSnapshot?.handoffPending;
 
   const modeConfig = useModeConfig(mode);
   const showTurnChanges = modeConfig.showTurnChanges && !hideTurnChanges && appearance !== "assistant";
@@ -657,6 +597,13 @@ export function WorkspaceEvents({
       const firstEvent = group.events[0];
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
+      const artifactId = sessionBarForThis?.forkMessageArtifactId;
+      const target: ForkTarget | undefined = variant === "codex" ? sessionBarForThis?.forkTurnId
+        : variant === "claude" && artifactId ? { lastMessageArtifactId: artifactId } : undefined;
+      const forkHere = canFork && activeRun && !sessionBarForThis?.turn?.metadata?.handoffProviderId &&
+        (variant === "codex" || variant === "claude" ? !!target : index === lastSessionIndex && !history?.historical)
+        ? () => { void onForkRun(activeRun.id, target); }
+        : undefined;
       const mateReply = appearance === "assistant" && group.type === "response" && firstEvent?.metadata?.kind === "report" &&
         !isMateWelcome && firstEvent.metadata.source !== "codex_async_questions" && firstEvent.metadata.source !== "assistant_assignment" &&
         firstEvent.metadata.streaming !== true && firstEvent.content.trim() ? firstEvent : undefined;
@@ -680,12 +627,7 @@ export function WorkspaceEvents({
       return (
         <TranscriptItemScope key={group.id} id={group.id}>
           {modelChange && appearance !== "assistant" && (
-            <ModelChangeNotice
-              fromModel={modelChange.fromModel}
-              toModel={modelChange.toModel}
-              variant={variant}
-              models={providerModels}
-            />
+            <ModelChangeNotice {...modelChange} variant={variant} models={providerModels} />
           )}
           {group.type === "prompt_suggestion" ? (
             <>
@@ -694,7 +636,7 @@ export function WorkspaceEvents({
                 <SessionTimeBar
                   info={sessionBarForThis}
                   revealOnHover={appearance === "assistant"}
-                  onFork={index === lastSessionIndex && isRunCompleted && onForkRun ? handleFork : undefined}
+                  onFork={forkHere}
                 />
               )}
               {isRunCompleted && index === lastSuggestionIndex && (storedFollowUp
@@ -738,7 +680,7 @@ export function WorkspaceEvents({
               group={group}
               bubble={appearance === "assistant"}
               runId={activeRun?.id}
-              providerId={transcriptProviderId}
+              providerId={promptProviders.get(index) ?? transcriptProviderId}
               floatingChat={floatingChat}
             />
           )}
@@ -747,7 +689,7 @@ export function WorkspaceEvents({
             <SessionTimeBar
               info={mateReply ? { ...sessionBarForThis, responseContent: mateReply.content, receivedAt: mateReply.timestamp } : sessionBarForThis}
               revealOnHover={appearance === "assistant"}
-              onFork={index === lastSessionIndex && isRunCompleted && onForkRun ? handleFork : undefined}
+              onFork={forkHere}
             />
           ) : mateReply && <ResponseFooter content={mateReply.content} receivedAt={mateReply.timestamp} revealOnHover />)}
         </TranscriptItemScope>
@@ -768,13 +710,15 @@ export function WorkspaceEvents({
       sessionTimes,
       lastSessionIndex,
       onForkRun,
-      handleFork,
+      canFork,
+      history?.historical,
       variant,
       onApplyPlan,
       onDismissPlan,
       hasPendingPlanApproval,
       isRunning,
       floatingChat,
+      promptProviders,
       modelChanges,
       providerModels,
       activeCompaction,
@@ -835,10 +779,8 @@ export function WorkspaceEvents({
         {isNewRunActive && !isSubmitting && (
           <div className="h-full min-h-0 shrink-0" aria-hidden />
         )}
-        {isEditorActive && <EditorContent className="h-full" />}
+        {isEditorActive && !openFilePane && <EditorContent className="h-full" />}
         {isIssueActive && activeIssue && <IssueTabContent issue={activeIssue} />}
-        {isSignalActive && activeSignal && <SignalTabContent signal={activeSignal} />}
-        {isNoteActive && activeNoteId && <NoteTabContent reviewId={activeNoteId} />}
         {hasRunContent && transcriptView && (
           <div
             ref={transcriptRef}
@@ -865,15 +807,17 @@ export function WorkspaceEvents({
                   : undefined} />
               {!replica && activeRunFailedOnAuth && !providerSignedOut && (
                 <ProviderAuthNotice
-                  variant={variant}
+                  variant={authProvider.variant}
                   title="Authentication expired"
                   message={activeRun?.lastError}
+                  onRecheck={recheckAuth}
+                  isRechecking={isFetchingAccountInfo || isFetchingModels}
                 />
               )}
               {isRunning && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
-                ? !hasStreamingResponse && <AssistantTypingIndicator assistant={assistant} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} />
-                : !activeCompaction && (latestThinking || activeTool || !hasStreamingResponse) &&
-                  <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} />)}
+                ? (sleeping || !hasStreamingResponse) && <AssistantTypingIndicator assistant={assistant} queued={activeRun?.status === "queued"} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} sleeping={sleeping} />
+                : !activeCompaction && (sleeping || latestThinking || activeTool || !hasStreamingResponse) &&
+                  <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} sleeping={sleeping} />)}
               <div ref={eventsEndRef} />
             </div>
             </div>

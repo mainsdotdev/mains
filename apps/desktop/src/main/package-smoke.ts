@@ -4,20 +4,40 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
-import { app, nativeTheme, type BrowserWindow } from "electron";
+import { app, nativeImage, nativeTheme, type BrowserWindow } from "electron";
 import os from "node:os";
 import Database from "better-sqlite3";
 import * as pty from "node-pty";
 import { rgPath } from "@vscode/ripgrep";
-import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
-import { resolveClaudeRuntime, resolveCopilotRuntime } from "@mains/backend/modules/providers/providers.utils";
+import { ATLAS_COVER_PRESETS } from "@mains/contracts/atlas-covers";
+import { SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { resolveClaudeRuntime } from "@mains/backend/modules/providers/providers.utils";
 import { gitService } from "@mains/backend/modules/git";
+import { APP_ICON_IDS, appIconAssetPath } from "../shared/app-icons";
+import { isDictationSupported } from "../shared/dictation";
 
 const execFileAsync = promisify(execFile);
 
 /** Runs inside the packaged Electron binary, with its real ABI, ASAR and preload. */
 export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   assert(app.isPackaged, "The smoke check requires a packaged app");
+  const vite = path.join(app.getAppPath(), ".vite");
+  for (const { file } of ATLAS_COVER_PRESETS) {
+    assert(fs.readFileSync(path.join(vite, "build/atlas-covers", file)).length, file);
+  }
+  // Codex receives the style reference copied out of ASAR into a temporary directory.
+  const styleCopy = path.join(app.getPath("userData"), "mains.png");
+  await fs.promises.copyFile(path.join(vite, "build/home-card-style/mains.png"), styleCopy);
+  assert(fs.statSync(styleCopy).size, "Home Card style reference is empty");
+  if (process.platform === "darwin") {
+    for (const id of APP_ICON_IDS) {
+      for (const appearance of ["light", "dark"] as const) {
+        const file = path.join(vite, "renderer", appIconAssetPath(id, appearance));
+        assert(!nativeImage.createFromPath(file).isEmpty(), file);
+      }
+    }
+  }
+
   const database = new Database(":memory:");
   try { assert.equal((database.prepare("SELECT 42 AS value").get() as { value: number }).value, 42); }
   finally { database.close(); }
@@ -66,12 +86,6 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   const claude = resolveClaudeRuntime();
   assert(claude?.source === "bundled", "Packaged Claude runtime is missing");
   assert((await execFileAsync(claude.path, ["--version"], { timeout: 20_000, windowsHide: true })).stdout.trim());
-  const copilot = resolveCopilotRuntime();
-  assert(copilot?.source === "bundled", "Packaged Copilot runtime is missing");
-  const client = new CopilotClient({ connection: RuntimeConnection.forStdio({ path: copilot.path }),
-    baseDirectory: path.join(app.getPath("userData"), "copilot-smoke"), useLoggedInUser: false, logLevel: "none" });
-  try { await client.start(); assert((await client.getStatus()).version); await client.ping("package-smoke"); }
-  finally { await client.forceStop(); }
 
   const searchFile = path.join(app.getPath("userData"), "Türkçe search.txt");
   fs.writeFileSync(searchFile, "MAINS_SEARCH_OK\n");
@@ -79,6 +93,31 @@ export async function runPackageSmoke(window: BrowserWindow): Promise<void> {
   const renderer = await window.webContents.executeJavaScript("({ os: window.api.platform.os, hasTransport: !!window.mainTransport, mounted: !!document.getElementById('root')?.childElementCount })");
   assert.equal(renderer.os, process.platform, "Packaged preload OS is missing");
   assert(renderer.hasTransport && renderer.mounted, "Packaged renderer failed to mount");
+
+  // Runs the native helper without opening the microphone.
+  if (isDictationSupported(process.platform, process.getSystemVersion())) {
+    const languages = await window.webContents.executeJavaScript("window.api.dictation.getLanguages()");
+    assert(languages.success, `Packaged dictation helper failed: ${languages.error}`);
+  }
+
+  const providerIds = await window.webContents.executeJavaScript(
+    "window.api.providers.getAll().then(result => result.data.map(provider => provider.id))",
+  );
+  assert.deepEqual([...providerIds].sort(), [...SUPPORTED_PROVIDER_IDS].sort());
+
+  // Exercise BlockNote's lazy DOM import from inside the packaged app.
+  const page = await window.webContents.executeJavaScript(String.raw`
+    (async () => {
+      const account = await window.api.account.get();
+      if (!account.success) throw new Error(account.error);
+      return window.api.atlas.createPage({
+        accountId: account.data.id, title: "Atlas smoke", markdown: "# Başlık\n\n**Merhaba**",
+      });
+    })()
+  `);
+  assert(page.success, page.error);
+  assert.equal(page.data.revision.blocks[0].type, "heading");
+  assert.match(page.data.revision.markdown, /\*\*Merhaba\*\*/);
 
   if (process.platform === "win32") {
     const appearance = {

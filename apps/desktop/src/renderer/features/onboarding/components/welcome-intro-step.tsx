@@ -1,48 +1,22 @@
-import type { CSSProperties } from "react";
-import {
-  paintedPalette,
-  resolveAppearance,
-  type AppearanceChoice,
-} from "@/lib/app-themes";
-import { getProviderVariant } from "@/lib/provider-variants";
-import { ONBOARDING_AGENT_IDS } from "../onboarding-agents";
-import { RisoBackdrop } from "./riso-backdrop";
+import type { Ref } from "react";
+import { Button } from "@/components/ui";
 
-export function WelcomeIntroStep({ darkAppearance }: { darkAppearance: AppearanceChoice }) {
-  const palette = paintedPalette(resolveAppearance(darkAppearance, "dark"), "dark");
-  const markStyle = {
-    "--onboarding-surface": palette.background,
-    "--onboarding-accent": palette.accent,
-    "--onboarding-ink": palette.foreground,
-  } as CSSProperties;
+interface WelcomeIntroStepProps {
+  headingRef: Ref<HTMLHeadingElement>;
+  onBegin: () => void;
+  disabled: boolean;
+}
 
+export function WelcomeIntroStep({ headingRef, onBegin, disabled }: WelcomeIntroStepProps) {
   return (
-    <div className="onboarding-welcome" aria-hidden="true">
-      <RisoBackdrop className="onboarding-welcome-riso" />
-      <div className="onboarding-welcome-mark glass-outline" style={markStyle}>
-        <img
-          src={"./icon-no-bg.png"}
-          alt={"Mains"}
-          width={256}
-          height={256}
-          className="h-20 w-auto  object-cover"
-        />
-      </div>
-      <div className="onboarding-welcome-providers">
-        {ONBOARDING_AGENT_IDS.map((variant) => {
-          const provider = getProviderVariant(variant);
-          const Icon = provider.icon;
-          return (
-            <span key={variant} className="glass-outline">
-              <Icon className={`size-5 `} />
-            </span>
-          );
-        })}
-      </div>
-      <span className="onboarding-welcome-caption">
-        All your agents.
-        <br />A space of your own.
-      </span>
-    </div>
+    <section className="onboarding-welcome" aria-labelledby="welcome-title">
+      <h1 className="onboarding-slogan" id="welcome-title" ref={headingRef} tabIndex={-1}>A home for agents.</h1>
+      <Button className="onboarding-begin" aria-label="Let’s begin" onClick={onBegin} disabled={disabled}>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 12h15m-6.5-6.5L19 12l-6.5 6.5" />
+        </svg>
+      </Button>
+    </section>
   );
 }

@@ -3,7 +3,7 @@ import type { BackendOwnership } from "../bridge";
 // Workspace aggregate DTOs
 //
 // Single source of types for the workspace module, which spans 5 tables:
-// workspaces, workspace_activity, workspace_diffs, reviews, review_findings.
+// workspaces and workspace_diffs.
 // See ADR-0001 for the consolidation decision.
 // ─────────────────────────────────────────────────────────────
 
@@ -155,40 +155,6 @@ export interface ScriptCompleteEvent {
 }
 
 // ─────────────────────────────────────────────────────────────
-// ── Activity ──
-// ─────────────────────────────────────────────────────────────
-
-export type ActivityType =
-  | "diff"
-  | "review"
-  | "finding"
-  | "commit"
-  | "pr"
-  | "push"
-  | "pull";
-
-export interface ActivityResponse {
-  id: string;
-  workspaceId: string;
-  type: ActivityType;
-  title: string;
-  summary: string | null;
-  metadata: Record<string, unknown> | null;
-  refId: string | null;
-  createdAt: Date;
-}
-
-export interface CreateActivityPayload {
-  id?: string;
-  workspaceId: string;
-  type: ActivityType;
-  title: string;
-  summary?: string;
-  metadata?: Record<string, unknown>;
-  refId?: string;
-}
-
-// ─────────────────────────────────────────────────────────────
 // ── Diffs ──
 // ─────────────────────────────────────────────────────────────
 
@@ -229,90 +195,4 @@ export interface UpdateDiffPayload {
   statsJson?: string | null;
   untrackedJson?: string | null;
   baseRef?: string | null;
-}
-
-// ─────────────────────────────────────────────────────────────
-// ── Reviews ──
-// ─────────────────────────────────────────────────────────────
-
-export type ReviewStatus = "open" | "in_review" | "approved" | "rejected";
-
-export interface ReviewResponse {
-  id: string;
-  workspaceId: string | null;
-  title: string;
-  summary: string | null;
-  status: ReviewStatus;
-  runId: string | null;
-  metadata: Record<string, unknown> | null;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface CreateReviewPayload {
-  id?: string;
-  workspaceId?: string;
-  title: string;
-  summary?: string;
-  status?: ReviewStatus;
-  runId?: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface UpdateReviewPayload {
-  title?: string;
-  summary?: string;
-  status?: ReviewStatus;
-  runId?: string;
-  metadata?: Record<string, unknown>;
-}
-
-// ─────────────────────────────────────────────────────────────
-// ── Findings ──
-// ─────────────────────────────────────────────────────────────
-
-export type FindingSeverity = "critical" | "warning" | "info";
-
-export interface ReviewFindingResponse {
-  id: string;
-  reviewId: string;
-  severity: FindingSeverity;
-  file: string;
-  lineStart: number | null;
-  lineEnd: number | null;
-  message: string;
-  reason: string;
-  suggestion: string | null;
-  validated: boolean;
-  isApproved: boolean;
-  metadata: Record<string, unknown> | null;
-  createdAt: Date;
-}
-
-export interface CreateReviewFindingPayload {
-  id?: string;
-  reviewId: string;
-  severity: FindingSeverity;
-  file: string;
-  lineStart?: number;
-  lineEnd?: number;
-  message: string;
-  reason: string;
-  suggestion?: string;
-  validated?: boolean;
-  isApproved?: boolean;
-  metadata?: Record<string, unknown>;
-}
-
-export interface UpdateReviewFindingPayload {
-  severity?: FindingSeverity;
-  file?: string;
-  lineStart?: number | null;
-  lineEnd?: number | null;
-  message?: string;
-  reason?: string;
-  suggestion?: string | null;
-  validated?: boolean;
-  isApproved?: boolean;
-  metadata?: Record<string, unknown> | null;
 }

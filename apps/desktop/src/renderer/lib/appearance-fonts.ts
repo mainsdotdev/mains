@@ -96,9 +96,8 @@ export function applyAppearanceFontSizes(
 /**
  * The UI and code fonts, as the CSS family that goes in front of the stock
  * stacks in index.css (`--font-sans` reads `--font-ui-family`, `--font-mono`
- * reads `--font-code-family`). `""` is the stock font: Inter, and the system
- * monospace (SF Mono). A font that isn't installed falls through to the rest
- * of the stack, never to the browser default.
+ * reads `--font-code-family`). `""` follows the platform default for UI fonts
+ * and the system monospace for code. A missing font falls through the stack.
  */
 export interface AppearanceFontFamilies {
   readonly uiFontFamily: string;
@@ -114,13 +113,16 @@ export interface FontFamilyOption {
   readonly label: string;
 }
 
-/** Faces every Mac has, offered before the installed-font list loads. */
-export const UI_FONT_OPTIONS: readonly FontFamilyOption[] = [
-  { value: "", label: "Inter" },
-  { value: "-apple-system", label: "SF Pro" },
-  { value: '"Helvetica Neue"', label: "Helvetica Neue" },
-  { value: '"Avenir Next"', label: "Avenir Next" },
-];
+/** Options available before the installed-font list loads. */
+export function uiFontOptions(isMacDesktop: boolean): readonly FontFamilyOption[] {
+  return [
+    { value: "", label: isMacDesktop ? "Default (SF Pro)" : "Inter" },
+    ...(isMacDesktop ? [{ value: "Inter", label: "Inter" }] : []),
+    { value: "-apple-system", label: "SF Pro" },
+    { value: '"Helvetica Neue"', label: "Helvetica Neue" },
+    { value: '"Avenir Next"', label: "Avenir Next" },
+  ];
+}
 
 export const CODE_FONT_OPTIONS: readonly FontFamilyOption[] = [
   { value: "", label: "SF Mono" },

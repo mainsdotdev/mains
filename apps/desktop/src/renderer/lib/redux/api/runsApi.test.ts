@@ -71,6 +71,45 @@ describe("archived runs cache", () => {
     resetTransport();
   });
 
+  it("refreshes the Mate's chat list after rename, archive, restore, and delete", async () => {
+    const chat = { id: "mate-chat", assistantId: "mate", title: "Original", isArchived: false };
+    let deleted = false;
+    setTransport({
+      kind: "test",
+      invoke: async (channel) => {
+        if (channel === CHANNELS.assistants.conversations) return ok(deleted || chat.isArchived ? [] : [{ ...chat }]);
+        if (channel === CHANNELS.runs.update) chat.title = "Renamed";
+        else if (channel === CHANNELS.runs.archive) chat.isArchived = true;
+        else if (channel === CHANNELS.runs.unarchive) chat.isArchived = false;
+        else if (channel === CHANNELS.runs.delete) { deleted = true; return ok(undefined); }
+        else throw new Error(`Unexpected channel: ${channel}`);
+        return ok({ ...chat });
+      },
+      subscribe: () => () => undefined,
+      status: () => "connected",
+      onStatusChange: () => () => undefined,
+    });
+    const store = createStore();
+    const params = { accountId: "account", id: chat.assistantId };
+    const subscription = store.dispatch(assistantsApi.endpoints.assistantConversations.initiate(params));
+    const read = () => assistantsApi.endpoints.assistantConversations.select(params)(store.getState()).data;
+    try {
+      await subscription.unwrap();
+      expect(read()?.[0].title).toBe("Original");
+      await store.dispatch(runsApi.endpoints.updateRun.initiate({ id: chat.id, payload: { title: "Renamed" } })).unwrap();
+      await vi.waitFor(() => expect(read()?.[0].title).toBe("Renamed"));
+      await store.dispatch(runsApi.endpoints.archiveRun.initiate(chat.id)).unwrap();
+      await vi.waitFor(() => expect(read()).toEqual([]));
+      await store.dispatch(runsApi.endpoints.unarchiveRun.initiate(chat.id)).unwrap();
+      await vi.waitFor(() => expect(read()?.[0].id).toBe(chat.id));
+      await store.dispatch(runsApi.endpoints.deleteRun.initiate(chat.id)).unwrap();
+      await vi.waitFor(() => expect(read()).toEqual([]));
+    } finally {
+      subscription.unsubscribe();
+      store.dispatch(baseApi.util.resetApiState());
+    }
+  });
+
   it("refreshes after run and workspace archive state changes", async () => {
     let workspaceArchived = true;
     const invoke = vi.fn(async (channel: string) => {

@@ -54,7 +54,7 @@ function terminal(preset: TerminalPreset): RobotPart[] {
     plate(rectangle(caseWidth, .12, .1), [0, bottom + .113, 0], depth + .014, .06, "#2e2828"),
     plate(rectangle(width, height, .19), [screenX, screenY, front - .014], .14, .064, panel),
     plate(rectangle(width - .102, height - .108, .098), [screenX, screenY, front + .063], .056, .027, "#382d2a", "metal"),
-    plate(rectangle(width - .123, height - .129, .086), [screenX, screenY, front + .086], .028, .012, "#221914", "glass"),
+    plate(rectangle(width - .123, height - .129, .086), [screenX, screenY, front + .086], .028, .012, "#221914", "display"),
     plate(ellipse(.113), [-caseWidth + .061, -.15, -.005], .07, .024, "#322829", "matte", "fixed", -Math.PI / 2),
     plate(rectangle(.24, .12, .045), [0, -.22, -front + .01], .05, .02, "#423333"),
   ];
@@ -124,8 +124,8 @@ function metalShell(preset: typeof METAL_SHELLS[keyof typeof METAL_SHELLS]): Rob
     plate(profile, [0, 0, depth * .16], depth * .68, .087, shell, "metal"),
     plate(ellipse(.438), [0, -.025, front + .002], .109, .05, "#49494e", "metal"),
     plate(ellipse(.376), [0, -.025, front + .061], .039, .018, "#1b2028", "glass"),
-    plate(ellipse(.226), [0, -.027, front + .086], .02, .009, iris, "light", "iris"),
-    plate(ellipse(.131), [0, -.027, front + .1], .023, .01, "#15191e", "glass", "iris"),
+    plate(ellipse(.226), [0, -.027, front + .086], .02, .009, iris, "iris", "iris"),
+    plate(ellipse(.131), [0, -.027, front + .1], .023, .01, "#15191e", "pupil", "iris"),
     plate(ellipse(.348, .342, 52), [0, -.025, front + .106], .027, .012, "#2f3036", "metal", "lid"),
     plate(rectangle(.225, .057, .046), [0, -.28, -front - .011], .04, .018, "#23252a"),
   ];

@@ -3,23 +3,24 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { aiDataConsents } from "@/db/schema";
 import {
+  LEGACY_COPILOT_PROVIDER_ID,
   PROVIDER_IDS,
+  type StoredProviderId,
   SUPPORTED_PROVIDER_IDS,
-  type ProviderId,
 } from "@mains/contracts/provider-ids";
 
 /** Bump when the data categories or recipient wording materially changes. */
 export const AI_DATA_DISCLOSURE_VERSION = 1;
 
 export interface AiProviderDisclosure {
-  providerId: ProviderId;
+  providerId: StoredProviderId;
   serviceName: string;
   recipientName: string;
   recipientDetail: string;
   privacyPolicyUrl: string;
 }
 
-const DISCLOSURES: Record<ProviderId, AiProviderDisclosure> = {
+const DISCLOSURES: Record<StoredProviderId, AiProviderDisclosure> = {
   [PROVIDER_IDS.codex]: {
     providerId: PROVIDER_IDS.codex,
     serviceName: "Codex",
@@ -34,8 +35,8 @@ const DISCLOSURES: Record<ProviderId, AiProviderDisclosure> = {
     recipientDetail: "Anthropic processes the data through Claude Code.",
     privacyPolicyUrl: "https://www.anthropic.com/legal/privacy",
   },
-  [PROVIDER_IDS.copilot]: {
-    providerId: PROVIDER_IDS.copilot,
+  [LEGACY_COPILOT_PROVIDER_ID]: {
+    providerId: LEGACY_COPILOT_PROVIDER_ID,
     serviceName: "GitHub Copilot",
     recipientName: "GitHub Copilot",
     recipientDetail:
@@ -58,6 +59,13 @@ const DISCLOSURES: Record<ProviderId, AiProviderDisclosure> = {
     recipientDetail: "Antigravity sends prompts to Google and may route them to the selected partner model.",
     privacyPolicyUrl: "https://antigravity.google/terms",
   },
+  [PROVIDER_IDS.pi]: {
+    providerId: PROVIDER_IDS.pi,
+    serviceName: "Pi",
+    recipientName: "the model provider selected in Pi",
+    recipientDetail: "Pi runs on your computer and sends prompts to the local or remote model provider you select.",
+    privacyPolicyUrl: "https://docs.earendil.com/pi/latest/providers",
+  },
   [PROVIDER_IDS.opencode]: {
     providerId: PROVIDER_IDS.opencode,
     serviceName: "OpenCode",
@@ -73,7 +81,7 @@ export const AI_PROVIDER_DISCLOSURES = SUPPORTED_PROVIDER_IDS.map(
 );
 
 export function aiProviderDisclosure(providerId: string): AiProviderDisclosure | null {
-  return DISCLOSURES[providerId as ProviderId] ?? null;
+  return DISCLOSURES[providerId as StoredProviderId] ?? null;
 }
 
 export function hasAiDataConsent(backendId: string, providerId: string): boolean {

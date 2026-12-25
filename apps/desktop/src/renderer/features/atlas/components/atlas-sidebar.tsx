@@ -10,10 +10,10 @@ import {
   Picture,
 } from "@/components/ui/icons";
 import { Bookmark, Layers } from "@/components/ui/icons/space";
-import { useSpaceProviderVariant } from "@/hooks/use-space-provider-variant";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
 import { SidebarGroupSection } from "@/components/layout/sidebar/sidebar-group-section";
 import { SidebarTopRows } from "@/components/layout/sidebar/sidebar-top-rows";
+import { SidebarBottomRow } from "@/components/layout/sidebar/sidebar-bottom-row";
 import { cn } from "@/lib/cn";
 import { SIDEBAR_PRIMARY_ACTION_CLASS } from "@/lib/sidebar-layout";
 import { useGetAccountQuery, useListCollectionsQuery } from "@/lib/redux/api";
@@ -42,7 +42,6 @@ const itemClass = (active: boolean) =>
   }`;
 
 export function AtlasSidebar() {
-  const provider = useSpaceProviderVariant();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [params] = useSearchParams();
@@ -67,6 +66,7 @@ export function AtlasSidebar() {
   const activeType = inImageCreator ? "image" : inPage ? "page" : view.type;
   const newPage = async () => {
     if (!account) return;
+    if (inPage) return requestAtlasPage({ ownerKey, create: true });
     try {
       const page = await create({
         accountId: account.id,
@@ -85,7 +85,7 @@ export function AtlasSidebar() {
         <Button
           className={cn(itemClass(false), SIDEBAR_PRIMARY_ACTION_CLASS)}
           aria-label="New Atlas page"
-          disabled={!account || creating.isLoading || !provider.supportsAtlas}
+          disabled={!account || creating.isLoading}
           onClick={() => void newPage()}
         >
           <New className="size-3.5 shrink-0" />
@@ -93,7 +93,7 @@ export function AtlasSidebar() {
         </Button>
       </SidebarTopRows>
       <nav
-        className="shrink-0 space-y-0.5 px-3 pb-3"
+        className="scroll-bounce min-h-0 space-y-0.5 overflow-y-auto noscrollbar px-3 pb-3"
         aria-label="Atlas content"
       >
         {ATLAS_TYPES.map(({ value, label }) => {
@@ -114,7 +114,7 @@ export function AtlasSidebar() {
           );
         })}
       </nav>
-      <div className="scroll-bounce min-h-0 flex-1 overflow-y-auto noscrollbar px-3 pt-7">
+      <div className="scroll-bounce min-h-12 flex-1 overflow-y-auto noscrollbar px-3 pt-7">
         <SidebarGroupSection
           groupKey="atlas-recents"
           label="Recents"
@@ -128,7 +128,7 @@ export function AtlasSidebar() {
                   <Button
                     className={`${itemClass(active)} pr-8`}
                     aria-current={active ? "page" : undefined}
-                    onClick={() => requestAtlasPage({ ownerKey, id: item.id })}
+                    onClick={() => requestAtlasPage({ ownerKey, id: item.id, title: item.title || "Untitled page" })}
                   >
                     <AtlasPageIcon
                       icon={item.metadata?.icon}
@@ -223,16 +223,15 @@ export function AtlasSidebar() {
           )}
         </nav>
       </div>
-      <div className="shrink-0 px-3 pb-3 pt-4">
+      <SidebarBottomRow>
         {account && (
           <AtlasTrashMenu
             key={ownerKey}
             accountId={account.id}
             collections={collections}
-            className={itemClass(false)}
           />
         )}
-      </div>
+      </SidebarBottomRow>
     </div>
   );
 }

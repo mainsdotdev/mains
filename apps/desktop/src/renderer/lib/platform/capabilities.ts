@@ -36,6 +36,8 @@ export interface Capabilities {
   nativeNotifications: boolean;
   /** macOS global front-window capture into composer context. */
   appshots: boolean;
+  /** On-device speech-to-text in the composer (macOS 26 or later). */
+  dictation: boolean;
   /** Interactive terminal (works over WS too). */
   terminal: boolean;
   /** Native sandbox host for plugin-provided app extensions. */
@@ -57,6 +59,7 @@ const ELECTRON: Capabilities = {
   preventSleep: true,
   nativeNotifications: true,
   appshots: true,
+  dictation: true,
   terminal: true,
   mcpAppExtensions: true,
 };
@@ -76,16 +79,22 @@ const WEB: Capabilities = {
   preventSleep: false,
   nativeNotifications: false,
   appshots: false,
+  dictation: false,
   terminal: true, // runs on the backend, streamed over WS
   mcpAppExtensions: false,
 };
 
-export function getCapabilities(electron: boolean, os: string): Capabilities {
+export function getCapabilities(electron: boolean, os: string, dictation = false): Capabilities {
   if (!electron) return { ...WEB };
   const mac = os === "darwin";
-  return { ...ELECTRON, openWithApp: mac, appshots: mac, macWindowChrome: mac, windowsWindowChrome: os === "win32", dockIcon: mac,
+  return { ...ELECTRON, openWithApp: mac, appshots: mac, dictation, macWindowChrome: mac, windowsWindowChrome: os === "win32", dockIcon: mac,
     // Windows beta upgrades use the installer while its release feed is validated.
     autoUpdate: mac };
 }
 
-export const capabilities = getCapabilities(isElectron, getRuntimeOS());
+export const capabilities = getCapabilities(
+  isElectron,
+  getRuntimeOS(),
+  // The preload omits the bridge where the OS has no speech models.
+  isElectron && !!window.api?.dictation,
+);

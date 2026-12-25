@@ -84,6 +84,32 @@ describe("conversation history pages", () => {
     expect(page.activity).toBeUndefined();
   });
 
+  it("keeps both context compaction phases in a mobile conversation after newer logs and tools", () => {
+    turn(0);
+    const phases = ["start", "complete"].map((phase, index) => createRunArtifact(db, {
+      runId: "r", kind: "log", createdAt: at(1, index), content: phase,
+      metadata: JSON.stringify({ source: "context_compaction", itemId: "compact-1", level: "info", phase,
+        ...(index ? { padding: "x".repeat(20_000) } : {}) }),
+    }));
+    for (let i = 0; i < 10; i++) {
+      createRunArtifact(db, { runId: "r", kind: "log", content: "Noise", createdAt: at(2, i), metadata: '{"level":"info"}' });
+    }
+    const read = () => runsRepo.findHistoryPage({ runId: "r", profile: "mobile", conversationWindow: true });
+    const page = read();
+    expect(page.activity).toBeUndefined();
+    for (let i = 0; i < 400; i++) createToolCall(db, { runId: "r", createdAt: at(3, i) });
+    const busy = read();
+    for (const result of [page, busy]) {
+      const logs = result.artifacts.filter(row => row.metadata?.source === "context_compaction");
+      expect(logs.map(row => row.id)).toEqual(phases.map(row => row.id));
+      expect(logs.map(row => row.metadata)).toMatchObject([
+        { itemId: "compact-1", phase: "start" }, { itemId: "compact-1", phase: "complete" },
+      ]);
+      expect(logs[1].metadata).not.toHaveProperty("padding");
+    }
+    expect(busy.activity?.omittedCount).toBe(5);
+  });
+
   it("preserves child/thought ownership and stream identity when oversized metadata is projected", () => {
     turn(0);
     const padding = "private-padding".repeat(3000);
@@ -297,9 +323,11 @@ describe("conversation history pages", () => {
     }
     expect(seen.size).toBe(65);
     expect(prompts(page)[0]).toBe("prompt-0");
+    const refresh = runsRepo.findHistoryPage({ runId: "r", direction: "refresh", cursor: page.start! });
     while (page.hasNewer) page = runsRepo.findHistoryPage({ runId: "r", direction: "newer", cursor: page.end! });
     expect(prompts(page).at(-1)).toBe("prompt-64");
     expect(prompts(page)).toHaveLength(60);
+    expect(prompts(refresh)).toEqual(prompts(page));
   });
 
   it("keeps all tool calls in a prompt block", () => {
@@ -343,6 +371,46 @@ describe("conversation history pages", () => {
       prompts(page).forEach((p) => seen.add(p));
     }
     expect(seen.size).toBe(42);
+  });
+
+  it("cuts tied rows by source then numeric id, including the start and excluding the end", () => {
+    const createdAt = at(1);
+    createRunArtifact(db, { runId: "r", id: 8, kind: "report", createdAt });
+    createRunArtifact(db, { runId: "r", id: 9, kind: "user-prompt" as "report", createdAt });
+    createRunArtifact(db, { runId: "r", id: 10, kind: "report", createdAt });
+    for (const id of [8, 9, 10]) createToolCall(db, { runId: "r", id, createdAt });
+    const start: RunHistoryCursor = { timestamp: createdAt.getTime(), source: "artifact", id: 9 };
+    const end: RunHistoryCursor = { timestamp: createdAt.getTime(), source: "tool", id: 10 };
+    const frozen = runsRepo.findHistoryPage({ runId: "r", direction: "refresh", cursor: start, end });
+    const activity = runsRepo.findHistoryPage({ runId: "r", profile: "mobile", range: { start, end } });
+    for (const page of [frozen, activity]) {
+      expect(page).toMatchObject({ start, end });
+      expect(page.artifacts.map(row => row.id)).toEqual([9, 10]);
+      expect(page.toolCalls.map(row => row.id)).toEqual([8, 9]);
+    }
+    expect(frozen).toMatchObject({ last: end, hasOlder: true, hasNewer: true });
+    expect(activity).toMatchObject({ last: { ...end, id: 9 }, hasOlder: false, hasNewer: false });
+  });
+
+  it("anchors a refresh one millisecond after earlier activity despite late voice persistence", () => {
+    createToolCall(db, { runId: "r", createdAt: at(1) });
+    const later = createToolCall(db, { runId: "r", createdAt: at(3) });
+    const earlier = createToolCall(db, { runId: "r", createdAt: at(2) });
+    const reply = createRunArtifact(db, { runId: "r", kind: "report", createdAt: at(2) });
+    const voiceStartedAt = at(1, 1).getTime();
+    const voice = createRunArtifact(db, { runId: "r", kind: "user-prompt" as "report", createdAt: at(8),
+      metadata: JSON.stringify({ voice: true, voiceStartedAt }) });
+    const cursor: RunHistoryCursor = { timestamp: voiceStartedAt, source: "artifact", id: voice.id };
+    const refresh = { runId: "r", direction: "refresh", cursor } as const;
+    const desktop = runsRepo.findHistoryPage(refresh);
+    const phone = runsRepo.findHistoryPage({ ...refresh, profile: "mobile", conversationWindow: true });
+    for (const page of [desktop, phone]) {
+      expect(page).toMatchObject({ start: cursor, last: { timestamp: at(3).getTime(), source: "tool", id: later.id }, hasOlder: true });
+    }
+    expect(desktop.artifacts.map(row => row.id)).toEqual([reply.id, voice.id]);
+    expect(desktop.toolCalls.map(row => row.id)).toEqual([later.id, earlier.id]);
+    expect(phone.artifacts.map(row => row.id)).toEqual([voice.id, reply.id]);
+    expect(phone.toolCalls.map(row => row.id)).toEqual([earlier.id, later.id]);
   });
 
   it("uses the displayed start time of a voice prompt persisted much later", () => {

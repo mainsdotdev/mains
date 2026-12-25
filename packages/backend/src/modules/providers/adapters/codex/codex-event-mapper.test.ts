@@ -49,21 +49,55 @@ function createRunState(
 
 function createHarness(state = createRunState()) {
   const runs = new Map([["run-1", state]]);
-  const onReviewCompleted = vi.fn();
   const onParentThreadStarted = vi.fn();
   const mapper = createCodexEventMapper({
     getRunState: (runId) => runs.get(runId),
-    onReviewCompleted,
     onParentThreadStarted,
     getDefaultModel: () => "gpt-fixture-codex",
   });
   return {
     mapper,
     onParentThreadStarted,
-    onReviewCompleted,
     state,
   };
 }
+
+describe("Codex sleep activity", () => {
+  it("projects only the foreground sleep and retires its matching stream on completion", () => {
+    const { mapper } = createHarness();
+    const threadId = "thread-parent";
+    const turnId = "turn-1";
+    const params = { threadId, turnId, item: { type: "sleep", id: "sleep-1", durationMs: 1000 } };
+    mapper.mapNotification("turn/started", { threadId, turn: { id: turnId } }, "run-1");
+
+    expect(mapper.mapNotification("item/started", { ...params, threadId: "child" }, "run-1")).toEqual([]);
+    expect(mapper.mapNotification("item/started", { ...params, turnId: "earlier-turn" }, "run-1")).toEqual([]);
+    const started = mapper.mapNotification("item/started", params, "run-1");
+    expect(started).toEqual([{
+      type: "artifact", kind: "sleep", content: "Sleeping", ephemeral: true,
+      streamId: "codex-sleep-run-1-turn-1-sleep-1",
+    }]);
+    expect(mapper.mapNotification("item/completed", { ...params, item: { ...params.item, id: "earlier-sleep" } }, "run-1")).toEqual([]);
+    expect(mapper.mapNotification("item/completed", params, "run-1")).toEqual([{ ...started[0], content: "" }]);
+    expect(mapper.mapNotification("item/started", params, "run-1")).toEqual([]);
+  });
+
+  it("retires an outstanding sleep when a turn or the runtime stops", () => {
+    const { mapper } = createHarness();
+    const threadId = "thread-parent";
+    const startSleep = (turnId: string) => {
+      mapper.mapNotification("turn/started", { threadId, turn: { id: turnId } }, "run-1");
+      return mapper.mapNotification("item/started", { threadId, turnId,
+        item: { type: "sleep", id: "sleep", durationMs: 1000 },
+      }, "run-1")[0];
+    };
+    const first = startSleep("turn-1");
+    expect(mapper.mapNotification("turn/completed", { threadId, turn: { id: "turn-1", status: "interrupted" } }, "run-1"))
+      .toContainEqual({ ...first, content: "" });
+    const second = startSleep("turn-2");
+    expect(mapper.closeRuntimeStatuses("run-1")).toContainEqual({ ...second, content: "" });
+  });
+});
 
 describe("Codex live patch evidence", () => {
   it("keeps the latest patch when older item notifications are still waiting to project", () => {
@@ -486,6 +520,7 @@ describe("Codex event mapper", () => {
           id: "mcp-call-1",
           type: "mcpToolCall",
           server: "codex_apps",
+          environmentId: "remote-1",
           tool: "skyscanner.flights-live-prices-create-search",
           arguments: { origin_iata: "TYO", destination_iata: "SEL" },
           appContext: {
@@ -512,6 +547,7 @@ describe("Codex event mapper", () => {
         metadata: expect.objectContaining({
           mcpApp: {
             server: "codex_apps",
+            environmentId: "remote-1",
             tool: "skyscanner.flights-live-prices-create-search",
             resourceUri: "ui://widgets/flights.html",
             originCallId: "mcp-call-1",
@@ -1365,8 +1401,8 @@ describe("Codex event mapper", () => {
     ]);
   });
 
-  it("keeps review persistence outside the projection implementation", () => {
-    const { mapper, onReviewCompleted } = createHarness();
+  it("emits the native review report for the transcript", () => {
+    const { mapper } = createHarness();
 
     const events = mapper.mapThreadItem(
       {
@@ -1385,11 +1421,6 @@ describe("Codex event mapper", () => {
         kind: "report",
         content: "Review complete.",
       }),
-    );
-    expect(onReviewCompleted).toHaveBeenCalledWith(
-      "run-1",
-      "review-1",
-      "Review complete.",
     );
   });
 

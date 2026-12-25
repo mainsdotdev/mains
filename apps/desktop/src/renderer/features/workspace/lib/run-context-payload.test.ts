@@ -65,7 +65,6 @@ describe("buildRunContextPayload", () => {
       initialContext: [],
       contextIssues: undefined,
       contextFiles: undefined,
-      contextSignals: undefined,
       contextSkills: undefined,
     });
   });
@@ -75,7 +74,7 @@ describe("buildRunContextPayload", () => {
     expect(buildRunContextPayload([], uploads).attachments).toEqual(uploads);
   });
 
-  it("projects files, issues, signals and skills onto their wire shapes", () => {
+  it("projects files, issues and skills onto their wire shapes", () => {
     const items: ContextItem[] = [
       { kind: "file", name: "a.ts", fullPath: "/repo/a.ts", type: "file" },
       {
@@ -86,17 +85,6 @@ describe("buildRunContextPayload", () => {
         provider: "github",
         number: 7,
         labels: "p1",
-      },
-      {
-        kind: "signal",
-        entityId: "ent-2",
-        title: "Crash",
-        body: null,
-        source: "sentry",
-        level: "error",
-        category: "exception",
-        stackTrace: "at foo()",
-        eventCount: 12,
       },
       {
         kind: "skill",
@@ -114,17 +102,6 @@ describe("buildRunContextPayload", () => {
     // `labels` and `entityId` are composer-only — they don't cross to the run.
     expect(payload.contextIssues).toEqual([
       { provider: "github", number: 7, title: "Bug", body: "details" },
-    ]);
-    expect(payload.contextSignals).toEqual([
-      {
-        source: "sentry",
-        level: "error",
-        category: "exception",
-        title: "Crash",
-        body: null,
-        stackTrace: "at foo()",
-        eventCount: 12,
-      },
     ]);
     expect(payload.contextSkills?.[0]).toMatchObject({
       name: "flight-search",

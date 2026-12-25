@@ -4,6 +4,7 @@ struct ConsentContext: Identifiable {
     let backendID: String
     let providerID: String
     var isDemo = false
+    var isHandoff = false
     var scope: AIDataConsentScope = .messages
     var isVoice: Bool { scope == .microphoneAudio }
     var id: String { backendID + ":" + providerID + ":" + scope.rawValue }
@@ -65,8 +66,8 @@ struct ConsentView: View {
     @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = 50
     private var recipient: String {
         switch context.providerID {
-        case "copilot_cli": "GitHub Copilot"
         case "cursor": "Cursor"
+        case "pi": "the model provider selected in Pi"
         case "opencode": "the model provider selected in OpenCode"
         case "antigravity": "Google Antigravity"
         default: Provider.recipient(context.providerID)
@@ -76,18 +77,19 @@ struct ConsentView: View {
         switch context.providerID {
         case "codex": "OpenAI processes the data through Codex."
         case "claude_code": "Anthropic processes the data through Claude Code."
-        case "copilot_cli": "GitHub processes the data through Copilot and may route it to the model provider selected by Copilot."
         case "cursor": "Anysphere processes the data through Cursor and may route it to the model provider selected by Cursor."
         case "antigravity": "Antigravity sends prompts to Google and may route them to the selected partner model."
+        case "pi": "Pi runs on your computer and sends prompts to the local or remote model provider you select."
         case "opencode": "OpenCode runs locally and sends prompts to the model provider you signed in with, such as Anthropic, OpenAI, or OpenCode Zen."
         default: "Your computer uses \(Provider.name(context.providerID)) to complete your request."
         }
     }
     private var allowTitle: String {
+        if context.isHandoff { return "Allow & Switch" }
         #if MAINS_GPT_LIVE
-        context.isVoice ? "Allow & Start" : "Allow & Send"
+        return context.isVoice ? "Allow & Start" : "Allow & Send"
         #else
-        "Allow & Send"
+        return "Allow & Send"
         #endif
     }
     private var disclosure: String {
@@ -95,6 +97,7 @@ struct ConsentView: View {
         #if MAINS_GPT_LIVE
         if context.isVoice { return "During GPT Live, your microphone audio goes to OpenAI. Mains on your computer supplies the conversation context and runs delegated work." }
         #endif
+        if context.isHandoff { return "Your next message will continue this chat with the new provider. Relevant chat history and task context will be shared when you send." }
         return "Mains on your computer will share the following with this third-party AI service to complete your request."
     }
     var body: some View {
@@ -129,7 +132,7 @@ struct ConsentView: View {
                     .background(Color(.tertiarySystemBackground), in: .rect(cornerRadius: 20))
                     .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.08)) }
 
-                    Text(context.isDemo ? "This choice applies only to Demo Mode. Mains asks separately before sharing data with a provider on a paired computer." : "\(recipientDetail) Mains sends nothing until you choose \(allowTitle).")
+                    Text(context.isDemo ? "This choice applies only to Demo Mode. Mains asks separately before sharing data with a provider on a paired computer." : "\(recipientDetail) " + (context.isHandoff ? "Switching does not send a message." : "Mains sends nothing until you choose \(allowTitle)."))
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 8)
 
                     VStack(alignment: .leading, spacing: 0) {

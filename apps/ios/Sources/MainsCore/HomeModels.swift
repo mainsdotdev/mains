@@ -351,7 +351,8 @@ public enum Experience {
     }
     // packages/contracts/src/modes.ts — provider and experience are independent.
     public static func modes(for provider: String) -> [String] {
-        ["copilot_cli", "cursor", "opencode", "antigravity"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
+        guard !Provider.isRetired(provider) else { return [] }
+        return ["cursor", "opencode", "antigravity", "pi"].contains(provider) ? ["developer"] : ["developer", "work", "chat"]
     }
 
     // Mirrors the backend's assistant mention modes and Code workspace requirement.
@@ -372,6 +373,9 @@ public struct CodeProject: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let icon: String?
     public var defaultBranch: String? = nil
+    public var sortOrder: Int? = nil
+    public var isReplica: Bool? = nil
+    public var remoteOrigin: String? = nil
     public var isArchived: Bool? = nil
 }
 
@@ -400,11 +404,13 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
     }
     public static func defaults(provider: String, model: String, config: [String: JSONValue]) -> Self {
         let permission: String = switch provider {
-        case "claude_code", "antigravity": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"; default: "default"
+        case "claude_code", "antigravity": "auto"; case "codex": "workspace-write"; case "cursor": "agent"; case "opencode": "build"
+        case "pi": "full-access"
+        default: "default"
         }
         var result = Self(model: model, config: [
             "effortLevel": .string(""), "modelReasoningEffort": .string(""),
-            "thinkingMode": .bool(["codex", "copilot_cli"].contains(provider) && !(config["modelReasoningEffort"]?.string ?? "").isEmpty),
+            "thinkingMode": .bool(provider == "codex" && !(config["modelReasoningEffort"]?.string ?? "").isEmpty),
             "ultracode": .bool(false), "fastMode": .bool(false), "serviceTier": .string(""),
             "goalMode": .bool(false), "planMode": .bool(false), Self.permissionKey(provider): .string(permission),
         ])
@@ -415,7 +421,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
     }
     public func effort(provider: String) -> String {
         if provider == "claude_code", config["ultracode"]?.bool == true { return "ultracode" }
-        return config[["codex", "copilot_cli"].contains(provider) ? "modelReasoningEffort" : "effortLevel"]?.string ?? ""
+        return config[provider == "codex" ? "modelReasoningEffort" : "effortLevel"]?.string ?? ""
     }
     /// Display older incompatible settings without silently writing a repair.
     /// Explicit model selection saves the same compatible value below.
@@ -430,7 +436,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
         config["thinkingMode"] = .bool(!value.isEmpty)
         if provider == "claude_code", value == "ultracode" { config["ultracode"] = .bool(true); return }
         config["ultracode"] = .bool(false)
-        config[["codex", "copilot_cli"].contains(provider) ? "modelReasoningEffort" : "effortLevel"] = .string(value)
+        config[provider == "codex" ? "modelReasoningEffort" : "effortLevel"] = .string(value)
     }
     public func permission(provider: String) -> String {
         if provider == "codex", let profile = config["permissionProfile"]?.string, !profile.isEmpty { return "profile:" + profile }
@@ -448,7 +454,9 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
         let levels = model.supportedEffortLevels ?? []
         let current = effort(provider: provider)
         let compatible = effort(provider: provider, model: model)
-        if compatible != current {
+        if provider == "pi" {
+            if !current.isEmpty, !levels.contains(current) { setEffort("", provider: provider) }
+        } else if compatible != current {
             let thinking = config["thinkingMode"]?.bool ?? true
             setEffort(compatible, provider: provider)
             // Claude models with no graded effort still have a Thinking switch.
@@ -467,7 +475,7 @@ public struct ComposerSettings: Codable, Equatable, Sendable {
     }
     public static func effortLabel(_ value: String, provider: String? = nil) -> String {
         switch value {
-        case "": ["codex", "opencode"].contains(provider ?? "") ? "Default" : "Off"
+        case "": ["codex", "opencode", "pi"].contains(provider ?? "") ? "Default" : "Off"
         case "xhigh": "Extra High"
         default: value.capitalized
         }
@@ -520,7 +528,7 @@ public struct ModelChoice: Codable, Equatable, Identifiable, Sendable {
     public func label(for providerID: String) -> String {
         switch providerID {
         case "claude_code": claudeLabel
-        case "opencode": OpenCodeModelDisplay.parts(displayName)?.name ?? name
+        case "opencode", "pi": OpenCodeModelDisplay.parts(displayName)?.name ?? name
         default: name
         }
     }
@@ -607,12 +615,6 @@ public struct PermissionChoice: Identifiable, Equatable, Sendable {
             Self(id: "bypassPermissions", title: "Bypass permissions", detail: "Bypass all permissions", shortTitle: "Bypass"),
             Self(id: "dontAsk", title: "Don’t ask", detail: "Deny unapproved tools silently"),
         ]
-        case "copilot_cli": [
-            Self(id: "default", title: "Ask permissions", detail: "Ask before changes", shortTitle: "Ask"),
-            Self(id: "acceptEdits", title: "Auto accept edits", detail: "Accept all edits", shortTitle: "Accept edits"),
-            Self(id: "plan", title: "Plan mode", detail: "Plan before changes", shortTitle: "Plan"),
-            Self(id: "bypassPermissions", title: "Bypass permissions", detail: "Bypass all permissions", shortTitle: "Bypass"),
-        ]
         case "codex": [
             Self(id: "read-only", title: "Read Only", detail: "Read files without making changes"),
             Self(id: "workspace-write", title: "Auto", detail: "Edit files in this workspace"),
@@ -628,6 +630,10 @@ public struct PermissionChoice: Identifiable, Equatable, Sendable {
             Self(id: "accept-edits", title: "Accept edits", detail: "Approve file edits in this workspace"),
             Self(id: "auto", title: "Auto", detail: "Approve edits and safe commands"),
             Self(id: "plan", title: "Plan", detail: "Plan before changing files"),
+        ]
+        case "pi": [
+            Self(id: "default", title: "Ask permissions", detail: "Ask before commands and file changes", shortTitle: "Ask"),
+            Self(id: "full-access", title: "Full Access", detail: "Run commands and change files without asking"),
         ]
         case "opencode": [
             Self(id: "build", title: "Build", detail: "Default coding agent"),

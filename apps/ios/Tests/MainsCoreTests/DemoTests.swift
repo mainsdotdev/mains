@@ -100,6 +100,27 @@ struct DemoTests {
         }
     }
 
+    @Test @MainActor func retiredCopilotHistoryRemainsReadableWithoutProviderActions() async throws {
+        let session = BackendSession(storage: MemoryStorage())
+        await session.restore(); session.setActive(true); try session.startDemo()
+        defer { session.exitDemo() }
+        try await eventually { session.isConnected }
+        let run = try #require(session.conversations.first { $0.providerId == "copilot_cli" })
+        #expect(Provider.name(run.providerId) == "GitHub Copilot")
+        #expect(run.isReadOnly && !run.canFork)
+        #expect(!session.canManageConversation(run.id, action: .delete))
+        #expect(!MobileProvider.selectable.contains(.copilot))
+        #expect(!session.spaces.contains { $0.providerId == run.providerId })
+        #expect(Experience.modes(for: run.providerId).isEmpty)
+        await session.selectConversation(run.id)
+        try await eventually { session.viewingRunID == run.id && session.transcript.page != nil }
+        await session.loadModels(run.providerId)
+        #expect(session.models[run.providerId] == nil && session.modelErrors[run.providerId] == nil)
+        await #expect(throws: MainsError.self) { try await session.send("New reply", runID: run.id) }
+        let settings = try #require(session.settings(forRunID: run.id))
+        await #expect(throws: MainsError.self) { try await session.updateConversationSettings(settings, runID: run.id) }
+    }
+
     @Test @MainActor func offlineDemoUsesNormalSessionCataloguesAndIsolatedStorage() async throws {
         let storage = MemoryStorage()
         storage.snapshot = CachedSnapshot(backendID: "keep-real-cache", conversations: [], spaces: [], workspaces: [])
@@ -111,7 +132,7 @@ struct DemoTests {
         defer { session.exitDemo() }
         try await eventually { session.isConnected }
         #expect(session.isDemo && storage.demoEnabled && storage.pairing == nil)
-        #expect(session.spaces.count == 5 && session.selectedSpaceID == "codex")
+        #expect(session.spaces.count == 4 && session.selectedSpaceID == "codex")
         #expect(session.homeTargets["codex"]?.workspaceID != nil)
         #expect(session.conversations.contains { $0.id == DemoBackend.tourID })
         for provider in session.spaces.map(\.providerId) {

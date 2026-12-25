@@ -15,6 +15,9 @@ public enum EffortControlKind: Equatable, Sendable {
     }
     /// Mate creation stores a catalog effort level. Thinking and Ultracode use separate composer settings.
     public static func resolve(provider: String, levels: [String], storedEffortOnly: Bool = false) -> Self {
+        // Pi supplies ordered, model-specific identifiers including "off" when available.
+        // A menu also allows an unset preference without implying a slider position.
+        if provider == "pi" { return levels.isEmpty ? .hidden : .list(levels) }
         var ordered = ordered(levels)
         if !storedEffortOnly, supportsUltracode(provider: provider, levels: ordered) { ordered.append("ultracode") }
         if ordered.isEmpty { return provider == "claude_code" && !storedEffortOnly ? .thinking : .hidden }

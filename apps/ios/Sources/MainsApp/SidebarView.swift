@@ -8,15 +8,15 @@ struct SidebarView: View {
     @Binding var collapsed: Set<String>
     let isVisible: Bool
     let showsContent: Bool
-    let menuWidth: CGFloat
     let layoutWidth: CGFloat
     let overlayProgress: CGFloat?
     let headerTopInset: CGFloat
     let leadingInset: CGFloat
+    let closeDrawer: () -> Void
     let openConversation: (String) -> Void
     let openWorkspace: (String) -> Void
-    let openProject: (String) -> Void
-    let startConversation: (String) -> Void
+    let composeInProject: (String) -> Void
+    let startConversation: () -> Void
     let search: () -> Void
     let settings: () -> Void
     let openHome: () -> Void
@@ -26,14 +26,8 @@ struct SidebarView: View {
     @State private var chatAction: ConversationActionRequest?
     @State private var branchEdit: BranchEdit?
     @State private var workspaceToDelete: WorkspaceDeletion?
-    @State private var providersExpanded = false
-    @State private var providerScrollPosition = ScrollPosition(edge: .leading)
-    @AppStorage("hasSeenSidebarOnboarding") private var hasSeenSidebarOnboarding = false
-    @State private var showsProviderTip = false
-    @State private var previewsProviderStrip = false
     @Namespace private var modeSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .subheadline) private var modeLabelWidth: CGFloat = 36
     @ScaledMetric(relativeTo: .title3) private var shortcutIconSize: CGFloat = 24
@@ -41,20 +35,17 @@ struct SidebarView: View {
     static let headerDiscSize: CGFloat = 40
     static let openingDuration: TimeInterval = 0.28
     private static let bottomBarHeight: CGFloat = 48
-    private static let utilityControlWidth: CGFloat = 48
-    private let menuInset: CGFloat = 12
-    private let menuIconWidth: CGFloat = 22
-    private let menuIconSize: CGFloat = 20
+    private static let utilityControlWidth: CGFloat = 54
+    private static let bottomBarIconSize: CGFloat = 20
     private let menuIconSpacing: CGFloat = 10
     private let bottomBarTravel: CGFloat = 96
-    private let folderAsset = "registry-project-folder"
+    private var menuInset: CGFloat { overlayProgress == nil ? Self.controlInset : 28 }
     private var space: Space? { session.selectedSpace }
-    private var modes: [String] { space.map { Experience.modes(for: $0.providerId) } ?? [] }
-    private var otherSpaces: [Space] { session.spaces.filter { $0.id != space?.id } }
-    private var controlAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 1) }
-    private var tipAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.24) }
+    private var modes: [String] {
+        ["developer", "work", "chat"].filter { !session.draftSpaces(mode: $0).isEmpty }
+    }
     private var chats: [Conversation] {
-        session.conversations.filter { $0.assistantId == nil && $0.providerId == space?.providerId && $0.mode == space?.mode }
+        session.conversations.filter { $0.assistantId == nil && $0.mode == space?.mode }
     }
     private var unpinnedChats: [Conversation] { chats.filter { $0.pinnedAt == nil } }
     private var pinnedChats: [Conversation] {
@@ -78,8 +69,9 @@ struct SidebarView: View {
     var body: some View {
         let slides = overlayProgress != nil && !reduceMotion
         let hiddenFraction = slides ? 1 - (overlayProgress ?? 1) : 0
-        // Center the footer on Home's composer controls in the side-by-side layout.
-        let footerInset = HomeView.composerBottomInset + MessageComposer.standardVerticalInset
+        let footerHorizontalInset: CGFloat = overlayProgress == nil ? Self.controlInset : 34
+        // Center the inline footer on Home's composer and anchor the overlay footer to the safe area.
+        let inlineFooterInset = HomeView.composerBottomInset + MessageComposer.standardVerticalInset
             + (MessageComposer.controlHeight - Self.bottomBarHeight) / 2
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -91,38 +83,15 @@ struct SidebarView: View {
             }
             .frame(maxHeight: .infinity, alignment: .topLeading)
             if showsContent {
-                bottomBar.padding(.leading, leadingInset).padding(.trailing, Self.controlInset)
-                    .padding(.top, 10).padding(.bottom, footerInset)
+                bottomBar.padding(.horizontal, footerHorizontalInset)
+                    .padding(.top, 10).padding(.bottom, overlayProgress == nil ? inlineFooterInset : 0)
                     .offset(y: bottomBarTravel * hiddenFraction)
                     .transition(slides ? .offset(y: bottomBarTravel) : .opacity)
             }
         }
         .frame(width: layoutWidth)
-        .background(alignment: .center) {
-            if showsProviderTip {
-                Rectangle().fill(.clear).contentShape(.rect)
-                    .accessibilityHidden(true)
-            }
-        }
-        .simultaneousGesture(TapGesture().onEnded { dismissProviderTip() }, isEnabled: showsProviderTip)
-        .task(id: showsProviderTip) {
-            guard showsProviderTip, !reduceMotion else { return }
-            try? await Task.sleep(for: .milliseconds(750))
-            guard !Task.isCancelled, showsProviderTip, !reduceMotion else { return }
-            providerScrollPosition.scrollTo(edge: .leading)
-            previewsProviderStrip = true
-            try? await Task.sleep(for: .milliseconds(1_050))
-            if !Task.isCancelled { previewsProviderStrip = false }
-        }
-        .onChange(of: space?.id) { _, _ in providersExpanded = false }
         .onChange(of: session.ownership) { _, _ in
-            providersExpanded = false; branchEdit = nil; workspaceToDelete = nil
-        }
-        .onChange(of: isVisible) { _, visible in
-            if !visible {
-                providersExpanded = false
-                dismissProviderTip()
-            }
+            branchEdit = nil; workspaceToDelete = nil
         }
         .modifier(ConversationActionPrompts(session: session, request: $chatAction))
         .sheet(item: $branchEdit) { edit in
@@ -141,54 +110,69 @@ struct SidebarView: View {
     }
     private var menu: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(.leading, leadingInset).padding(.trailing, Self.controlInset)
+            let closeSpace = overlayProgress == nil ? 0 : AppNavigationStyle.inlineToolbarHeight + 8
+            header.padding(.leading, leadingInset).padding(.trailing, Self.controlInset + closeSpace)
                 .padding(.top, headerTopInset).padding(.bottom, 21)
-                .frame(width: menuWidth)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if session.pairing != nil {
-                        shortcuts.padding(.bottom, 34)
-                    }
-                    if space?.mode == "developer" {
-                        let pinned = session.workspaces.filter { $0.pinnedAt != nil }
-                        let regular = session.workspaces.filter { $0.pinnedAt == nil }
-                        if !pinned.isEmpty {
-                            sectionTitle("Pinned")
-                            ForEach(pinned) { workspaceRow($0) }
-                        }
-                        if !regular.isEmpty || pinned.isEmpty {
-                            sectionTitle("Workspaces").padding(.top, pinned.isEmpty ? 0 : 22)
-                            if regular.isEmpty { empty("No workspaces yet.") }
-                            ForEach(regular) { workspaceRow($0) }
-                        }
-                    } else {
-                        let pinned = pinnedChats
-                        if !pinned.isEmpty {
-                            sectionTitle("Pinned")
-                            ForEach(pinned) { conversationRow($0) }
-                        }
-                        if !session.collections.isEmpty {
-                            sectionTitle("Projects").padding(.top, pinned.isEmpty ? 0 : 22)
-                            ForEach(session.collections) { collection in
-                                collectionSection(collection)
-                            }
-                        }
-                        let recent = recents
-                        if !recent.isEmpty || pinned.isEmpty {
-                            sectionTitle("Recents").padding(.top, session.collections.isEmpty && pinned.isEmpty ? 0 : 22)
-                            if recent.isEmpty { empty("No chats yet.") }
-                            ForEach(recent) { conversationRow($0) }
-                        }
-                    }
-                }.padding(.leading, leadingInset + menuInset)
-                    .padding(.trailing, Self.controlInset + menuInset).padding(.bottom, 24)
+            GeometryReader { bounds in
+                scrollingMenu(minHeight: bounds.size.height)
             }
-            .pullToRefresh { await session.refresh() }
-            .scrollIndicators(.hidden)
-            .modifier(SidebarScrollFade())
-            .frame(width: menuWidth)
-            .id("\(space?.id ?? ""):\(space?.mode ?? "")")
         }
+    }
+
+    private func scrollingMenu(minHeight: CGFloat) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if session.pairing != nil {
+                    shortcuts.padding(.bottom, 34)
+                }
+                if space?.mode == "developer" {
+                    let list = session.codeSidebar
+                    if let pinned = list.pinned { codeGroup(pinned) }
+                    ForEach(list.sections) { codeGroup($0) }
+                    if session.codeSectionsUnavailable {
+                        Button("Retry loading sections") { Task { await session.refresh() } }
+                            .font(.subheadline).frame(minHeight: 44)
+                    }
+                    sectionTitle("Projects").padding(.top, 6)
+                    ForEach(list.projects) { codeGroup($0) }
+                    if let recents = list.recents { codeGroup(recents) }
+                    if list.projects.isEmpty && list.recents == nil { empty("No projects yet.") }
+                } else {
+                    let pinned = pinnedChats
+                    if !pinned.isEmpty {
+                        sectionTitle("Pinned")
+                        conversationRows(pinned)
+                    }
+                    if !session.collections.isEmpty {
+                        sectionTitle("Projects").padding(.top, pinned.isEmpty ? 0 : 22)
+                        ForEach(session.collections) { collection in
+                            collectionSection(collection)
+                        }
+                    }
+                    let recent = recents
+                    if !recent.isEmpty || pinned.isEmpty {
+                        sectionTitle("Recents").padding(.top, session.collections.isEmpty && pinned.isEmpty ? 0 : 22)
+                        if recent.isEmpty { empty("No chats yet.") }
+                        else { conversationRows(recent) }
+                    }
+                }
+            }
+            .padding(.horizontal, menuInset)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+            .overlay(alignment: .trailing) {
+                if overlayProgress != nil {
+                    // Keep the dismissal target inside the scroll view so drags still reach it.
+                    Color.clear.frame(width: menuInset).contentShape(.rect)
+                        .onTapGesture(perform: closeDrawer)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .pullToRefresh { await session.refresh() }
+        .scrollIndicators(.hidden)
+        .modifier(SidebarScrollFade())
+        .id("\(session.ownership):\(space?.id ?? ""):\(space?.mode ?? "")")
     }
     private var shortcuts: some View {
         VStack(spacing: 0) {
@@ -262,184 +246,49 @@ struct SidebarView: View {
                     .frame(width: AppNavigationStyle.inlineToolbarHeight, height: AppNavigationStyle.inlineToolbarHeight).accessibilityLabel("Mains")
                     .accessibilityIdentifier("sidebarMainsLogo")
                 modeSwitcher(showLabel: geometry.size.width >= labeledWidth && !dynamicTypeSize.isAccessibilitySize)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }.frame(height: AppNavigationStyle.inlineToolbarHeight)
         }.frame(height: AppNavigationStyle.inlineToolbarHeight)
     }
     private var bottomBar: some View {
-        GeometryReader { geometry in
-            let gap: CGFloat = 8
-            let stripAvailable = geometry.size.width - 2 * Self.utilityControlWidth - SpaceDisc.size - 2 * gap
-            let stripContentWidth = CGFloat(otherSpaces.count) * (SpaceDisc.size + gap) - gap
-            let stripWidth = max(0, min(stripAvailable, stripContentWidth))
-            let canShowProviderTip = isVisible && session.pairing != nil && !session.isDemo && space != nil && stripWidth > 0
-            HStack(spacing: 0) {
-                providerSwitcher(stripWidth: stripWidth, gap: gap)
-                Spacer(minLength: gap)
-                HStack(spacing: 0) {
-                    utilityButton("Search", symbol: "magnifyingglass", identifier: "sidebarSearch", action: search)
-                    utilityButton("Settings", symbol: "gearshape", identifier: "openSettings", action: settings)
-                }
-                .background(alignment: .center) {
-                    Color.clear.modifier(GlassSurface(radius: SpaceDisc.size / 2, interactive: false))
-                        .allowsHitTesting(false)
+        HStack(spacing: 8) {
+            Button(action: startConversation) {
+                HStack(spacing: 8) {
+                    Image("SidebarNewChatIcon").resizable().scaledToFit()
+                        .frame(width: Self.bottomBarIconSize, height: Self.bottomBarIconSize)
                         .accessibilityHidden(true)
+                    Text("New").lineLimit(1).minimumScaleFactor(0.8)
                 }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color(.systemBackground))
+                .padding(.horizontal, 16)
+                .frame(minWidth: 2 * Self.utilityControlWidth)
+                .frame(height: Self.bottomBarHeight)
+                .background(Color.primary, in: .capsule)
+                .contentShape(.capsule)
             }
-            .frame(height: Self.bottomBarHeight)
-            .overlay(alignment: .bottomLeading) {
-                if canShowProviderTip && showsProviderTip {
-                    SidebarTipBubble(title: "Switch providers", message: "Tap this icon to see your providers.",
-                                     pointer: SpaceDisc.size / 2)
-                        .accessibilityIdentifier("providerTip")
-                        .offset(y: -Self.bottomBarHeight - 4)
-                        .transition(.opacity)
-                }
+            .buttonStyle(ChatPressStyle()).disabled(space == nil)
+            .accessibilityLabel("New Chat")
+            .accessibilityIdentifier("sidebarNewChat")
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                utilityButton("Search", symbol: "magnifyingglass", identifier: "sidebarSearch", action: search)
+                utilityButton("Settings", symbol: "gearshape", identifier: "openSettings", action: settings)
             }
-            .onChange(of: canShowProviderTip, initial: true) { _, available in
-                if !available { dismissProviderTip() }
+            .background(alignment: .center) {
+                Color.clear.modifier(GlassSurface(radius: Self.bottomBarHeight / 2, interactive: false))
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
-            .task(id: canShowProviderTip) {
-                guard canShowProviderTip, !hasSeenSidebarOnboarding else { return }
-                // Visibility changes when the drawer starts opening.
-                let openingTime: Duration = reduceMotion ? .zero : .seconds(Self.openingDuration)
-                try? await Task.sleep(for: openingTime + .seconds(1))
-                guard !Task.isCancelled, !hasSeenSidebarOnboarding else { return }
-                hasSeenSidebarOnboarding = true
-                withAnimation(tipAnimation) { showsProviderTip = true }
-            }
-        }.frame(height: Self.bottomBarHeight)
+        }
     }
     private func utilityButton(_ title: LocalizedStringKey, symbol: String, identifier: String, action: @escaping () -> Void) -> some View {
-        Button {
-            setProvidersExpanded(false)
-            action()
-        } label: {
-            Image(systemName: symbol).font(.system(size: 18))
-                .frame(width: Self.utilityControlWidth, height: SpaceDisc.size)
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: Self.bottomBarIconSize))
+                .frame(width: Self.utilityControlWidth, height: Self.bottomBarHeight)
                 .contentShape(.rect)
         }
         .buttonStyle(ChatPressStyle())
         .accessibilityLabel(title).accessibilityIdentifier(identifier)
-    }
-    @ViewBuilder private func providerSwitcher(stripWidth: CGFloat, gap: CGFloat) -> some View {
-        if let space {
-            let fill = Provider.accent(space.providerId)
-            let capsule = Capsule(style: .circular)
-            let canSwitchProviders = stripWidth > 0
-            let stripExpanded = canSwitchProviders && (providersExpanded || (previewsProviderStrip && !reduceMotion))
-            ZStack(alignment: .leading) {
-                if canSwitchProviders {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: gap) {
-                            ForEach(otherSpaces) { item in
-                                SpaceDisc(space: item, selected: false) {
-                                    setProvidersExpanded(false)
-                                    startConversation(item.id)
-                                }
-                                // Keep the glass within the scroll mask during a press.
-                                .modifier(GlassSurface(radius: SpaceDisc.size / 2, interactive: false))
-                            }
-                        }.padding(.vertical, 2)
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollClipDisabled()
-                    .scrollPosition($providerScrollPosition)
-                    .frame(width: stripWidth, height: Self.bottomBarHeight)
-                    .modifier(SidebarScrollFade(axis: .horizontal))
-                    .mask(alignment: .leading) {
-                        let maskWidth = stripWidth + 16
-                        LinearGradient(stops: [
-                            .init(color: .white, location: 0),
-                            .init(color: .white, location: stripWidth / maskWidth),
-                            .init(color: .clear, location: 1)
-                        ], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: maskWidth)
-                        .offset(x: stripExpanded ? 0 : -maskWidth)
-                    }
-                    .opacity(stripExpanded ? 1 : 0)
-                    .animation(controlAnimation?.delay(stripExpanded ? 0.06 : 0), value: stripExpanded)
-                    .accessibilityIdentifier("sidebarProviderStrip")
-                    .padding(.leading, SpaceDisc.size + gap)
-                    .allowsHitTesting(providersExpanded)
-                    .accessibilityHidden(!providersExpanded)
-                }
-                HStack(spacing: 0) {
-                    SpaceDisc(space: space, selected: true) { setProvidersExpanded(!providersExpanded) }
-                        .accessibilityHint(canSwitchProviders ? (providersExpanded ? "Hide providers" : "Show providers") : "")
-                        .accessibilityValue(canSwitchProviders ? (providersExpanded ? "Expanded" : "Collapsed") : "")
-                        .disabled(!canSwitchProviders)
-                    if !stripExpanded {
-                        Button { startConversation(space.id) } label: {
-                            Text("New Chat").font(.subheadline.weight(.semibold))
-                                .lineLimit(1).minimumScaleFactor(0.75)
-                                .padding(.leading, canSwitchProviders ? 7 : 2).padding(.trailing, 14)
-                                .frame(minWidth: SpaceDisc.size, minHeight: SpaceDisc.size)
-                                .foregroundStyle(.white)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(ChatPressStyle())
-                        .accessibilityIdentifier("sidebarNewChat")
-                        .transition(.opacity)
-                    }
-                }
-                .background(alignment: .leading) {
-                    if canSwitchProviders && !stripExpanded {
-                        let curveScale: CGFloat = 1.06
-                        Circle()
-                            .fill(.black.opacity(0.09))
-                            .overlay {
-                                Circle().strokeBorder(fill, lineWidth: 1 / curveScale)
-                                    .brightness(0.18)
-                                    .mask {
-                                        HStack(spacing: 0) {
-                                            Color.clear
-                                            Color.white
-                                        }
-                                    }
-                            }
-                            .aspectRatio(1, contentMode: .fit)
-                            // Extend the curve past the rim so the capsule clips its ends at an angle.
-                            .scaleEffect(curveScale, anchor: .trailing)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                            .transition(.opacity)
-                    }
-                }
-                .clipShape(capsule)
-                .background(alignment: .center) {
-                    Group {
-                        if reduceTransparency {
-                            capsule.fill(fill)
-                        } else {
-                            Color.clear.glassEffect(.regular.tint(fill), in: capsule)
-                        }
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14).delay(stripExpanded ? 0 : 0.16),
-                           value: stripExpanded)
-            }
-            .accessibilityElement(children: .contain).accessibilityLabel("Providers")
-        } else {
-            Image(systemName: "square.stack").foregroundStyle(.secondary)
-                .frame(width: SpaceDisc.size, height: SpaceDisc.size)
-                .accessibilityLabel("No provider selected")
-        }
-    }
-    private func setProvidersExpanded(_ expanded: Bool) {
-        if expanded {
-            providerScrollPosition.scrollTo(edge: .leading)
-            if session.pairing != nil && !session.isDemo { hasSeenSidebarOnboarding = true }
-        }
-        providersExpanded = expanded
-        dismissProviderTip()
-    }
-    private func dismissProviderTip() {
-        guard showsProviderTip else { return }
-        previewsProviderStrip = false
-        withAnimation(tipAnimation) { showsProviderTip = false }
     }
     private func modeSwitcher(showLabel: Bool) -> some View {
         HStack(spacing: 8) {
@@ -463,82 +312,44 @@ struct SidebarView: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Mode")
     }
     private func chooseMode(_ mode: String) {
-        guard let space else { return }
-        setProvidersExpanded(false)
-        do { try session.setSpaceMode(mode, spaceID: space.id) }
+        guard space?.mode != mode else { return }
+        do { try session.beginNewChat(mode: mode) }
         catch { session.actionError = error.localizedDescription }
     }
     private func sectionTitle(_ title: String) -> some View {
         Text(title).font(.footnote.weight(.semibold).width(.expanded)).foregroundStyle(.secondary)
             .padding(.bottom, 6).accessibilityAddTraits(.isHeader)
     }
+
+    private func codeGroup(_ group: CodeChatGroup) -> some View {
+        CodeSidebarGroup(session: session, group: group, isVisible: isVisible, chatAction: $chatAction,
+                         openConversation: openConversation, openWorkspace: openWorkspace, workspaceActions: workspaceMenu)
+    }
     private func empty(_ title: String) -> some View { Text(title).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8) }
     private func collectionSection(_ collection: ProjectCollection) -> some View {
-        let open = !collapsed.contains(collection.id)
+        let expanded = !collapsed.contains(collection.id)
         let inside = unpinnedChats.filter { $0.collectionId == collection.id }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Button { openProject(collection.id) } label: {
-                    HStack(spacing: menuIconSpacing) {
-                        RegistryIcon(token: collection.icon, fallbackAsset: folderAsset, size: menuIconSize)
-                            .frame(width: menuIconWidth)
-                        Text(collection.name).fontWidth(.expanded).foregroundStyle(.primary).lineLimit(1)
-                    }
-                    .font(.body).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-                }
-                .accessibilityIdentifier("openProject-\(collection.id)")
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        if open { collapsed.insert(collection.id) } else { collapsed.remove(collection.id) }
-                    }
+                SidebarGroupDisclosure(expanded: expanded, identifier: "collection-\(collection.id)") {
+                    if expanded { collapsed.insert(collection.id) } else { collapsed.remove(collection.id) }
                 } label: {
-                    RegistryIcon(token: "tool-arrow-up", size: 16)
-                        .rotationEffect(.degrees(open ? 180 : 90))
-                        .frame(width: 44, height: 44, alignment: .trailing).contentShape(.rect)
+                    RegistryIcon(token: collection.icon, fallbackAsset: "registry-project-folder", size: 20)
+                    Text(collection.name).font(.body.weight(.medium)).foregroundStyle(.primary)
                 }
-                .accessibilityLabel("\(collection.name), \(open ? "expanded" : "collapsed")")
-                .accessibilityHint(open ? "Hide project chats" : "Show project chats")
-                .accessibilityIdentifier("collection-\(collection.id)")
-            }.buttonStyle(.plain)
-            if open {
-                if inside.isEmpty { empty("No chats yet.").padding(.leading, menuIconWidth + menuIconSpacing).padding(.bottom, 6) }
-                ForEach(inside) { run in conversationRow(run).padding(.leading, menuIconWidth + menuIconSpacing) }
+                SidebarProjectComposeButton(name: collection.name, identifier: "newChat-collection-\(collection.id)") {
+                    composeInProject(collection.id)
+                }
+            }
+            if expanded {
+                if inside.isEmpty { empty("No chats yet.") }
+                else { conversationRows(inside, isIndented: true) }
             }
         }
     }
-    private func conversationRow(_ run: Conversation) -> some View {
-        Button { openConversation(run.id) } label: {
-            HStack(spacing: 8) {
-                Text(run.displayTitle).foregroundStyle(.primary).lineLimit(1)
-                Spacer(minLength: 4)
-                if run.isActive { Circle().fill(Provider.accent(run.providerId)).frame(width: 6, height: 6) }
-                if run.isReplica == true { BridgeIcon() }
-            }.font(.body).frame(minHeight: 44).contentShape(.rect)
-        }.buttonStyle(.plain).accessibilityIdentifier("conversation-\(run.id)")
-            .accessibilityValue(run.isReplica == true ? "Read-only, synced through Bridge" : run.pinnedAt != nil ? "Pinned" : "")
-            .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }
-    }
-
-    private func workspaceRow(_ workspace: Workspace) -> some View {
-        Button { openWorkspace(workspace.id) } label: {
-            HStack(spacing: 8) {
-                WorkspaceLabel(session: session, workspace: workspace,
-                               iconColumnWidth: menuIconWidth, iconSpacing: menuIconSpacing,
-                               iconSize: menuIconSize, fallbackIconAsset: folderAsset,
-                               nameFont: .body.width(.expanded))
-                if session.pendingWorkspaceAction?.workspaceID == workspace.id, session.pendingWorkspaceAction?.status == .sending {
-                    ProgressView().controlSize(.small).accessibilityLabel("Updating workspace")
-                }
-            }.padding(.vertical, 10).frame(minHeight: 44).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("workspace-\(workspace.id)")
-        .accessibilityValue(workspace.pinnedAt != nil ? "Pinned" : "")
-        .contextMenu {
-            if workspace.isReplica != true && session.supportsWorkspaceManagement {
-                workspaceMenu(workspace)
-            }
-        }
+    private func conversationRows(_ chats: [Conversation], isIndented: Bool = false) -> some View {
+        SidebarConversationRows(session: session, chats: chats, isIndented: isIndented,
+                                chatAction: $chatAction, openConversation: openConversation)
     }
 
     @ViewBuilder private func workspaceMenu(_ workspace: Workspace) -> some View {
@@ -583,66 +394,6 @@ struct SidebarView: View {
                     session.actionError = error.localizedDescription
                 }
             }
-        }
-    }
-}
-
-private struct SidebarTipBubble: View {
-    #if DEBUG && targetEnvironment(simulator)
-    @ObserveHotReload private var hotReload
-    #endif
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey
-    let pointer: CGFloat
-
-    var body: some View {
-        let shape = SidebarTipShape(pointer: pointer, pointsFromRight: layoutDirection == .rightToLeft)
-        let label = VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-            Text(message).font(.footnote).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 11)
-        .padding(.bottom, SidebarTipShape.pointerHeight)
-        Group {
-            if reduceTransparency {
-                label.background(Color(.secondarySystemBackground), in: shape)
-            } else {
-                label.glassEffect(.regular, in: shape)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-        .allowsHitTesting(false)
-    }
-}
-
-private struct SidebarTipShape: Shape {
-    static let pointerHeight: CGFloat = 9
-    let pointer: CGFloat
-    let pointsFromRight: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let base = rect.maxY - Self.pointerHeight
-        let radius = min(15, rect.width / 4, (base - rect.minY) / 2)
-        let halfPointer: CGFloat = 8
-        let inset = min(max(pointer, radius + halfPointer), rect.width / 2)
-        let x = pointsFromRight ? rect.maxX - inset : rect.minX + inset
-        return Path { path in
-            path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
-                        tangent2End: CGPoint(x: rect.maxX, y: base), radius: radius)
-            path.addArc(tangent1End: CGPoint(x: rect.maxX, y: base),
-                        tangent2End: CGPoint(x: rect.minX, y: base), radius: radius)
-            path.addLine(to: CGPoint(x: x + halfPointer, y: base))
-            path.addLine(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x - halfPointer, y: base))
-            path.addArc(tangent1End: CGPoint(x: rect.minX, y: base),
-                        tangent2End: CGPoint(x: rect.minX, y: rect.minY), radius: radius)
-            path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY),
-                        tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: radius)
-            path.closeSubpath()
         }
     }
 }

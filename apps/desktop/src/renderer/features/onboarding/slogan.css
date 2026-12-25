@@ -1,0 +1,13 @@
+/* The fullscreen intro and the mounted welcome share one line of type. */
+.onboarding-slogan {
+  width: max-content;
+  white-space: pre;
+  font-family: system-ui, sans-serif;
+  font-stretch: 130%;
+  font-weight: 500;
+  font-size: clamp(18px, 7.7vw, 41px);
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}

@@ -79,7 +79,9 @@ extension SessionIntegrationTests {
         #expect(session.conversations.first(where: { $0.id == chatID })?.collectionId == "fixture-kitchen")
         await session.selectConversation(codeID)
         #expect(session.selectedSpace?.mode == "work")
-        #expect(throws: MainsError.self) { try session.setSpaceMode("chat", spaceID: "fixture-copilot") }
+        #expect(!session.spaces.contains { $0.id == "fixture-copilot" })
+        #expect(throws: MainsError.self) { try session.setSpaceMode("developer", spaceID: "fixture-copilot") }
+        #expect(throws: MainsError.self) { try session.setSpaceMode("chat", spaceID: "fixture-cursor") }
 
         let (data, _) = try await URLSession.shared.data(from: URL(string: endpoint + "/observations")!)
         let calls = try JSONDecoder().decode([JSONValue].self, from: data)

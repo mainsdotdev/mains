@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TargetConversationsView: View {
+struct TargetComposerView: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -10,10 +10,8 @@ struct TargetConversationsView: View {
         case project(String)
     }
     let target: Target
-    let openConversation: (String) -> Void
     let onCreated: (String) -> Void
     let isCurrentTarget: () -> Bool
-    @State private var chatAction: ConversationActionRequest?
     @State private var composerFocused = false
     @State private var visible = false
     @State private var modelSheet = false
@@ -46,19 +44,6 @@ struct TargetConversationsView: View {
         if let name = workspace?.name ?? project?.name { return "\(name)" }
         return isWorkspace ? "Workspace" : "Project"
     }
-    private var runs: [Conversation] {
-        guard let targetSpace else { return [] }
-        return session.conversations.filter {
-            $0.assistantId == nil && belongsToTarget($0) && $0.providerId == targetSpace.providerId &&
-            $0.mode == targetSpace.mode
-        }
-    }
-    private func belongsToTarget(_ run: Conversation) -> Bool {
-        switch target {
-        case .workspace(let id): run.workspaceId == id
-        case .project(let id): run.collectionId == id
-        }
-    }
     private var targetSpace: Space? {
         guard var space = session.selectedSpace else { return nil }
         if isWorkspace { space.mode = "developer" }
@@ -76,7 +61,7 @@ struct TargetConversationsView: View {
     }
     var body: some View {
         let space = composerSpace
-        listScreen
+        targetScreen
         #if MAINS_GPT_LIVE
         .opacity(preparingVoice ? 0 : 1)
         .allowsHitTesting(!preparingVoice)
@@ -117,20 +102,20 @@ struct TargetConversationsView: View {
         #endif
         .onAppear { visible = true }
         .onDisappear { visible = false; composerFocused = false }
-        .modifier(ConversationActionPrompts(session: session, request: $chatAction))
     }
 
-    private var listScreen: some View {
+    private var targetScreen: some View {
         ZStack {
-            if !composerFocused {
-                conversationReader
+            if isWorkspace || !composerFocused {
+                targetHeader.padding(.horizontal, 16).padding(.top, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.2), value: composerFocused)
-        .allowsHitTesting(!composerFocused)
-        .accessibilityHidden(composerFocused)
+        .allowsHitTesting(isWorkspace || !composerFocused)
+        .accessibilityHidden(!isWorkspace && composerFocused)
         .overlay {
             if composerFocused { KeyboardDismissBackground() }
         }
@@ -139,24 +124,6 @@ struct TargetConversationsView: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollingNavigationTitle(title, hidden: composerFocused)
         .toolbar(.visible, for: .navigationBar)
-    }
-
-    private var conversationReader: some View {
-        let runs = self.runs
-        let emptyMessage: LocalizedStringKey = isWorkspace ? "No runs in this workspace yet." : "No chats in this project yet."
-        return Group {
-            if runs.isEmpty {
-                EmptyStateLayout {
-                    targetHeader.padding(.horizontal, 16).padding(.top, 8)
-                } content: {
-                    EmptyStateView(artwork: isWorkspace ? .spaces : .chats, description: Text(emptyMessage))
-                }
-            } else {
-                conversationList(runs)
-            }
-        }
-        .accessibilityIdentifier("targetConversationList")
-        .pullToRefresh { await session.refresh() }
     }
 
     private var targetHeader: some View {
@@ -176,24 +143,6 @@ struct TargetConversationsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func conversationList(_ runs: [Conversation]) -> some View {
-        ScrollView {
-            TimelineView(.periodic(from: .now, by: 60)) { clock in
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    targetHeader
-                    ForEach(runs) { run in
-                        let active = run.isActive && run.isReplica != true
-                        Button { openConversation(run.id) } label: {
-                            ConversationListRow(title: run.displayTitle,
-                                                detail: active ? (run.status == "queued" ? "Queued" : "Running") : compactRelativeAge(run.updatedAt, now: clock.date),
-                                                detailColor: active ? AppBrand.accent : Color(.tertiaryLabel))
-                        }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("conversation-\(run.id)")
-                            .contextMenu { ConversationMenuActions(session: session, run: run, request: $chatAction) }
-                    }
-                }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
-            }
-        }
-    }
 }
 
 struct ConversationListRow: View {
@@ -203,13 +152,23 @@ struct ConversationListRow: View {
     let title: String
     let detail: String
     var detailColor = Color(.tertiaryLabel)
+    var providerIDs: [String] = []
+    var pinned = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            Text(detail).font(.caption).monospacedDigit().foregroundStyle(detailColor)
-                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 5) {
+                if pinned { Text("Pinned ·") }
+                if !providerIDs.isEmpty {
+                    ProviderMarks(ids: providerIDs, size: 16)
+                    Text("·").accessibilityHidden(true)
+                }
+                Text(detail)
+            }
+            .font(.caption).monospacedDigit().foregroundStyle(detailColor)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4).padding(.vertical, 16).contentShape(.rect)
     }

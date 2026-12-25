@@ -10,9 +10,12 @@ import {
   primaryKey,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
-import { PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS, SUPPORTED_PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { PLAYBOOK_SOURCES, PLAYBOOK_STATUSES, type PlaybookAnnotation, type PlaybookGroup, type PlaybookStep, type PlaybookVersion, type PlaybookTrace, type PlaybookModel } from "@mains/contracts/playbooks";
 import { DEFAULT_MODE_ID, MODE_IDS } from "@mains/contracts/modes";
 import { ISSUE_STATUS_CATEGORIES } from "@mains/contracts/issue-status";
+import { PULSE_FREQUENCIES, type RoutineSchedule } from "@mains/contracts/routine-schedule";
+import type { ConversationShareLinkPreview } from "@mains/contracts/conversation-share";
 
 /* -----------------------------
    ACCOUNTS / SETTINGS
@@ -225,6 +228,7 @@ export const appSettings = sqliteTable("app_settings", {
 
   commitInstructions: text("commit_instructions").notNull().default(""),
   prInstructions: text("pr_instructions").notNull().default(""),
+  playbookCondition: text("playbook_condition", { mode: "json" }).$type<PlaybookModel>(),
   atlasAutoTagging: text("atlas_auto_tagging"),
 
   seedVersion: integer("seed_version").notNull().default(0),
@@ -325,7 +329,7 @@ export const homeCardArtwork = sqliteTable("home_card_artwork", {
 export const providers = sqliteTable(
   "providers",
   {
-    id: text("id").primaryKey(), // "copilot_cli" | "claude_code" | ...
+    id: text("id").primaryKey(), // "codex" | "claude_code" | ...
     kind: text("kind", { enum: ["llm_runtime", "agent_runtime"] }).notNull(),
     displayName: text("display_name").notNull(),
     isEnabled: integer("is_enabled", { mode: "boolean" })
@@ -467,32 +471,6 @@ export const workspaces = sqliteTable(
       "check_workspaces_metadata_json",
       sql`json_valid(${t.metadata}) OR ${t.metadata} IS NULL`,
     ),
-  ],
-);
-
-/* -----------------------------
-   PROJECT RESOURCES (pivot table)
-   Links projects to connection_resources
------------------------------- */
-
-export const projectResources = sqliteTable(
-  "project_resources",
-  {
-    id: text("id").primaryKey(),
-    projectId: text("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    resourceId: text("resource_id")
-      .notNull()
-      .references(() => connectionResources.id, { onDelete: "cascade" }),
-    createdAt: integer("created_at", { mode: "timestamp" })
-      .notNull()
-      .default(sql`(unixepoch())`),
-  },
-  (t) => [
-    uniqueIndex("uniq_project_resources").on(t.projectId, t.resourceId),
-    index("idx_project_resources_project").on(t.projectId),
-    index("idx_project_resources_resource").on(t.resourceId),
   ],
 );
 
@@ -673,6 +651,31 @@ export const runs = sqliteTable(
   ],
 );
 
+/** A share belongs to the local installation that published it. */
+export const runShareCredentials = sqliteTable("run_share_credentials", {
+  origin: text("origin").primaryKey().notNull(),
+  token: blob("token", { mode: "buffer" }).notNull(),
+});
+
+export const runShares = sqliteTable("run_shares", {
+  id: text("id").primaryKey().notNull(),
+  runId: text("run_id").references(() => runs.id, { onDelete: "set null" }),
+  origin: text("origin").notNull(),
+  revision: text("revision").notNull(),
+  key: blob("key", { mode: "buffer" }).notNull(),
+  /** Retained only while the first publication needs acknowledgement. */
+  envelope: text("envelope"),
+  linkPreview: text("link_preview", { mode: "json" }).$type<ConversationShareLinkPreview>(),
+  expiresAt: integer("expires_at").notNull(),
+  revoking: integer("revoking", { mode: "boolean" }).notNull().default(false),
+}, (t) => [uniqueIndex("uniq_run_shares_run").on(t.runId)]);
+
+/** The encrypted media upload is retained until publication is acknowledged. */
+export const runShareMedia = sqliteTable("run_share_media", {
+  shareId: text("share_id").primaryKey().notNull().references(() => runShares.id, { onDelete: "cascade" }),
+  ciphertext: blob("ciphertext", { mode: "buffer" }).notNull(),
+});
+
 /** Immutable originals, shared by run references when a conversation forks. */
 export const runAttachments = sqliteTable(
   "run_attachments",
@@ -835,6 +838,16 @@ export const runContext = sqliteTable(
    RUN ARTIFACTS (patches, logs, files, reports)
 ------------------------------ */
 
+// SQLite matches expression indexes by syntax. Use these same expressions in
+// single-table history queries. A recording can be saved long after speech began.
+// Drizzle Kit splits SQLite index expressions on commas, so use the JSON operators.
+export const artifactHistoryTime = sql<number>`CASE
+  WHEN json_valid(metadata) AND (metadata ->> '$.voice') = 1
+    AND CASE json_type(metadata -> '$.voiceStartedAt') WHEN 'integer' THEN 1 WHEN 'real' THEN 1 ELSE 0 END
+  THEN CAST(metadata ->> '$.voiceStartedAt' AS INTEGER)
+  ELSE created_at * 1000 END`;
+export const toolHistoryTime = sql<number>`created_at * 1000`;
+
 export const runArtifacts = sqliteTable(
   "run_artifacts",
   {
@@ -877,6 +890,7 @@ export const runArtifacts = sqliteTable(
   },
   (t) => [
     index("idx_run_artifacts_run").on(t.runId),
+    index("idx_run_artifacts_history").on(t.runId, artifactHistoryTime),
     index("idx_run_artifacts_kind").on(t.kind),
     index("idx_run_artifacts_path").on(t.path),
     index("idx_run_artifacts_entity").on(t.entityId),
@@ -930,119 +944,6 @@ export const workspaceDiffs = sqliteTable(
     ),
   ],
 );
-
-/* -----------------------------
-   REVIEWS (workspace-level review records)
------------------------------- */
-
-export const reviews = sqliteTable(
-  "reviews",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id").references(() => workspaces.id, {
-      onDelete: "set null",
-    }),
-    title: text("title").notNull(),
-    summary: text("summary"),
-    status: text("status", {
-      enum: ["open", "in_review", "approved", "rejected"],
-    })
-      .notNull()
-      .default("open"),
-    runId: text("run_id").references(() => runs.id, { onDelete: "set null" }),
-    metadata: text("metadata"),
-    createdAt: integer("created_at", { mode: "timestamp" })
-      .notNull()
-      .default(sql`(unixepoch())`),
-    updatedAt: integer("updated_at", { mode: "timestamp" })
-      .notNull()
-      .default(sql`(unixepoch())`),
-  },
-  (t) => [
-    index("idx_reviews_workspace").on(t.workspaceId),
-    index("idx_reviews_status").on(t.status),
-    index("idx_reviews_updated").on(t.updatedAt),
-    check(
-      "check_reviews_metadata_json",
-      sql`json_valid(${t.metadata}) OR ${t.metadata} IS NULL`,
-    ),
-  ],
-);
-
-/* -----------------------------
-   REVIEW FINDINGS (file-level review results)
------------------------------- */
-
-export const reviewFindings = sqliteTable(
-  "review_findings",
-  {
-    id: text("id").primaryKey(),
-    reviewId: text("review_id")
-      .notNull()
-      .references(() => reviews.id, { onDelete: "cascade" }),
-    severity: text("severity", {
-      enum: ["critical", "warning", "info"],
-    }).notNull(),
-    file: text("file").notNull(),
-    lineStart: integer("line_start"),
-    lineEnd: integer("line_end"),
-    message: text("message").notNull(),
-    reason: text("reason").notNull(),
-    suggestion: text("suggestion"),
-    validated: integer("validated", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    isApproved: integer("is_approved", { mode: "boolean" })
-      .notNull()
-      .default(false),
-    metadata: text("metadata"),
-    createdAt: integer("created_at", { mode: "timestamp" })
-      .notNull()
-      .default(sql`(unixepoch())`),
-  },
-  (t) => [
-    index("idx_review_findings_review").on(t.reviewId),
-    index("idx_review_findings_severity").on(t.severity),
-    check(
-      "check_review_findings_metadata_json",
-      sql`json_valid(${t.metadata}) OR ${t.metadata} IS NULL`,
-    ),
-  ],
-);
-
-/* -----------------------------
-   WORKSPACE ACTIVITY (unified activity timeline)
------------------------------- */
-
-export const workspaceActivity = sqliteTable(
-  "workspace_activity",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    type: text("type", {
-      enum: ["diff", "review", "finding", "commit", "pr", "push", "pull"],
-    }).notNull(),
-    title: text("title").notNull(),
-    summary: text("summary"),
-    metadata: text("metadata"),
-    refId: text("ref_id"),
-    createdAt: integer("created_at", { mode: "timestamp" })
-      .notNull()
-      .default(sql`(unixepoch())`),
-  },
-  (t) => [
-    index("idx_workspace_activity_workspace").on(t.workspaceId),
-    index("idx_workspace_activity_type").on(t.type),
-    index("idx_workspace_activity_created").on(t.createdAt),
-    check(
-      "check_workspace_activity_metadata_json",
-      sql`json_valid(${t.metadata}) OR ${t.metadata} IS NULL`,
-    ),
-  ],
-);
-
 
 /* -----------------------------
    TOOL CALLS (invocation log)
@@ -1105,6 +1006,7 @@ export const toolCalls = sqliteTable(
   (t) => [
     index("idx_tool_calls_account_created").on(t.accountId, t.createdAt),
     index("idx_tool_calls_run").on(t.runId),
+    index("idx_tool_calls_history").on(t.runId, toolHistoryTime),
     index("idx_tool_calls_provider").on(t.providerId),
     index("idx_tool_calls_status").on(t.status),
 
@@ -1317,9 +1219,9 @@ export const spaces = sqliteTable(
     icon: text("icon"),
     themeConfig: text("theme_config"), // JSON
     // Agent engine this space drives on /code. Enum (not FK) so tests can
-    // insert spaces without seeding providers; writes are validated against
-    // the same id set in space.validation.ts.
-    providerId: text("provider_id", { enum: SUPPORTED_PROVIDER_IDS })
+    // insert spaces without seeding providers. Old spaces remain readable,
+    // while space.validation.ts only accepts providers that can run today.
+    providerId: text("provider_id", { enum: [...SUPPORTED_PROVIDER_IDS, LEGACY_COPILOT_PROVIDER_ID] })
       .notNull()
       .default(PROVIDER_IDS.claude),
     // Experience the space drives (developer / work / chat) — UI shape comes
@@ -1424,30 +1326,6 @@ export const entities = sqliteTable(
    - keep queryable state here
 ------------------------------ */
 
-export const tasks = sqliteTable(
-  "tasks",
-  {
-    entityId: text("entity_id")
-      .primaryKey()
-      .references(() => entities.id, { onDelete: "cascade" }),
-
-    status: text("status", { enum: ["todo", "doing", "done", "canceled"] })
-      .notNull()
-      .default("todo"),
-    dueAt: integer("due_at", { mode: "timestamp" }),
-    priority: integer("priority").notNull().default(0),
-    labels: text("labels"), // JSON array
-  },
-  (t) => [
-    index("idx_tasks_status").on(t.status),
-    index("idx_tasks_due").on(t.dueAt),
-    check(
-      "check_tasks_labels_json",
-      sql`json_valid(${t.labels}) OR ${t.labels} IS NULL`,
-    ),
-  ],
-);
-
 /**
  * Mains' own issue statuses (`@mains/contracts/issue-status`). The defaults are
  * seeded by the migration that created the table. `category` is what the inbox
@@ -1533,72 +1411,6 @@ export const issues = sqliteTable(
     index("idx_issues_repo").on(t.repo),
     check(
       "check_issues_labels_json",
-      sql`json_valid(${t.labels}) OR ${t.labels} IS NULL`,
-    ),
-  ],
-);
-
-/* -----------------------------
-   SIGNALS (error reports, crashes, alerts, feedback)
------------------------------- */
-
-export const signals = sqliteTable(
-  "signals",
-  {
-    entityId: text("entity_id")
-      .primaryKey()
-      .references(() => entities.id, { onDelete: "cascade" }),
-
-    source: text("source").notNull(), // sentry|crashlytics|slack|manual|datadog|logr ocket|...
-    level: text("level", {
-      enum: ["fatal", "critical", "error", "warning", "info"],
-    })
-      .notNull()
-      .default("error"),
-    category: text("category", {
-      enum: ["crash", "bug", "alert", "feedback", "exception", "other"],
-    })
-      .notNull()
-      .default("bug"),
-
-    state: text("state", {
-      enum: ["open", "resolved", "ignored", "regressed"],
-    })
-      .notNull()
-      .default("open"),
-
-    // Sentry/Crashlytics specific but universally useful
-    eventCount: integer("event_count").notNull().default(1),
-    affectedUsers: integer("affected_users"),
-    firstSeenAt: integer("first_seen_at", { mode: "timestamp" }),
-    lastSeenAt: integer("last_seen_at", { mode: "timestamp" }),
-
-    // Code context
-    stackTrace: text("stack_trace"),
-    file: text("file"),         // source file path
-    function: text("function"), // function/method name
-    line: integer("line"),
-
-    assignee: text("assignee"),
-    labels: text("labels"),     // JSON array
-    priority: integer("priority").notNull().default(0),
-
-    // Link to project (optional — for filtering signals by project)
-    projectId: text("project_id").references(() => projects.id, {
-      onDelete: "set null",
-    }),
-
-    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
-  },
-  (t) => [
-    index("idx_signals_source").on(t.source),
-    index("idx_signals_level").on(t.level),
-    index("idx_signals_category").on(t.category),
-    index("idx_signals_state").on(t.state),
-    index("idx_signals_project").on(t.projectId),
-    index("idx_signals_last_seen").on(t.lastSeenAt),
-    check(
-      "check_signals_labels_json",
       sql`json_valid(${t.labels}) OR ${t.labels} IS NULL`,
     ),
   ],
@@ -1696,6 +1508,85 @@ export const automationRuns = sqliteTable(
   ],
 );
 
+/* Playbooks belong to this backend, like the Mate assignments they coordinate. */
+export const playbookFiles = sqliteTable("playbook_files", {
+  id: text("id").primaryKey().notNull(),
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  bytes: blob("bytes", { mode: "buffer" }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+});
+
+export const playbooks = sqliteTable("playbooks", {
+  id: text("id").primaryKey().notNull(),
+  accountId: text("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  revision: integer("revision").notNull().default(1),
+  steps: text("steps", { mode: "json" }).$type<PlaybookStep[]>().notNull(),
+  annotations: text("annotations", { mode: "json" }).$type<PlaybookAnnotation[]>().notNull().default([]),
+  groups: text("canvas_groups", { mode: "json" }).$type<PlaybookGroup[]>().notNull().default([]),
+  lockedIds: text("canvas_locked_ids", { mode: "json" }).$type<string[]>().notNull().default([]),
+  scheduled: text("scheduled", { mode: "json" }).$type<PlaybookVersion & {
+    /** Sorted by due time. */
+    slots: { entryId: string; at: number }[];
+  }>(),
+  nextRunAt: integer("next_run_at", { mode: "timestamp" }),
+  scheduleError: text("schedule_error"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, t => [
+  index("idx_playbooks_account").on(t.accountId, t.updatedAt),
+  index("idx_playbooks_next_run").on(t.nextRunAt),
+  check("check_playbooks_steps", sql`json_valid(${t.steps})`),
+  check("check_playbooks_scheduled", sql`json_valid(${t.scheduled}) OR ${t.scheduled} IS NULL`),
+]);
+
+export const playbookRuns = sqliteTable("playbook_runs", {
+  id: text("id").primaryKey().notNull(),
+  playbookId: text("playbook_id").notNull().references(() => playbooks.id, { onDelete: "cascade" }),
+  requestKey: text("request_key").notNull(),
+  source: text("source", { enum: PLAYBOOK_SOURCES }).notNull(),
+  snapshot: text("snapshot", { mode: "json" }).$type<PlaybookVersion>().notNull(),
+  status: text("status", { enum: PLAYBOOK_STATUSES }).notNull(),
+  startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+}, t => [
+  index("idx_playbook_runs_history").on(t.playbookId, t.startedAt),
+  uniqueIndex("uniq_playbook_runs_request").on(t.playbookId, t.requestKey),
+  uniqueIndex("uniq_playbook_runs_active").on(t.playbookId).where(sql`${t.status} IN ('running', 'waiting', 'blocked')`),
+  check("check_playbook_runs_snapshot", sql`json_valid(${t.snapshot})`),
+]);
+
+export const playbookAttempts = sqliteTable("playbook_attempts", {
+  id: text("id").primaryKey().notNull(),
+  runId: text("run_id").notNull().references(() => playbookRuns.id, { onDelete: "cascade" }),
+  stepId: text("step_id").notNull(),
+  attempt: integer("attempt").notNull().default(1),
+  status: text("status", { enum: PLAYBOOK_STATUSES }).notNull(),
+  input: text("input").notNull(),
+  result: text("result"),
+  evidence: text("evidence", { mode: "json" }).$type<string[]>().notNull(),
+  error: text("error"),
+  assignmentId: text("assignment_id"),
+  workerRunId: text("worker_run_id"),
+  trace: text("trace", { mode: "json" }).$type<PlaybookTrace>(),
+  startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+}, t => [
+  uniqueIndex("uniq_playbook_attempts_step").on(t.runId, t.stepId, t.attempt),
+  check("check_playbook_attempts_evidence", sql`json_valid(${t.evidence})`),
+]);
+
+/** One committed delivery per run and Output card, independent of how many attempts it took. */
+export const playbookDeliveries = sqliteTable("playbook_deliveries", {
+  stepId: text("step_id").notNull(),
+  runId: text("run_id").notNull().references(() => playbookRuns.id, { onDelete: "cascade" }),
+  destination: text("destination", { enum: ["atlas", "notification"] }).notNull(),
+  title: text("title").notNull(),
+  pageId: text("page_id"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
+}, t => [primaryKey({ columns: [t.runId, t.stepId] })]);
+
 /* -----------------------------
    PULSES (scheduled work runs)
 ------------------------------ */
@@ -1736,13 +1627,14 @@ export const pulses = sqliteTable(
     prompt: text("prompt").notNull(),
 
     frequency: text("frequency", {
-      enum: ["hourly", "daily", "weekdays", "weekly"],
+      enum: PULSE_FREQUENCIES,
     }).notNull(),
 
     dayOfWeek: integer("day_of_week"), // 0=Sun..6=Sat, only for weekly
     hour: integer("hour").notNull().default(9), // 0-23, ignored for hourly
     minute: integer("minute").notNull().default(0), // 0-59
     timezone: text("timezone").notNull(),
+    schedule: text("schedule", { mode: "json" }).$type<RoutineSchedule>(),
 
     thinkingMode: integer("thinking_mode", { mode: "boolean" })
       .notNull()
@@ -1803,6 +1695,7 @@ export const pulseWebhookReceipts = sqliteTable("pulse_webhook_receipts", {
   hookId: text("hook_id").notNull().references(() => pulseWebhooks.id, { onDelete: "cascade" }),
   receivedAt: integer("received_at").notNull(),
   status: text("status", { enum: ["starting", "started", "failed", "skipped", "uncertain"] }).notNull(),
+  isTest: integer("is_test", { mode: "boolean" }).notNull().default(false),
   runId: text("run_id"),
   error: text("error"),
 }, (table) => [index("idx_pulse_webhook_receipts_hook_time").on(table.hookId, table.receivedAt)]);

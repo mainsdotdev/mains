@@ -1,7 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../../db/client";
 import { accounts } from "../../db/schema";
-import type { AccountRecord, UpdateAccountRequest } from "./account.dto";
+import type { AccountUpdateFields } from "@mains/contracts/account";
+import type { AccountRecord } from "./account.dto";
 
 // ─────────────────────────────────────────────────────────────
 // Repository - Drizzle queries
@@ -20,16 +21,27 @@ export const accountRepo = {
     await db.insert(accounts).values(data).onConflictDoNothing();
   },
 
-  async update(id: string, data: Partial<UpdateAccountRequest>): Promise<AccountRecord | null> {
+  async update(
+    id: string,
+    data: AccountUpdateFields,
+    expectedProfile?: Pick<AccountRecord, "displayName" | "avatarUrl">,
+  ): Promise<AccountRecord | null> {
     const db = getDb();
-    await db
+    const match = expectedProfile ? and(
+      eq(accounts.id, id),
+      sql`${accounts.displayName} IS ${expectedProfile.displayName}`,
+      sql`${accounts.avatarUrl} IS ${expectedProfile.avatarUrl}`,
+    ) : eq(accounts.id, id);
+    const updated = db
       .update(accounts)
       .set({
         ...data,
         updatedAt: sql`(unixepoch())`,
       })
-      .where(eq(accounts.id, id));
+      .where(match)
+      .returning()
+      .get();
 
-    return this.findById(id);
+    return updated ?? this.findById(id);
   },
 };

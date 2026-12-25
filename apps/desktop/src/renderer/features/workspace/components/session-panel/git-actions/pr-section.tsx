@@ -52,6 +52,8 @@ export function PrSection({
     workspaceId,
     status,
     isDefaultBranch,
+    gitHubCliBlock,
+    checkingGitHubCli,
     pending,
     begin,
     busy,
@@ -59,7 +61,8 @@ export function PrSection({
     toggleSection,
   } = panel;
   const isOpen = isSectionOpen("pr");
-  const canExpand = isOpen && !isDefaultBranch;
+  // A focus recheck pauses submission without closing the editor mid-draft.
+  const canExpand = isOpen && !isDefaultBranch && (!gitHubCliBlock || checkingGitHubCli);
   const {
     phase: editorPhase,
     expand: expandEditor,
@@ -166,8 +169,9 @@ export function PrSection({
       .finally(() => lease.finish(true));
   }, [workspaceId, providerId, generatingPr, generatePrBody, base, busy, begin]);
 
+  const createDisabled = !canExpand || !!gitHubCliBlock || busy || generatingPr;
   const handleCreatePr = useCallback(async () => {
-    if (busy || generatingPr || sendingRef.current) return;
+    if (createDisabled || sendingRef.current) return;
     const lease = begin("pr", JSON.stringify([prTitle.trim(), prBody, base, prDraft, providerId, media.assets.map((asset) => asset.id)]));
     if (!lease) return;
     sendingRef.current = true;
@@ -204,8 +208,7 @@ export function PrSection({
     }
   }, [
     workspaceId,
-    busy,
-    generatingPr,
+    createDisabled,
     media,
     begin,
     createPrGitFlow,
@@ -226,10 +229,9 @@ export function PrSection({
   }, [editorPhase, dismissEditor, onEditorOpenChange]);
 
   useLayoutEffect(() => {
-    if (editorPhase !== "closed" && !canExpand) {
-      resetEditor();
-      if (isOpen) toggleSection("pr");
-    }
+    if (canExpand) return;
+    if (editorPhase !== "closed") resetEditor();
+    if (isOpen) toggleSection("pr");
   }, [editorPhase, canExpand, isOpen, resetEditor, toggleSection]);
 
   const closeEditor = () => collapseEditor();
@@ -330,6 +332,7 @@ export function PrSection({
           toggleSection("pr");
         }}
         disabled={isDefaultBranch}
+        disabledReason={gitHubCliBlock}
         title={
           isDefaultBranch
             ? "Already on the default branch — nothing to open a PR from."
@@ -355,7 +358,8 @@ export function PrSection({
           icon={<PullRequest className="size-4" />}
           label="Create pull request"
           onClick={handleCreatePr}
-            disabled={busy || generatingPr}
+          disabled={createDisabled}
+          title={gitHubCliBlock?.title}
           loading={pending === "pr"}
         />
       </PanelCollapse>
@@ -391,7 +395,8 @@ export function PrSection({
             <Button
               variant="primary"
               onClick={handleCreatePr}
-              disabled={busy || generatingPr}
+              disabled={createDisabled}
+              title={gitHubCliBlock?.title}
               isLoading={pending === "pr"}
             >
               Create pull request

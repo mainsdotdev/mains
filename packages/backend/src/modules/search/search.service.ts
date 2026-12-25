@@ -9,8 +9,9 @@ import type {
   WorkspaceFileSearchQuery,
 } from "@mains/contracts/search";
 import { isModeId } from "@mains/contracts/modes";
-import { isProviderId } from "@mains/contracts/provider-ids";
+import { isStoredProviderId } from "@mains/contracts/provider-ids";
 import { accountService } from "../account";
+import { atlasService } from "../atlas";
 import { fileExplorerService } from "../fileExplorer";
 import { workspaceService } from "../workspace";
 import {
@@ -86,7 +87,7 @@ function runNavigation(row: RunSearchRow) {
     runId: row.id,
     collectionId: row.collectionId,
     spaceId: row.spaceId,
-    providerId: isProviderId(row.providerId) ? row.providerId : null,
+    providerId: isStoredProviderId(row.providerId) ? row.providerId : null,
     mode: isModeId(row.mode) ? row.mode : null,
   };
 }
@@ -204,15 +205,8 @@ export const searchService = {
     const limit = Math.min(MAX_LIMIT, Math.max(1, requestedLimit));
     const options = { accountId, query, limit };
 
-    const [workspaceRows, runRows, messageRows, documentRows] = await Promise.all([
-      Promise.resolve(searchRepo.findWorkspaces(options)),
-      Promise.resolve(searchRepo.findRuns(options)),
-      Promise.resolve(searchRepo.findMessages(options)),
-      Promise.resolve(searchRepo.findDocuments(options)),
-    ]);
-
     return [
-      ...workspaceRows.map<GlobalSearchResult>((row) => ({
+      ...searchRepo.findWorkspaces(options).map<GlobalSearchResult>((row) => ({
         id: row.id,
         kind: "workspace",
         title: row.name,
@@ -227,8 +221,17 @@ export const searchService = {
         mode: "developer",
         path: row.rootPath,
       })),
-      ...mergeRunResults(runRows, messageRows, query, limit),
-      ...documentRows.map((row) => mapDocument(row, query)),
+      ...mergeRunResults(searchRepo.findRuns(options), searchRepo.findMessages(options), query, limit),
+      ...searchRepo.findDocuments(options).map((row) => mapDocument(row, query)),
+      ...atlasService.searchLibrary(options).map(({ updatedAt, ...row }): GlobalSearchResult => ({
+        ...row, kind: "atlas", snippet: null, updatedAt: updatedAt.getTime(),
+      })),
+      ...searchRepo.findMates(options).map(({ updatedAt, ...row }): GlobalSearchResult => ({
+        ...row, kind: "mate", snippet: null, updatedAt: epochMilliseconds(updatedAt),
+      })),
+      ...searchRepo.findPlaybooks(options).map(({ updatedAt, ...row }): GlobalSearchResult => ({
+        ...row, kind: "playbook", snippet: null, updatedAt: epochMilliseconds(updatedAt),
+      })),
     ];
   },
 };

@@ -171,13 +171,13 @@ struct ComposerModelWheel: View {
         }
     }
     private var items: [Item] {
-        let catalogue = providerID == "opencode" ? OpenCodeModelDisplay.groups(models).flatMap(\.models) : models
+        let catalogue = ["opencode", "pi"].contains(providerID) ? OpenCodeModelDisplay.groups(models).flatMap(\.models) : models
         var result = catalogue.map { model in
             Item(id: model.id, title: model.label(for: providerID), displayName: model.displayName,
-                 accessibilityDetail: providerID == "opencode" ? OpenCodeModelDisplay.parts(model.displayName)?.provider : nil, model: model)
+                 accessibilityDetail: ["opencode", "pi"].contains(providerID) ? OpenCodeModelDisplay.parts(model.displayName)?.provider : nil, model: model)
         }
         if !result.contains(where: { $0.id == selectedID }) {
-            let name = pendingModel?.label(for: providerID) ?? (providerID == "opencode" ? OpenCodeModelDisplay.parts(selectedID)?.name : nil) ?? selectedID
+            let name = pendingModel?.label(for: providerID) ?? (["opencode", "pi"].contains(providerID) ? OpenCodeModelDisplay.parts(selectedID)?.name : nil) ?? selectedID
             let title = !name.isEmpty ? name : loading ? "" : models.isEmpty ? "No models available" : "Select model"
             result.insert(Item(id: selectedID, title: title, displayName: pendingModel?.displayName ?? selectedID,
                                accessibilityDetail: selectedID.isEmpty ? nil : "Saved selection", model: nil), at: 0)

@@ -533,93 +533,6 @@ export function findClaudeBinary(): string | null {
   return null;
 }
 
-export interface CopilotRuntime {
-  path: string;
-  source: ProviderCliSource;
-}
-
-function copilotRuntimePlatform(): string {
-  if (process.platform === "linux") {
-    const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined;
-    return `${report?.header?.glibcVersionRuntime === undefined ? "linuxmusl" : "linux"}-${process.arch}`;
-  }
-  return `${process.platform}-${process.arch}`;
-}
-
-function resolveBundledCopilotBinary(
-  nativePkg: string,
-  entrypoint: string,
-  validate: (binary: string) => boolean = isExecutableFile,
-): CopilotRuntime | null {
-  const runtime = getBackendRuntime();
-  if (runtime.isPackaged()) {
-    const appPath = runtime.getAppPath();
-    const candidates = [
-      path.join(appPath + ".unpacked", ".vite", "build", "node_modules", nativePkg, entrypoint),
-    ];
-    if (!appPath.endsWith(".asar")) {
-      candidates.push(path.join(appPath, ".vite", "build", "node_modules", nativePkg, entrypoint));
-    }
-    const binary = candidates.find(validate);
-    return binary ? { path: binary, source: "bundled" } : null;
-  }
-
-  try {
-    const hostRequire = createRequire(path.join(runtime.getAppPath(), "package.json"));
-    const sdkRequire = createRequire(hostRequire.resolve("@github/copilot-sdk"));
-    // SDK platform packages contain assets rather than a JS entry point.
-    // Resolve their directory through the host SDK's module search paths.
-    const packageRoot = (sdkRequire.resolve.paths(nativePkg) ?? [])
-      .map((base) => path.join(base, nativePkg))
-      .find((root) => fs.existsSync(path.join(root, "package.json")));
-    if (!packageRoot) return null;
-    const binary = path.join(packageRoot, entrypoint);
-    return validate(binary) ? { path: binary, source: "bundled" } : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Runs, discovery and account checks use the SDK's version-matched runtime. */
-export function resolveCopilotRuntime(configuredBinary?: string): CopilotRuntime | null {
-  if (configuredBinary) {
-    const configured = path.resolve(configuredBinary);
-    if (isExecutableFile(configured)) return { path: configured, source: "configured" };
-  }
-
-  const platform = copilotRuntimePlatform();
-  const binaryName = process.platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime";
-  return resolveBundledCopilotBinary(
-    `@github/copilot-sdk-${platform}`,
-    path.join("prebuilds", platform, binaryName),
-    (binary) => {
-      if (!isExecutableFile(binary)) return false;
-      try {
-        const library = fs.statSync(path.join(path.dirname(binary), "runtime.node"));
-        return library.isFile() && library.size > 0;
-      } catch {
-        return false;
-      }
-    },
-  );
-}
-
-/** Prevent the bundled launcher from switching to a separately updated cache. */
-export function copilotRuntimeArgs(runtime: CopilotRuntime): string[] {
-  return runtime.source === "bundled" ? ["--no-auto-update"] : [];
-}
-
-export function copilotAuthLoginCommand(runtime: CopilotRuntime): string | undefined {
-  // The SDK runtime is headless and has no login command. Ship the matching
-  // full CLI for device login; both read Copilot's saved credentials.
-  const cli = runtime.source === "configured" ? runtime : resolveBundledCopilotBinary(
-    `@github/copilot-${copilotRuntimePlatform()}`,
-    process.platform === "win32" ? "copilot.exe" : "copilot",
-  );
-  if (!cli) return undefined;
-  return providerLoginCommand(cli.path, [...copilotRuntimeArgs(cli), "login"]);
-}
-
 // ─────────────────────────────────────────────────────────────
 // CLI Detection Helpers (non-throwing)
 //
@@ -656,30 +569,6 @@ function firstExecutable(candidates: string[]): string | null {
     }
   }
   return null;
-}
-
-/**
- * Locate the `copilot` CLI binary on the user's machine.
- * System installation discovery; provider execution uses resolveCopilotRuntime.
- */
-export function findCopilotBinaryPath(): string | null {
-  const onPath = whichBinary("copilot");
-  if (onPath) return onPath;
-
-  const homedir = os.homedir();
-  const candidates = isWindowsPlatform
-    ? [
-        path.join(homedir, ".npm-global", "bin", "copilot.cmd"),
-        path.join(homedir, "AppData", "Roaming", "npm", "copilot.cmd"),
-      ]
-    : [
-        path.join(homedir, ".local", "bin", "copilot"),
-        "/opt/homebrew/bin/copilot",
-        "/usr/local/bin/copilot",
-        path.join(homedir, ".npm-global", "bin", "copilot"),
-      ];
-
-  return firstExecutable(candidates);
 }
 
 /**
@@ -776,6 +665,17 @@ export function findAntigravityBinaryPath(): string | null {
   ]);
 }
 
+export function findPiBinaryPath(): string | null {
+  return whichBinary("pi") ?? firstExecutable(isWindowsPlatform ? [
+    path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "pi", "pi.exe"),
+    path.join(process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming"), "npm", "pi.cmd"),
+  ] : [
+    path.join(os.homedir(), ".local", "bin", "pi"),
+    "/usr/local/bin/pi",
+    "/opt/homebrew/bin/pi",
+  ]);
+}
+
 export type { DetectedClis } from "@mains/contracts/provider-cli";
 
 /**
@@ -792,18 +692,16 @@ function configuredBinaryExists(binary: string): boolean {
  * settings pages to tell a missing CLI apart from a signed-out one.
  */
 export function detectInstalledClis(
-  binaries: Partial<Record<"claude" | "copilot" | "codex" | "cursor" | "opencode" | "antigravity", string>> = {},
+  binaries: Partial<Record<"claude" | "codex" | "cursor" | "opencode" | "antigravity" | "pi", string>> = {},
 ): DetectedClis {
   const claude = resolveClaudeRuntime(binaries.claude);
-  const copilot = resolveCopilotRuntime(binaries.copilot);
   return {
     claude: claude !== null,
     ...(claude ? { claudeSource: claude.source } : {}),
-    copilot: copilot !== null,
-    ...(copilot ? { copilotSource: copilot.source } : {}),
     codex: binaries.codex ? configuredBinaryExists(binaries.codex) : findCodexBinaryPath() !== null,
     cursor: binaries.cursor ? configuredBinaryExists(binaries.cursor) : findCursorBinaryPath() !== null,
     opencode: binaries.opencode ? configuredBinaryExists(binaries.opencode) : findOpenCodeBinaryPath() !== null,
+    pi: binaries.pi ? configuredBinaryExists(binaries.pi) : findPiBinaryPath() !== null,
     antigravity: binaries.antigravity
       ? configuredBinaryExists(binaries.antigravity)
       : findAntigravityBinaryPath() !== null,

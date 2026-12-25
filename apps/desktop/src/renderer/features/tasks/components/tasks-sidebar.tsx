@@ -5,6 +5,7 @@ import {
   SIDEBAR_ACTION_ICON,
   SidebarGroupSection,
 } from "@/components/layout/sidebar/sidebar-group-section";
+import { SidebarBottomRow } from "@/components/layout/sidebar/sidebar-bottom-row";
 import { SidebarTopRows } from "@/components/layout/sidebar/sidebar-top-rows";
 import { ConnectionModalHost } from "@/features/settings/components/connections/connection-modals";
 import { ProviderIcon } from "@/features/workspace/components/provider-icon";
@@ -20,6 +21,7 @@ import {
 import { useTasksScope } from "../hooks/use-tasks-scope";
 import {
   ALL_SCOPE,
+  allTasksLabel,
   issueScopeCounts,
   resourceLabel,
   supportsPullRequests,
@@ -111,9 +113,10 @@ export function TasksSidebar() {
   }, [connectionsLoaded, connected, scope.provider, setScope]);
 
   const showAvailable = adding || connected.length === 0;
+  const showAddConnection = available.length > 0 && connected.length > 0;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col [--connection-offset:calc(var(--nav-rail-size)_-_var(--nav-rail-width))]">
       <SidebarTopRows header={
         <div className="flex w-full items-center justify-between gap-2 px-2">
           <Text as="h2" size="base" weight="medium" className="font-sf-expanded">Tasks</Text>
@@ -137,7 +140,7 @@ export function TasksSidebar() {
           <ScopeRow
             className={SIDEBAR_PRIMARY_ACTION_CLASS}
             icon={<Inbox className="size-3.5 shrink-0" />}
-            label={tab === "issues" ? "All issues" : "All pull requests"}
+            label={allTasksLabel(tab)}
             count={issuesTabConnected ? counts?.total ?? null : null}
             capped={countsCapped}
             active={!scope.provider}
@@ -146,7 +149,7 @@ export function TasksSidebar() {
         </nav>
       </SidebarTopRows>
 
-      <div className="scroll-bounce min-h-0 flex-1 overflow-y-auto noscrollbar px-3">
+      <div className={cn("scroll-bounce min-h-0 flex-1 overflow-y-auto noscrollbar px-3", connected.length > 0 && "min-h-9")}>
         {connected.map((connection) => (
           <ConnectionGroup
             key={connection.id}
@@ -161,7 +164,7 @@ export function TasksSidebar() {
       </div>
 
       {available.length > 0 && (
-        <div className="shrink-0 px-3 pb-3 pt-2">
+        <div className={cn("flex min-h-0 flex-col px-3 py-2", showAddConnection && "ml-(--connection-offset)")}>
           {/* Rises out of "Add connection": the panel grows from 0fr (upward,
               since it sits at the bottom) and the rows slide up into place,
               the one nearest the button first. Kept mounted so closing
@@ -169,11 +172,11 @@ export function TasksSidebar() {
           <div
             inert={!showAvailable}
             aria-hidden={!showAvailable}
-            className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+            className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
               showAvailable ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
             }`}
           >
-            <nav aria-label="Available connections" className="min-h-0 overflow-hidden">
+            <nav aria-label="Available connections" className="scroll-bounce min-h-0 overflow-y-auto noscrollbar">
               {available.map((connection, index) => (
                 <div
                   key={connection.id}
@@ -195,18 +198,20 @@ export function TasksSidebar() {
               ))}
             </nav>
           </div>
-          {connected.length > 0 && (
-            <Button
-              className={itemClass(false)}
-              aria-expanded={showAvailable}
-              onClick={() => setAdding((open) => !open)}
-            >
-              <Plus className="size-3.5 shrink-0" />
-              <span>Add connection</span>
-            </Button>
-          )}
         </div>
       )}
+      <SidebarBottomRow>
+        {showAddConnection && (
+          <Button
+            className={cn(itemClass(false), "ml-[calc(var(--connection-offset)_+_0.25rem)] w-auto min-w-0")}
+            aria-expanded={showAvailable}
+            onClick={() => setAdding((open) => !open)}
+          >
+            <Plus className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">Add connection</span>
+          </Button>
+        )}
+      </SidebarBottomRow>
 
       <ConnectionModalHost
         activeModal={activeModal}

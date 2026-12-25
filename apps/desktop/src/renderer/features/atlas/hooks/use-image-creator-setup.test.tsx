@@ -73,6 +73,15 @@ describe("image creator setup through Redux and transport", () => {
     await waitFor(() => expect(h.result.current.space?.id).toBe("codex"));
     expect(invoke.mock.calls.some(([channel]) => channel === CHANNELS.space.create)).toBe(false);
   });
+  it("avoids a duplicate Space name if archived or other-provider Spaces already use it", async () => {
+    spaces = [{ ...space, id: "archived", isArchived: true },
+      { ...space, id: "different", name: "Codex 2", providerId: "cursor", mode: "developer" }];
+    const h = harness();
+    await waitFor(() => expect(h.result.current.space?.providerId).toBe("codex"));
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.space.create, [expect.objectContaining({
+      name: "Codex 3", providerId: "codex", mode: "work",
+    })]);
+  });
   it("rejects a creation returned for a different account", async () => {
     const original = invoke.getMockImplementation()!;
     invoke.mockImplementation((channel, args) => channel === CHANNELS.space.create
@@ -93,7 +102,7 @@ describe("image creator setup through Redux and transport", () => {
     expect(h.result.current.error).toContain("connection changed");
   });
   it.each([
-    ["missing", null], ["wrong account", { accountId: "other" }], ["wrong provider", { providerId: "claude_code" }], ["wrong mode", { mode: "chat" }],
+    ["missing", null], ["wrong account", { accountId: "other" }], ["wrong provider", { providerId: "claude_code" }], ["unmarked Cursor", { providerId: "cursor" }], ["wrong mode", { mode: "chat" }],
   ])("rejects a routed run with %s identity instead of creating a new space", async (_name, patch) => {
     spaces = [space]; run = patch === null ? null : { ...run, ...patch };
     const h = harness("run");

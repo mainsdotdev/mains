@@ -26,17 +26,7 @@ export interface SelectBackgroundRunsInput {
   visibleRunId: string | null;
 }
 
-/**
- * A run is on screen when the workspace page is showing its workspace *and*
- * driving its provider — which is exactly the pair that puts its tab in the tab
- * bar, since the page loads a workspace's runs filtered by provider id
- * (`use-workspace-runs.loadWorkspaceRuns`).
- *
- * Provider, not space: two spaces can drive the same agent, and a run's tab is
- * present under either of them. Matching on space would also have meant
- * matching on a field that runs did not carry until recently, so every run —
- * including the one the user was watching — read as backgrounded.
- */
+/** The workspace strip shows all providers. Mates keep their own conversations. */
 export function selectBackgroundRuns({
   activeRuns,
   visibleWorkspaceId,
@@ -52,7 +42,7 @@ export function selectBackgroundRuns({
     const isWorkspaceRunOnScreen =
       !!visibleWorkspaceId &&
       run.workspaceId === visibleWorkspaceId &&
-      run.providerId === visibleProviderId &&
+      !run.assistantId &&
       run.mode === visibleMode;
     return !isDirectlyOnScreen && !isWorkspaceRunOnScreen;
   });
@@ -101,14 +91,17 @@ interface SpaceChoice {
 }
 
 /** The route supplies the run mode. Prefer the run's Space, then the active Space of its provider. */
-export function resolveRunSpaceTarget(
-  run: Pick<ActiveRun, "spaceId" | "providerId">,
-  spaces: readonly SpaceChoice[],
+export function resolveRunSpaceTarget<T extends SpaceChoice>(
+  run: { spaceId?: string | null; providerId: string },
+  spaces: readonly T[],
   activeSpaceId: string | null,
-): SpaceChoice | null {
+  allSpaces: readonly T[] = spaces,
+): T | null {
+  // Only an exact match can restore an archived profile.
+  const exact = allSpaces.find((space) => space.id === run.spaceId && space.providerId === run.providerId);
+  if (exact) return exact;
   const matching = spaces.filter((space) => space.providerId === run.providerId);
-  return matching.find((space) => space.id === run.spaceId)
-    ?? matching.find((space) => space.id === activeSpaceId)
+  return matching.find((space) => space.id === activeSpaceId)
     ?? matching[0]
     ?? null;
 }

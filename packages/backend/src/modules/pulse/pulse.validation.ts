@@ -1,4 +1,5 @@
-import type { CreatePulseInput, UpdatePulseInput, PulseFrequency } from "./pulse.dto";
+import type { CreatePulseInput, UpdatePulseInput } from "./pulse.dto";
+import { PULSE_FREQUENCIES } from "@mains/contracts/routine-schedule";
 import { isEffortLevel } from "@mains/contracts/effort-levels";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import {
@@ -8,11 +9,32 @@ import {
   providerSupportsMode,
 } from "@mains/contracts/modes";
 
-const FREQUENCIES: PulseFrequency[] = ["hourly", "daily", "weekdays", "weekly"];
-
 function validEffort(providerId: string, level: unknown): boolean {
   return typeof level === "string" &&
-    (providerId === PROVIDER_IDS.codex || level === "" || isEffortLevel(level));
+    (providerId === PROVIDER_IDS.codex || providerId === PROVIDER_IDS.antigravity || providerId === PROVIDER_IDS.pi ||
+      level === "" || isEffortLevel(level));
+}
+
+export function validateRecurrence(input: UpdatePulseInput): string | null {
+  const schedule = input.schedule;
+  if (schedule == null) return input.frequency === "monthly" ? "Choose a start date for a monthly schedule" : null;
+  if (typeof schedule !== "object" || Array.isArray(schedule)) return "Invalid calendar schedule";
+
+  const { startDate, interval, daysOfWeek } = schedule;
+  if (typeof startDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || startDate.startsWith("0000")) return "Choose a valid start date";
+  const date = new Date(`${startDate}T00:00:00Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== startDate) return "Choose a valid start date";
+  if (!Number.isSafeInteger(interval) || interval < 1) return "Repeat interval must be a positive whole number";
+  if (!Array.isArray(daysOfWeek) || daysOfWeek.length > 7 || new Set(daysOfWeek).size !== daysOfWeek.length ||
+      [...daysOfWeek].some(day => !Number.isInteger(day) || day < 0 || day > 6)) return "Choose valid days of the week";
+  if (input.frequency === "weekly" && (input.dayOfWeek == null || !daysOfWeek.includes(input.dayOfWeek))) {
+    return "Choose at least one weekly day, including the primary day";
+  }
+  if (input.frequency !== "weekly" && daysOfWeek.length) return "Selected days require a weekly schedule";
+  if (!Number.isInteger(input.hour) || !Number.isInteger(input.minute)) return "Choose a valid schedule time";
+  try { new Intl.DateTimeFormat("en-US", { timeZone: input.timezone }).format(); }
+  catch { return "Choose a valid schedule timezone"; }
+  return null;
 }
 
 export function validateCreate(input: CreatePulseInput): string | null {
@@ -39,7 +61,7 @@ export function validateCreate(input: CreatePulseInput): string | null {
   if (!input.model) return "model is required";
   if (!input.title?.trim()) return "title is required";
   if (!input.prompt?.trim()) return "prompt is required";
-  if (!FREQUENCIES.includes(input.frequency)) return `Invalid frequency: ${input.frequency}`;
+  if (!PULSE_FREQUENCIES.includes(input.frequency)) return `Invalid frequency: ${input.frequency}`;
 
   if (input.frequency === "weekly") {
     if (input.dayOfWeek == null || input.dayOfWeek < 0 || input.dayOfWeek > 6) {
@@ -57,13 +79,13 @@ export function validateCreate(input: CreatePulseInput): string | null {
     return `Invalid effortLevel: ${input.effortLevel}`;
   }
 
-  return null;
+  return validateRecurrence(input);
 }
 
 /** Validate the merged settings so an effort-only patch uses the saved provider. */
 export function validateUpdate(input: UpdatePulseInput & { providerId: string }): string | null {
   if (input.scheduleEnabled !== undefined && typeof input.scheduleEnabled !== "boolean") return "Invalid schedule setting";
-  if (input.frequency !== undefined && !FREQUENCIES.includes(input.frequency)) {
+  if (input.frequency !== undefined && !PULSE_FREQUENCIES.includes(input.frequency)) {
     return `Invalid frequency: ${input.frequency}`;
   }
   if (input.hour !== undefined && (input.hour < 0 || input.hour > 23)) {
@@ -81,5 +103,5 @@ export function validateUpdate(input: UpdatePulseInput & { providerId: string })
   ) {
     return `Invalid effortLevel: ${input.effortLevel}`;
   }
-  return null;
+  return validateRecurrence(input);
 }

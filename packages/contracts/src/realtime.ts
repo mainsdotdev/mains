@@ -1,6 +1,19 @@
 import type { ConversationSettings } from "./run-settings";
 import type { ModeId } from "./modes";
 
+export interface RealtimeVoiceDetails {
+  accent?: string;
+  description?: string;
+  previewUrl?: string;
+}
+
+/** Only public English recordings from the Codex voice CDN may reach the player. */
+export function codexEnglishPreviewUrl(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= 512 &&
+    /^https:\/\/persistent\.oaistatic\.com\/voice\/previews\/[\w-]+\.en(?:-[A-Za-z]+)?(?:\.[\w-]+)?\.(?:m4a|mp3|wav)$/.test(value)
+    ? value : undefined;
+}
+
 /** Voices advertised for the provider's native conversation protocol. */
 export interface RealtimeVoiceCatalog {
   voices: string[];
@@ -8,6 +21,8 @@ export interface RealtimeVoiceCatalog {
   accountPreference?: {
     selectedVoice: string;
     voiceNames: Record<string, string>;
+    /** Indexed by the native id, which can differ from the display name. */
+    voiceDetails?: Record<string, RealtimeVoiceDetails>;
   };
 }
 

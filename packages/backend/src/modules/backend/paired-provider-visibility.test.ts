@@ -86,7 +86,9 @@ it("only hides Antigravity from paired iOS sockets without support", async () =>
   expect(await invoke(olderIOS, CHANNELS.runs.getAll, [1])).toEqual({ success: true, data: [codexRun] });
   expect(await invoke(olderIOS, CHANNELS.runs.getByWorkspace, [workspace.id, { limit: 1 }])).toEqual({ success: true, data: [codexRun] });
   expect(await invoke(olderIOS, CHANNELS.runs.listActive)).toEqual({ success: true, data: [codexRun] });
-  expect(await invoke(olderIOS, CHANNELS.runs.getById, ["antigravity-run"])).toEqual({ success: true, data: null });
+  expect(await invoke(olderIOS, CHANNELS.runs.getById, ["antigravity-run"])).toEqual({
+    success: false, error: "Update Mains on your iPhone to use this provider.",
+  });
 
   const search = [{ accountId: "default", query: "Release checks", limit: 1 }];
   expect(await invoke(olderIOS, CHANNELS.search.conversations, search)).toEqual({

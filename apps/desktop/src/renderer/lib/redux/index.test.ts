@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getStoredState } from "redux-persist";
+import storage from "redux-persist/lib/storage";
 import { CHANNELS } from "@mains/contracts/channels";
 import { ok } from "@mains/contracts/service-response";
 import { resetTransport, setTransport } from "../transport";
@@ -7,7 +9,8 @@ import { baseApi } from "./api/baseApi";
 import { appSettingsApi, type AppSettings } from "./api/appSettingsApi";
 import { persistor, store } from "./index";
 import { readPersistedAppSetting } from "./persist-boot";
-import { setInstalledAppsHintSeen } from "./slices/appSettingsSlice";
+import { completeGitHubProfilePrompt, setInstalledAppsHintSeen, setSessionSourcesCollapsed } from "./slices/appSettingsSlice";
+import { assistantAccountOwner, rememberAssistantScreen } from "./slices/assistantsSlice";
 
 let settings: AppSettings;
 const invoke = vi.fn(async () => ok(settings));
@@ -43,6 +46,40 @@ it("saves the installed-apps hint acknowledgement in persisted app settings", as
   store.dispatch(setInstalledAppsHintSeen(true));
   await persistor.flush();
   expect(readPersistedAppSetting("installedAppsHintSeen", (value): value is boolean => typeof value === "boolean", false)).toBe(true);
+});
+
+it("remembers the GitHub profile prompt choice in persisted app settings", async () => {
+  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  store.dispatch(completeGitHubProfilePrompt());
+  await persistor.flush();
+  expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ githubProfilePromptCompleted: true });
+});
+
+it("remembers the session panel's Sources section state for every workspace", async () => {
+  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  expect(store.getState().appSettings.sessionSourcesCollapsed).toBe(false);
+  store.dispatch(setSessionSourcesCollapsed(true));
+  await persistor.flush();
+  expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ sessionSourcesCollapsed: true });
+  store.dispatch(setSessionSourcesCollapsed(false));
+  await persistor.flush();
+  expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ sessionSourcesCollapsed: false });
+});
+
+it("persists the last active Mate and each saved panel view by backend and account", async () => {
+  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  const local = assistantAccountOwner("local", "account");
+  const remote = assistantAccountOwner("remote", "account");
+  store.dispatch(rememberAssistantScreen({ accountKey: local, assistantId: "website", archived: false, panel: { open: false, tab: "memory" } }));
+  store.dispatch(rememberAssistantScreen({ accountKey: local, assistantId: "release", archived: false, panel: { open: true, tab: "tools" } }));
+  store.dispatch(rememberAssistantScreen({ accountKey: remote, assistantId: "release", archived: false, panel: { open: false, tab: "chats" } }));
+  await persistor.flush();
+  expect(await getStoredState({ key: "assistants", storage })).toMatchObject({
+    screens: {
+      [local]: { lastActiveMateId: "release", panels: { website: { open: false, tab: "memory" }, release: { open: true, tab: "tools" } } },
+      [remote]: { lastActiveMateId: "release", panels: { release: { open: false, tab: "chats" } } },
+    },
+  });
 });
 
 describe("renderer cache refresh", () => {

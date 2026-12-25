@@ -15,7 +15,7 @@ const reviewLabels = new Map(Object.entries({
 
 export function homeCardInstructions(perSourceLimit: number, artworkEnabled = true): string {
   const illustration = artworkEnabled
-    ? '\nDescribe a distinct, recognizable object for a new illustration of each item\'s topic, such as "a mint desktop computer with a tiny comet sticker". Use no names, addresses, numbers, brands or private specifics. The image model gets only that object description and reference images.'
+    ? '\nDescribe a distinct, recognizable object for a new illustration of each item\'s topic, such as "a mint desktop computer with a tiny comet sticker". Use no names, addresses, numbers, brands or private specifics. The image model gets only that object description and a style reference image.'
     : "";
   const artworkField = artworkEnabled ? ',"artworkSubject":"…"' : "";
   return `Write a concise personal briefing in the requested language from the supplied plugin previews.

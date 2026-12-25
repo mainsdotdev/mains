@@ -6,8 +6,6 @@ export {
   workspacePathExists,
   assertWorkspacePathExists,
   assertWorkspaceCanExecute,
-  logWorkspaceActivity,
-  emitFindingsChanged,
   recordWorkspaceDiff,
   clearWorkspaceDiff,
 } from "./workspace.service";
@@ -26,23 +24,9 @@ export type {
   WorkspaceListResponse,
   WorkspaceGitState,
   ScriptCompleteEvent,
-  // activity
-  ActivityType,
-  ActivityResponse,
-  CreateActivityPayload,
   // diffs
   WorkspaceDiffResponse,
   WorkspaceDiffSummaryResponse,
   CreateDiffPayload,
   UpdateDiffPayload,
-  // reviews
-  ReviewStatus,
-  ReviewResponse,
-  CreateReviewPayload,
-  UpdateReviewPayload,
-  // findings
-  FindingSeverity,
-  ReviewFindingResponse,
-  CreateReviewFindingPayload,
-  UpdateReviewFindingPayload,
 } from "./workspace.dto";

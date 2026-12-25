@@ -1,3 +1,4 @@
+import { registerPlaybooksIpc, unregisterPlaybooksIpc, playbooksService } from "@mains/backend/modules/playbooks";
 import { registerAssistantsIpc, unregisterAssistantsIpc, assistantWork } from "@mains/backend/modules/assistants";
 import { shutdownUserDecisions } from "@mains/backend/modules/runs";
 import { createResourceLifecycle, type ResourceScope } from "@mains/backend/runtime/resource-lifecycle";
@@ -72,7 +73,10 @@ import {
   unregisterWorkspaceDialogIpc,
 } from "./modules/workspace/workspace.dialog.ipc";
 import { registerAtlasIpc, unregisterAtlasIpc, shutdownAtlasBookmarks } from "@mains/backend/modules/atlas";
-import { registerRunsIpc, unregisterRunsIpc, configureRunNotificationSink, startAttachmentMaintenance, stopAttachmentMaintenance } from "@mains/backend/modules/runs";
+import {
+  registerRunsIpc, unregisterRunsIpc, configureRunNotificationSink, startAttachmentMaintenance, stopAttachmentMaintenance,
+  startConversationShareMaintenance, stopConversationShareMaintenance,
+} from "@mains/backend/modules/runs";
 import { createElectronRunNotificationSink, startPullRequestNotifications } from "./modules/runs/run-notifications";
 import { runSessionRegistry } from "@mains/backend/modules/runs";
 import { registerProjectsIpc, unregisterProjectsIpc } from "@mains/backend/modules/projects";
@@ -109,6 +113,16 @@ import {
   unregisterThemeSourceIpc,
   registerWindowAppearanceIpc,
   unregisterWindowAppearanceIpc,
+  registerNewMenuIpc,
+  unregisterNewMenuIpc,
+  registerCommandMenuIpc,
+  unregisterCommandMenuIpc,
+  registerNavigationRailGlassIpc,
+  unregisterNavigationRailGlassIpc,
+  registerNativeDropdownIpc,
+  unregisterNativeDropdownIpc,
+  registerPaneCaptureIpc,
+  unregisterPaneCaptureIpc,
   registerOnboardingWindowIpc,
   unregisterOnboardingWindowIpc,
   applySavedDockIcon,
@@ -171,6 +185,7 @@ import {
   unregisterAppshotsIpc,
   appshotsService,
 } from "./modules/appshots";
+import { registerDictationIpc, unregisterDictationIpc } from "./modules/dictation";
 import {
   registerKeyboardShortcutsIpc,
   unregisterKeyboardShortcutsIpc,
@@ -925,11 +940,12 @@ async function initializeAppResources(scope: ResourceScope) {
     registerAtlasIpc();
     registerRunsIpc();
     startAttachmentMaintenance();
+    startConversationShareMaintenance();
     registerFileExplorerIpc();
     registerFileExplorerDialogIpc();
     registerGitFlowIpc();
     registerTerminalIpc();
-    registerImageProxyHandler();
+    registerImageProxyHandler(() => getMainWindow()?.webContents.mainFrame.origin);
     registerBrowserPreviewHandler();
     registerImageProxyIpc();
     registerMcpAppsProtocolHandler();
@@ -939,11 +955,13 @@ async function initializeAppResources(scope: ResourceScope) {
     updatesService.initialize();
     registerAutomationsIpc();
     registerPulseIpc();
+    registerPlaybooksIpc();
     registerPullRequestsIpc();
     registerBrowserIpc();
     registerHtmlAppsIpc();
     registerBrowserChatWindowIpc();
     registerAppshotsIpc();
+    registerDictationIpc();
     registerKeyboardShortcutsIpc();
     registerSshIpc();
     registerRemoteBackendsIpc();
@@ -961,6 +979,7 @@ async function initializeAppResources(scope: ResourceScope) {
     pulseService.start();
     pullRequestWatchService.start();
     assistantWork.start();
+    playbooksService.start();
 
     // Shell utilities
     ipcMain.handle(CHANNELS.shell.openExternal, async (_, url: string) => {
@@ -1121,6 +1140,11 @@ async function initializeAppResources(scope: ResourceScope) {
     registerWindowRequestIpc();
     registerThemeSourceIpc();
     registerWindowAppearanceIpc();
+    registerNewMenuIpc();
+    registerCommandMenuIpc();
+    registerNavigationRailGlassIpc();
+    registerNativeDropdownIpc();
+    registerPaneCaptureIpc();
     registerOnboardingWindowIpc();
     registerDockIconIpc();
 
@@ -1268,6 +1292,7 @@ async function cleanupAppResources() {
     console.log("Cleaning up application...");
     unregisterHtmlAppsIpc();
     htmlAppsService.closeWindows();
+    await playbooksService.stop();
     await assistantWork.stop();
     await Promise.all([automationsService.stop(), pulseService.stop(), pullRequestWatchService.stop(), sshService.closeAllTunnels(), shutdownAtlasBookmarks(), appshotsService.stop(), keyboardShortcutsService.stop()]);
 
@@ -1288,13 +1313,13 @@ async function cleanupAppResources() {
     // Stop `tailscale serve` if this process started it (no-op otherwise)
     await tailscaleService.stopServeIfActive();
 
-    // Shutdown work adapters (Copilot, Claude Code, etc.)
+    // Shutdown work adapters (Claude Code, Codex, etc.)
     powerMonitor.off("resume", resumeHomeCardSchedule);
     await Promise.all([unregisterBackendIpc(), shutdownAllWorkAdapters()]);
 
     // Force-finalize any active run sessions (releases sleep blockers,
     // marks runs as failed in DB so they don't sit as "running" across restart)
-    runSessionRegistry.shutdownAll();
+    await runSessionRegistry.shutdownAll();
 
     // Unregister IPC handlers
     unregisterAccountIpc();
@@ -1311,6 +1336,7 @@ async function cleanupAppResources() {
     unregisterAssistantsIpc();
     unregisterCollectionsIpc();
     await unregisterAtlasIpc();
+    await stopConversationShareMaintenance();
     await stopAttachmentMaintenance();
     unregisterRunsIpc();
     unregisterFileExplorerIpc();
@@ -1324,11 +1350,13 @@ async function cleanupAppResources() {
     unregisterUpdatesIpc();
     unregisterAutomationsIpc();
     unregisterPulseIpc();
+    unregisterPlaybooksIpc();
     unregisterPullRequestsIpc();
     try { browserService.destroy(); } catch { /* ignore */ }
     unregisterBrowserIpc();
     unregisterBrowserChatWindowIpc();
     unregisterAppshotsIpc();
+    unregisterDictationIpc();
     unregisterKeyboardShortcutsIpc();
     unregisterSshIpc();
     unregisterRemoteBackendsIpc();
@@ -1350,6 +1378,11 @@ async function cleanupAppResources() {
     unregisterWindowRequestIpc();
     unregisterThemeSourceIpc();
     unregisterWindowAppearanceIpc();
+    unregisterNewMenuIpc();
+    unregisterCommandMenuIpc();
+    unregisterNavigationRailGlassIpc();
+    unregisterNativeDropdownIpc();
+    unregisterPaneCaptureIpc();
     unregisterOnboardingWindowIpc();
     unregisterDockIconIpc();
 

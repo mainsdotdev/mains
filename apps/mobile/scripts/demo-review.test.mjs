@@ -37,6 +37,36 @@ test("the actual demo backend lists the example in the default workspace and ser
   assert.equal(backend.invoke(CHANNELS.runs.listOutputs, [{ runId: runs[0].id }]).items.length, 2);
 });
 
+test("a demo fork shows only the selected history and waits for an explicit send", async (t) => {
+  const { DemoBackend } = await import("../src/backend/demo/demo-backend.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const backend = new DemoBackend();
+  t.after(() => backend.detach());
+  const accountId = "demo-account";
+  const send = (channel, payload) => backend.invoke(channel, [payload]);
+  const prompts = (id) => send(CHANNELS.runArtifacts.getByRun, id)
+    .filter((row) => row.kind === "user-prompt").map((row) => row.content);
+  const finish = (id) => {
+    for (let i = 0; i < 200 && send(CHANNELS.runs.getById, id).status === "running"; i++) t.mock.timers.tick(20000);
+    assert.equal(send(CHANNELS.runs.getById, id).status, "succeeded");
+  };
+  assert.ok(backend.invoke(CHANNELS.backend.describe, []).capabilities.includes("idleConversationFork"));
+  const { runId } = send(CHANNELS.runs.execute, { accountId, providerId: "codex", goal: "First" });
+  finish(runId);
+  const lastTurnId = send(CHANNELS.runTurns.getByRun, runId)[0].metadata.providerTurnId;
+  send(CHANNELS.runs.continue, { accountId, runId, message: "Later" });
+  finish(runId);
+  const child = send(CHANNELS.runs.fork, { accountId, sourceRunId: runId, lastTurnId }).runId;
+  t.mock.timers.tick(60000);
+  assert.deepEqual(prompts(child), ["First"]);
+  assert.deepEqual(send(CHANNELS.runTurns.getByRun, child), []);
+  assert.equal(send(CHANNELS.runs.getById, child).status, "succeeded");
+  send(CHANNELS.runs.continue, { accountId, runId: child, message: "My follow-up" });
+  finish(child);
+  assert.deepEqual(prompts(child), ["First", "My follow-up"]);
+  assert.deepEqual(prompts(runId), ["First", "Later"]);
+});
+
 test("the discoverable demo conversation owns its completed turn, attachment and summary", () => {
   const demo = fixture();
   assert.equal(demo.run.title, "Review demo files");

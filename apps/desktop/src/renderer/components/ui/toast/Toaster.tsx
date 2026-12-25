@@ -94,18 +94,18 @@ function ToastItem({ toast, onDismiss }: ToastItemProps) {
       <Text as="span" tone="inherit" weight="medium" className="min-w-0 whitespace-normal wrap-break-word">
         {toast.message}
       </Text>
-      {toast.action && (
-        <Button
+      {[toast.action, toast.secondaryAction].map((action, index) => action && (
+        <Button key={index}
           onClick={(e) => {
             e.stopPropagation();
-            toast.action?.onClick();
+            action.onClick();
             handleDismiss();
           }}
           className="shrink-0 text-sm font-semibold text-accent transition-colors"
         >
-          {toast.action.label}
+          {action.label}
         </Button>
-      )}
+      ))}
     </div>
   );
 }
@@ -138,7 +138,7 @@ export function Toaster() {
 
   return (
     <div
-      className="fixed top-0 flex flex-col items-center pt-10 gap-2.5 pointer-events-none"
+      className="fixed top-0 flex flex-col items-center pt-8 gap-2.5 pointer-events-none"
       style={{
         zIndex: 99999,
         // Center over the content column, not the window: the edges published

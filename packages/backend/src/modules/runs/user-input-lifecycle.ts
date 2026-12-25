@@ -73,7 +73,7 @@ export function createApprovalLifecycle(callbacks: {
       let resolve!: Entry["resolve"];
       const promise = new Promise<ToolApprovalResponse>((done) => { resolve = done; });
       const entry: Entry = {
-        request, promise, resolve, signature: key, legacy: !receipts.has(request.requestId),
+        request, promise, resolve, signature: key, legacy: !request.autoModeUnchecked && !receipts.has(request.requestId),
         expiresAt: Date.now() + duration,
         current: () => pending.get(request.requestId) === entry,
         timer: setTimeout(() => settle(entry, canceled(request)), duration),

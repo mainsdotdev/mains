@@ -35,9 +35,9 @@ async function start(server: CodexAppServer) {
   await opening;
   return child;
 }
-function initializedServer() {
+function initializedServer(idle?: Parameters<typeof createCodexServerLifecycle>[1]) {
   let current: CodexAppServer | undefined;
-  const lifecycle = createCodexServerLifecycle(() => current?.isRunning ?? false);
+  const lifecycle = createCodexServerLifecycle(() => current?.isRunning ?? false, idle);
   const open = async (scope: ResourceScope) => {
     const server = createServer();
     current = server;
@@ -63,6 +63,28 @@ afterEach(async () => {
 });
 
 describe("Codex process / JSON-RPC lifecycle", () => {
+  it("admits new discovery only after an idle retirement finishes closing", async () => {
+    const { lifecycle, open } = initializedServer({ timeoutMs: 50, busy: () => false, onCloseError: vi.fn() });
+    const original = await lifecycle.start(open);
+    let release!: () => void;
+    const tracked = lifecycle.track(() => new Promise<void>((resolve) => { release = resolve; }))();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(original.isRunning).toBe(true);
+    release(); await tracked;
+    await vi.advanceTimersByTimeAsync(50);
+    expect(original.isRunning).toBe(false);
+
+    const work = vi.fn(() => lifecycle.start(open));
+    const replacement = lifecycle.track(work)();
+    expect(work).not.toHaveBeenCalled();
+    children[0].emit("close", 0);
+    expect(await replacement).not.toBe(original);
+    expect(work).toHaveBeenCalledOnce();
+    const closing = lifecycle.close();
+    children[1].emit("close", 0);
+    await closing;
+  });
+
   it("shares crash recovery while exit is still waiting for child close", async () => {
     const { lifecycle, open } = initializedServer();
     const original = await lifecycle.start(open);
@@ -155,6 +177,25 @@ describe("Codex process / JSON-RPC lifecycle", () => {
     child.stdout.emit("data", bytes.subarray(split, bytes.length - 1));
     child.stdout.emit("data", bytes.subarray(bytes.length - 1));
     await expect(response).resolves.toEqual(result);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("receives a catalog above 128 Mi characters without interrupting other RPCs", async () => {
+    const server = createServer();
+    const child = await start(server);
+    const catalog = server.sendRequest("plugin/list", {});
+    const { id } = JSON.parse(child.stdin.read().toString());
+    const account = server.sendRequest("account/read", {});
+    const next = JSON.parse(child.stdin.read().toString());
+    child.stdout.emit("data", Buffer.from(`{"id":${id},"result":{"marketplaces":[{"plugins":[{"name":"video-tool","keywords":["`));
+    const chunk = Buffer.alloc(1024 * 1024, "x");
+    for (let i = 0; i < 129; i++) child.stdout.emit("data", chunk);
+    child.stdout.emit("data", Buffer.from(`"],"installed":true}]}]}}\n{"id":${next.id},"result":{"requiresOpenaiAuth":false}}`));
+    await expect(catalog).resolves.toMatchObject({
+      marketplaces: [{ plugins: [{ name: "video-tool", installed: true, keywords: [] }] }],
+    });
+    await expect(account).resolves.toMatchObject({ requiresOpenaiAuth: false });
+    expect(server.isRunning).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
 

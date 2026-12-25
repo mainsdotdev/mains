@@ -1,59 +1,62 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { HashRouter as Router, useLocation } from "react-router-dom";
 import Sidebar from "./components/layout/sidebar";
-import RightPanel from "./components/layout/right-panel";
-import { ToggleButton } from "./components/layout/right-panel/toggle-button";
-import { SessionPanel, SessionPanelTrigger, useRunningServerSessions } from "@/features/workspace/components/session-panel";
-import { TerminalPanelTrigger } from "@/features/workspace/components/terminal-panel-trigger";
+import { SplitWorkspace } from "./components/layout/split/split-workspace";
+import { useSplitLayout } from "./components/layout/split/use-split-layout";
+import { OpenSplitContext } from "./components/layout/split/context";
+import { chatLabel } from "./components/layout/sidebar/chat-item";
+import { WindowHeaderActions } from "./components/layout/window-header-actions";
+import { SessionPanel, useRunningServerSessions, useSessionProject } from "@/features/workspace/components/session-panel";
 import { SubagentPanel } from "@/features/workspace/components/subagent-panel/subagent-panel";
 import { useHasSessionSubagents } from "./features/workspace/hooks/use-session-subagents";
 import { selectSessionRunId } from "@/features/workspace/components/session-panel/select-session-run";
+import { isNewRunTab, isRunTab } from "@/features/workspace/lib/repo-utils";
 import {
   MainRoutes,
   MainLayout,
   MainContent,
 } from "./components/layout/main";
 import {
-  shouldHideRightPanel,
+  shouldHidePreviewPanels,
   shouldHideWorkspacePanels,
-  SESSION_PANEL_GUTTER,
+  getChatPanelLayout,
+  getSidebarLayout,
   CONTENT_LEFT_VAR,
   CONTENT_RIGHT_VAR,
-  hasSidebarPanel,
-  isSettingsRoute,
   isWorkspaceRoute,
   isAtlasRoute,
+  isPlaybooksRoute,
   isAssistantsRoute,
   isTasksRoute,
-  NAV_RAIL_WIDTH,
+  EDGE_GUTTER,
 } from "./lib/layout";
-import { useBrowserPanel, BrowserPanelProvider } from "./hooks/use-browser-panel";
+import { useBrowserPanel, useBrowserToggleShortcut, BrowserPanelProvider } from "./hooks/use-browser-panel";
 import { McpAppPanelProvider, useMcpAppPanel } from "./hooks/use-mcp-app-panel";
 import { PreviewPanel } from "./features/workspace/components/preview-panel";
 import { usePreviewPanel } from "./hooks/use-preview-panel";
 import { PreviewTabLifecycleProvider } from "./hooks/use-preview-tab-lifecycle";
-import { PreviewNewTabButton } from "./features/workspace/components/preview-new-tab-button";
+import { isTerminalOwnerReady, TerminalActionsContext, useTerminalActions, useTerminalPanes } from "./components/layout/split/terminal-actions";
 import { useDocumentViewer, DocumentViewerProvider } from "./hooks/use-document-viewer";
 import { useWorkspaceVariant } from "./hooks/use-workspace-variant";
 import { useModeConfig } from "./hooks/use-mode-config";
-import { SpaceModeProvider } from "./hooks/use-active-space";
+import { SpaceModeProvider, useActiveSpace } from "./hooks/use-active-space";
 import { ReduxProvider } from "./providers/redux-provider";
 import { ErrorBoundary, Toaster } from "@/components/ui";
 import { useAppSelector, useAppDispatch } from "./lib/redux/hooks";
-import { onAppReady } from "./lib/app-ready";
+import { onAppReady, scheduleAppReady } from "./lib/app-ready";
 import { isWeb, useIsMobile } from "./lib/platform";
 import {
   setSidebarCollapsed,
-  setRightPanelOpen,
-  setSessionPanelOpen,
   setOnboardingCompleted,
 } from "./lib/redux/slices/appSettingsSlice";
-import { SidebarToggleButton } from "./components/layout/sidebar/sidebar-toggle-button";
+import { SidebarControls } from "./components/layout/sidebar/sidebar-controls";
+import { AppNavigationProvider } from "./hooks/use-app-navigation";
 import { MainHeaderProvider } from "./hooks/use-main-header";
 import { useLayoutWidthVars } from "./hooks/use-layout-width-vars";
 import { useAppearanceFonts } from "./hooks/use-appearance-fonts";
 import { useAppTheme } from "./hooks/use-app-theme";
-import { getProviderVariant } from "./lib/provider-variants";
+import { getProviderVariant, getProviderVariantById } from "./lib/provider-variants";
+import { RunProviderIcons } from "./features/workspace/components/run-provider-icons";
 import { CommandMenu } from "./features/command-menu/command-menu";
 import { AtlasBookmarkModal } from "./features/atlas/components/atlas-bookmark-modal";
 import { useAppshots } from "./hooks/use-appshots";
@@ -64,10 +67,13 @@ import { RealtimeVoiceDock } from "./features/workspace/components/realtime-voic
 import { useWindowRequests } from "./hooks/use-window-requests";
 import { useAppSettingsEvents } from "./hooks/use-app-settings-events";
 import { useOnboardingWindow } from "./features/onboarding/hooks/use-onboarding-window";
+import { GitHubProfilePrompt } from "./features/onboarding/components/github-profile-prompt";
 import { useBridgeStatus } from "./features/bridge/hooks/use-bridge";
 import { useCreatedPullRequests } from "./features/pull-requests/hooks/use-created-pull-requests";
+import { usePlaybookEvents } from "./features/playbooks/hooks/use-playbook-events";
 import { usePullRequestNotifications } from "./features/pull-requests/hooks/use-pull-request-notifications";
 import { useStartupWorkspaceDiffRefresh } from "./features/workspace/hooks/use-startup-workspace-diff-refresh";
+import { useAssistantOverviewQuery } from "./lib/redux/api/assistantsApi";
 import { useGetRunByIdQuery, useGetWorkspaceQuery, useListWorkspacesQuery } from "./lib/redux/api";
 import {
   KeyboardShortcutsProvider,
@@ -82,13 +88,7 @@ const OnboardingScreen = lazy(() =>
   })),
 );
 
-/** Layout widths live in CSS (`--sidebar-width`, `--panel-width`, `--browser-panel-width`) — see index.css. */
-const SIDEBAR_WIDTH = "var(--sidebar-width)";
-const RIGHT_PANEL_WIDTH = "var(--panel-width)";
 const BROWSER_PANEL_WIDTH = "var(--browser-panel-width)";
-const SESSION_PANEL_WIDTH = "var(--session-panel-width)";
-/** Content inset when no panel occupies that edge. */
-const EDGE_GUTTER = "0.375rem";
 
 function useDropdownAnimationPrewarm() {
   useEffect(() => {
@@ -117,10 +117,16 @@ function useDropdownAnimationPrewarm() {
   }, []);
 }
 
+// Mount inside the active screen so a suspended first-run import cannot
+// signal readiness while its fallback is still blank.
+function StartupReady() {
+  useEffect(scheduleAppReady, []);
+  return null;
+}
+
 function AppContent() {
   useBridgeStatus();
   useDropdownAnimationPrewarm();
-  useLayoutWidthVars();
   useAppearanceFonts();
   useAppTheme();
   useAppshots();
@@ -128,19 +134,16 @@ function AppContent() {
   useRunActivityLifecycle();
   useCreatedPullRequests();
   usePullRequestNotifications();
+  usePlaybookEvents();
   useWindowRequests();
   useAppSettingsEvents();
   const location = useLocation();
-  const sidebarPanelRoute = hasSidebarPanel(location.pathname);
-  const settingsRoute = isSettingsRoute(location.pathname);
   const workspaceRoute = isWorkspaceRoute(location.pathname);
   const assistantsRoute = isAssistantsRoute(location.pathname);
-  const assistantParams = assistantsRoute ? new URLSearchParams(location.search) : null;
-  const assistantDetailsRequested = !!assistantParams?.get("assistant") && !!assistantParams.get("tab") && assistantParams.get("new") !== "1";
   const atlasRoute = isAtlasRoute(location.pathname);
-  const tasksRoute = isTasksRoute(location.pathname);
+  const playbooksRoute = isPlaybooksRoute(location.pathname);
   useRealtimeVoiceLifecycle();
-  const hideRightPanel = shouldHideRightPanel(location.pathname);
+  const hidePreviewPanels = shouldHidePreviewPanels(location.pathname);
   const hideWorkspacePanels = shouldHideWorkspacePanels(location.pathname);
   const variant = useWorkspaceVariant();
   const activeProviderId =
@@ -150,16 +153,13 @@ function AppContent() {
   const preview = usePreviewPanel();
   const docViewer = useDocumentViewer();
   const modeConfig = useModeConfig();
-  const showBrowserToggle = assistantsRoute || atlasRoute || variant !== "default";
+  const { draftSpace, allSpaces } = useActiveSpace();
+  const showBrowserToggle = assistantsRoute || atlasRoute || playbooksRoute || variant !== "default";
   const dispatch = useAppDispatch();
   const sidebarCollapsed = useAppSelector(
     (state) => state.appSettings.sidebarCollapsed,
   );
-  const isRightPanelOpen = useAppSelector((state) => state.appSettings.rightPanelOpen);
-  const rightPaneReady = useAppSelector((state) => state.workspace.composerContextReady);
-  const isSessionPanelOpen = useAppSelector(
-    (state) => state.appSettings.sessionPanelOpen,
-  );
+  const navRailAutoHide = useAppSelector((state) => state.appSettings.navRailAutoHide === true);
   const activeWorkspaceId = useAppSelector(
     (state) => state.workspace.activeWorkspaceId,
   );
@@ -172,13 +172,14 @@ function AppContent() {
   const workspaceAccess = selectedWorkspace ?? knownWorkspaces.find((workspace) => workspace.id === activeWorkspaceId);
   const replicaView = workspaceAccess?.isReplica === true || selectedRun?.isReplica === true;
   const operationalAccess = !replicaView && (!activeWorkspaceId || !!workspaceAccess) && (!sessionRunId || !!selectedRun);
-  const showTerminalToggle = operationalAccess && !hideWorkspacePanels && variant !== "default" && modeConfig.showTerminal;
   const onboardingCompleted = useAppSelector(
     (state) => state.appSettings.onboardingCompleted,
   );
   const shellVisible = onboardingCompleted || isWeb;
+  const isLocalBackend = useAppSelector((state) => state.backends.activeBackendId === null);
   useStartupWorkspaceDiffRefresh(!isWeb && shellVisible && !!currentWorkspaces?.length);
-  const serverSessions = useRunningServerSessions(shellVisible, workspaceRoute ? activeWorkspaceId : null);
+  const sessionPanelEnabled = modeConfig.showSessionPanel;
+  const serverSessions = useRunningServerSessions(shellVisible && sessionPanelEnabled, workspaceRoute ? activeWorkspaceId : null);
   const hasRunningServers = serverSessions.length > 0;
   // The onboarding screen announces its native mode only once its lazy chunk
   // has mounted, so the first visible window already contains the welcome UI.
@@ -188,83 +189,77 @@ function AppContent() {
   );
   const isMobile = useIsMobile();
   const browserTabsInHeader = false;
+  const splitEnabled = !isMobile && !hidePreviewPanels && shellVisible && !replicaView;
+  const terminalOwnerReady = useAppSelector(({ workspace, backends }) =>
+    isTerminalOwnerReady(workspace, backends.activeBackendId ?? "local"),
+  );
+  const splitWorkspace = splitEnabled && workspaceRoute && operationalAccess && variant !== "default" &&
+    preview.workspaceScoped && preview.canOpen && terminalOwnerReady ? workspaceAccess : undefined;
+  const terminalWorkspace = modeConfig.showTerminal ? splitWorkspace : undefined;
+  const newChat = splitWorkspace && !splitWorkspace.isArchived && draftSpace ? { workspaceId: splitWorkspace.id, spaceId: draftSpace.id } : undefined;
+  const terminals = useTerminalPanes(terminalWorkspace?.id);
+  const split = useSplitLayout(splitEnabled, preview, terminals.panes, allSpaces);
+  const terminalActions = useTerminalActions(terminalWorkspace, terminals, split);
+  useKeyboardShortcut("app.toggleTerminal", () => terminalActions?.toggle(), {
+    enabled: !!terminalActions,
+    allowInEditable: true,
+  });
+  const primaryIsDraft = useAppSelector(state => isNewRunTab(state.workspace.activeTab));
+  const atlasId = split.mainPageId;
+  const atlasTitle = useAppSelector(state => atlasId
+    ? state.atlas.byOwner[split.owner]?.tabs.find(tab => tab.id === atlasId)?.title : undefined);
+  const bookTitle = useAppSelector(state => split.mainBookId
+    ? state.playbooks.byOwner[split.owner]?.tabs.find(tab => tab.id === split.mainBookId)?.title : undefined);
+  const { currentData: mateOverview } = useAssistantOverviewQuery(split.accountId, { skip: !split.mainMateId || !split.accountId });
+  const mateTitle = mateOverview?.assistants.find(mate => mate.id === split.mainMateId)?.name;
+  const mainTitle = playbooksRoute ? bookTitle ?? "Playbooks" : atlasRoute ? atlasTitle ?? "Atlas" : assistantsRoute ? mateTitle ?? "Mates"
+    : selectedRun ? chatLabel(selectedRun) : workspaceRoute && primaryIsDraft ? "New chat" : workspaceAccess?.name ?? "New chat";
+  const chatProvider = split.mainIcon === "main" && variant !== "default"
+    ? getProviderVariantById(selectedRun?.providerId ?? "") ?? getProviderVariant(variant) : undefined;
 
-  // Atlas and Chat/Work hide workspace tools without changing the persisted
-  // developer preference. Document and browser previews own a separate lane.
-  const rightPanelVisible =
-    operationalAccess && rightPaneReady && !hideWorkspacePanels && modeConfig.showRightPanel && isRightPanelOpen && !preview.isOpen;
-  // Whatever currently owns the right edge — the content stops there, and the
-  // session box aligns to the same edge just inside it.
-  const rightLaneWidth = preview.isOpen
-    ? preview.isExpanded ? EDGE_GUTTER : BROWSER_PANEL_WIDTH
-    : rightPanelVisible ? RIGHT_PANEL_WIDTH : EDGE_GUTTER;
+  const rightLaneWidth = preview.isOpen && !preview.isExpanded && !split.active
+    ? BROWSER_PANEL_WIDTH : EDGE_GUTTER;
 
-  // Environment and sources are contextual. Running terminals belong to the
-  // connected backend and are reachable from the entire app shell.
+  // Environment and sources are contextual. In Code the server list can also
+  // open terminals from elsewhere in the app shell.
   const allowSessionDetails = operationalAccess && !hideWorkspacePanels;
-  const diffWorkspaceId = allowSessionDetails && modeConfig.showGitActions ? activeWorkspaceId : null;
-  const hasSessionDetails = !!diffWorkspaceId || (allowSessionDetails && modeConfig.showSources && !!sessionRunId);
-  const showSessionTrigger = hasRunningServers || (hasSessionDetails && (!isMobile || isSessionPanelOpen));
-  const sessionPanelShown = isSessionPanelOpen && (hasSessionDetails || hasRunningServers);
-  // The box floats — overlays the content instead of taking a column — when
-  // there is no room to share (another panel already holds the right edge), or
-  // nothing to share *with*: the empty state and the other non-run tabs centre
-  // a prompt, and insetting the content would slide that column off-centre for
-  // a panel it has no relationship to. Both are derived, so closing that panel
-  // or opening a run drops the box back into the layout on its own.
-  const sessionPanelFloating =
-    rightLaneWidth !== EDGE_GUTTER || !hasSessionDetails || sessionRunId === null;
-  // The subagent box shares the session box's layout contract: it appears when
-  // the open run has agents, hides while the right panel owns the edge, floats
-  // over the content when the browser/doc panels do, and — in its normal list
-  // state — insets the content like the session box. Collapsed to its pill it
-  // stops asking for room, and its expanded state grows OVER the chat from the
-  // docked slot rather than widening the inset.
+  const showSessionPanel = sessionPanelEnabled && (allowSessionDetails || hasRunningServers);
+  const sessionProject = useSessionProject(sessionPanelEnabled && allowSessionDetails && modeConfig.showGitActions ? workspaceAccess : undefined);
+
+  const chatSessionOpen = useAppSelector(({ appSettings, workspace }) =>
+    appSettings.sessionPanelOpen && (isRunTab(workspace.activeTab) || isNewRunTab(workspace.activeTab)),
+  );
+  const hasSessionContent = !!sessionProject || hasRunningServers ||
+    (allowSessionDetails && modeConfig.showSources && !!sessionRunId);
   const hasSubagents = useHasSessionSubagents(sessionRunId);
   const subagentPanelCollapsed = useAppSelector(
     (state) => state.appSettings.subagentPanelCollapsed,
   );
-  // Hidden whenever ANY panel owns the right edge (right panel, browser, doc
-  // viewer) — the corner it lives in belongs to that panel then.
-  const subagentPanelShown =
-    hasSubagents &&
-    !!sessionRunId &&
-    !hideWorkspacePanels &&
-    !preview.isOpen &&
-    rightLaneWidth === EDGE_GUTTER;
-  const subagentPanelDocked =
-    subagentPanelShown && !isMobile && !subagentPanelCollapsed;
+  const { contentInsetRight, subagentPanelShown } = getChatPanelLayout({
+    isMobile,
+    splitActive: split.active,
+    rightEdgeOccupied: preview.isOpen,
+    sessionPanelOpen: showSessionPanel && workspaceRoute && chatSessionOpen && hasSessionContent,
+    hasSubagents: allowSessionDetails && !!sessionRunId && hasSubagents,
+    subagentPanelCollapsed,
+  });
 
-  // Sharing the layout means insetting the content, not shrinking it: a smaller
-  // content box would cut a hole in its opaque surface and expose the
-  // translucent window behind it. The inset keeps the surface whole and still
-  // slides the centered chat column left, exactly as far as the box is wide.
-  // Both corner boxes live in the same right lane at the same width, so either
-  // one docking asks for the same inset.
-  const contentInsetRight =
-    (sessionPanelShown && !isMobile && !sessionPanelFloating) ||
-    subagentPanelDocked
-      ? `calc(${SESSION_PANEL_WIDTH} + ${SESSION_PANEL_GUTTER})`
-      : undefined;
-
-  // The content column's live edges — the same values MainContent gets as
-  // margins (plus the docked session box on the right). Published on `:root`
+  // The content column's live edges include the space reserved for the rail and
+  // the shared chat panel inset on the right. Published on `:root`
   // so viewport-fixed overlays (the Toaster) can center over the content
   // instead of the window. Onboarding renders without the shell,
   // so the edges collapse to zero there.
-  const contentLeft = isMobile
-    ? EDGE_GUTTER
-    : sidebarPanelRoute && (settingsRoute || !sidebarCollapsed)
-      ? `calc(${NAV_RAIL_WIDTH} + ${SIDEBAR_WIDTH})`
-      : `calc(${NAV_RAIL_WIDTH} + 0.5rem)`;
-  const contentRight = isMobile ? EDGE_GUTTER : rightLaneWidth;
-  useKeyboardShortcut("app.toggleSidebar", () => {
-    dispatch(setSidebarCollapsed(!sidebarCollapsed));
-  }, { enabled: isMobile || workspaceRoute || atlasRoute || assistantsRoute || tasksRoute, allowInEditable: true });
-  useKeyboardShortcut("app.toggleBrowser", browserPanel.toggle, {
-    enabled: showBrowserToggle && !hideRightPanel,
-    allowInEditable: true,
+  const { sidebarVisible, canToggleSidebar, contentLeft, surfaceLeft, contentInsetLeft, railOverlaysContent } = getSidebarLayout({
+    pathname: location.pathname, isMobile, sidebarCollapsed, navRailAutoHide,
+    splitActive: split.active,
   });
+  useLayoutWidthVars(railOverlaysContent);
+  const contentRight = isMobile ? EDGE_GUTTER : rightLaneWidth;
+  const toggleSidebar = useCallback(() => {
+    dispatch(setSidebarCollapsed(!sidebarCollapsed));
+  }, [dispatch, sidebarCollapsed]);
+  useKeyboardShortcut("app.toggleSidebar", toggleSidebar, { enabled: canToggleSidebar, allowInEditable: true });
+  useBrowserToggleShortcut(showBrowserToggle && !hidePreviewPanels);
   useLayoutEffect(() => {
     const root = document.documentElement.style;
     if (!shellVisible) {
@@ -303,44 +298,30 @@ function AppContent() {
         <Toaster />
         <Suspense fallback={null}>
           <OnboardingScreen />
+          <StartupReady />
         </Suspense>
       </>
     );
   }
 
-  const showLayoutControls = !hideRightPanel && !(isMobile && !sidebarCollapsed);
-  const layoutControls = showLayoutControls ? (
-    <ToggleButton
-      showChatActions={operationalAccess && isMobile && !atlasRoute}
-      showRightPanelToggle={operationalAccess && !hideWorkspacePanels && modeConfig.showRightPanel}
-      isOpen={rightPanelVisible}
-      onClick={() => {
-        const open = !rightPanelVisible;
-        if (open) {
-          preview.hide();
-          // The right panel takes the edge the session box sits against.
-          dispatch(setSessionPanelOpen(false));
-        }
-        dispatch(setRightPanelOpen(open));
-      }}
-      browserOpen={preview.isOpen}
-      newTabAction={showBrowserToggle ? <PreviewNewTabButton togglePanel /> : undefined}
-    />
-  ) : undefined;
-
+  const showLayoutControls = !hidePreviewPanels && !(isMobile && !sidebarCollapsed);
   return (
-    <>
+    <TerminalActionsContext.Provider value={terminalActions}>
+      <StartupReady />
       <Toaster />
-      <CommandMenu />
+      <CommandMenu onToggleSidebar={canToggleSidebar ? toggleSidebar : undefined} />
       <AtlasBookmarkModal />
-      {isMobile && (
-        <div className="fixed bottom-5 left-5 z-(--z-overlay)">
+      {!isWeb && isLocalBackend && <GitHubProfilePrompt />}
+      {/* Without a visible rail (mobile, or auto-hidden), a live call floats instead. */}
+      {(isMobile || navRailAutoHide) && (
+        <div className={`fixed bottom-5 z-(--z-overlay) ${
+          isMobile ? "left-5" : "left-[calc(max(var(--content-left),var(--nav-rail-size))_+_1.25rem)]"
+        }`}>
           <RealtimeVoiceDock />
         </div>
       )}
       <MainLayout className={animateWorkspaceEntry ? "onboarding-workspace-enter" : undefined}>
-        {/* Mobile drawer scrims — tap to dismiss. Each sits just below its panel
-            (sidebar z-30, right panel z-50) and above the full-width content. */}
+        {/* The mobile sidebar scrim sits above the content and below the drawer. */}
         {isMobile && !sidebarCollapsed && (
           <div
             className="fixed inset-0 bg-primary-950/40"
@@ -349,71 +330,57 @@ function AppContent() {
             aria-hidden
           />
         )}
-        {isMobile && rightPanelVisible && (
-          <div
-            className="fixed inset-0 bg-primary-950/40"
-            style={{ zIndex: 45 }}
-            onClick={() => dispatch(setRightPanelOpen(false))}
-            aria-hidden
-          />
-        )}
-        {(isMobile || workspaceRoute || atlasRoute || assistantsRoute || tasksRoute) && !(
+        {!(
           isMobile &&
-          (rightPanelVisible || browserPanel.isOpen || docViewer.isOpen || mcpAppPanel?.isOpen)
+          (browserPanel.isOpen || docViewer.isOpen || mcpAppPanel?.isOpen)
         ) && (
-          <SidebarToggleButton
-            isOpen={!sidebarCollapsed}
+          <SidebarControls
+            canToggle={canToggleSidebar}
+            showHistory={!isMobile}
+            isOpen={sidebarVisible}
             browserExpanded={preview.isExpanded}
-            onClick={() => dispatch(setSidebarCollapsed(!sidebarCollapsed))}
+            onClick={toggleSidebar}
           />
         )}
-        <Sidebar collapsed={sidebarCollapsed} />
-        <MainContent
-          marginLeft={contentLeft}
-          marginRight={contentRight}
-          transparentSurface={workspaceRoute || assistantsRoute}
-          contentInsetRight={contentInsetRight}
-          headerActions={(showTerminalToggle || (showSessionTrigger && !preview.isExpanded)) && (
-            <div className="flex items-center gap-0.5 empty:hidden">
-              {showSessionTrigger && !preview.isExpanded && (
-                <SessionPanelTrigger
-                  showSessionDetails={hasSessionDetails}
-                  hasRunningServers={hasRunningServers}
-                  diffWorkspaceId={diffWorkspaceId}
-                />
-              )}
-              {showTerminalToggle && <TerminalPanelTrigger />}
-            </div>
-          )}
-          reserveWindowControls={showLayoutControls && rightLaneWidth === EDGE_GUTTER}
-          headerHidden={preview.isExpanded}
-          browserTabsInHeader={browserTabsInHeader}
-          sidebarCollapsed={sidebarCollapsed}
-        >
-          <ErrorBoundary level="route">
-            <MainRoutes />
-          </ErrorBoundary>
-        </MainContent>
-        {operationalAccess && !hideWorkspacePanels && modeConfig.showRightPanel && (
-          <RightPanel isOpen={rightPanelVisible} width={RIGHT_PANEL_WIDTH} />
-        )}
-        {(allowSessionDetails || hasRunningServers) && (
-          <SessionPanel
-            allowSessionDetails={allowSessionDetails}
-            providerId={activeProviderId}
-            runId={sessionRunId}
-            serverSessions={serverSessions}
-            laneOffset={rightLaneWidth}
-            floating={sessionPanelFloating}
-          />
-        )}
+        <Sidebar visible={sidebarVisible} />
+        <SplitWorkspace controller={split} mainTitle={mainTitle} left={surfaceLeft} right={contentRight}
+          mainPaneIcon={chatProvider && <RunProviderIcons provider={chatProvider}
+            previousProviderIds={modeConfig.showTabs ? undefined : selectedRun?.previousProviderIds} />}
+          sidebarCollapsed={!sidebarVisible}
+          previewPanel={<PreviewPanel reserveLayoutControls={showLayoutControls} />}>
+          <MainContent
+            transparentSurface={workspaceRoute}
+            reserveEmptyHeaderSpace={!isTasksRoute(location.pathname)}
+            contentInsetLeft={contentInsetLeft}
+            contentInsetRight={contentInsetRight}
+            contentOverlay={showSessionPanel && (
+              <SessionPanel
+                allowSessionDetails={allowSessionDetails}
+                project={sessionProject}
+                providerId={activeProviderId}
+                runId={sessionRunId}
+                serverSessions={serverSessions}
+              />
+            )}
+            reserveWindowControls={showLayoutControls && rightLaneWidth === EDGE_GUTTER}
+            headerHidden={preview.isExpanded}
+            browserTabsInHeader={browserTabsInHeader}
+            sidebarCollapsed={!sidebarVisible}
+          >
+            <ErrorBoundary level="route">
+              <MainRoutes />
+            </ErrorBoundary>
+          </MainContent>
+        </SplitWorkspace>
         {operationalAccess && !hideWorkspacePanels && (
           <SubagentPanel shown={subagentPanelShown} laneOffset={rightLaneWidth} />
         )}
-        <PreviewPanel reserveLayoutControls={showLayoutControls} skipCloseAnimation={assistantDetailsRequested} />
-        {layoutControls}
+        {showLayoutControls && <OpenSplitContext.Provider value={split.open}>
+          <WindowHeaderActions showChatActions={operationalAccess && isMobile && !atlasRoute && !playbooksRoute && !assistantsRoute}
+            browserEnabled={operationalAccess && preview.canOpen} previewOpen={preview.isOpen} newChat={newChat} />
+        </OpenSplitContext.Provider>}
       </MainLayout>
-    </>
+    </TerminalActionsContext.Provider>
   );
 }
 
@@ -428,9 +395,11 @@ export default function App() {
                 <BrowserPanelProvider>
                   <DocumentViewerProvider>
                     <PreviewTabLifecycleProvider>
-                      <McpAppPanelProvider>
-                        <AppContent />
-                      </McpAppPanelProvider>
+                      <AppNavigationProvider>
+                        <McpAppPanelProvider>
+                          <AppContent />
+                        </McpAppPanelProvider>
+                      </AppNavigationProvider>
                     </PreviewTabLifecycleProvider>
                   </DocumentViewerProvider>
                 </BrowserPanelProvider>

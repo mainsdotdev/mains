@@ -41,6 +41,7 @@ import { AskUserQuestionDisplay, type AskUserQuestionParams } from "./ask-user-q
 import { WebFetchDisplay, type WebFetchParams } from "./web-fetch-display";
 import { CuaReplDisplay, type CuaReplParams } from "./cua-repl-display";
 import { GenericToolDisplay } from "./generic-tool-display";
+import { RegisterDeliverableDisplay, type RegisterDeliverableParams } from "./register-deliverable-display";
 import { AtlasReadPageDisplay, AtlasCreatePageDisplay, AtlasUpdatePageDisplay } from "./atlas-page-tool-display";
 import { TOOL_ROW_TEXT, ToolStatusProvider, eventToolStatus } from "./_shared";
 import {
@@ -147,6 +148,11 @@ const DISPATCH: Renderer[] = [
     return Display ? <Display params={ctx.metadataInput ?? ctx.params}
       output={ctx.event.metadata?.output} isCompact={ctx.isCompact} /> : null;
   },
+  withOutput<RegisterDeliverableParams>(
+    ["registerdeliverable", "mcp__mains__registerdeliverable"],
+    RegisterDeliverableDisplay,
+    () => ({}),
+  ),
   // Plan / ExitPlanMode — PlanDisplay needs the raw event, not params.
   (ctx) =>
     ctx.toolNameLower === "plan" ||
@@ -205,7 +211,8 @@ const DISPATCH: Renderer[] = [
   (ctx) => {
     if (!["write", "writeifempty", "create_file", "create"].includes(ctx.toolNameLower)) return null;
     const params = pickParams<WriteParams>(ctx, { file_path: ctx.summary });
-    return <WriteDisplay params={params} output={ctx.event.metadata?.output} />;
+    return <WriteDisplay params={params} output={ctx.event.metadata?.output}
+      canOverwrite={ctx.event.metadata?.providerId === PROVIDER_IDS.antigravity && ctx.metadataInput?.Overwrite === true} />;
   },
 
   withOutput<BashParams>(["bash", "shell"], BashDisplay, summaryAs("command")),
@@ -425,6 +432,16 @@ function ToolCallBody({ event, isCompact = true, presentation = "tool", browserA
     </ToolStatusProvider></TranscriptItemScope>
   );
 
+  if (event.metadata?.skippedAfterQuestion === true) {
+    const path = typeof params?.file_path === "string" ? params.file_path : undefined;
+    return wrap(
+      <Text as="div" size="s" tone="muted" className="flex min-w-0 items-center gap-1.5 px-1">
+        {toolIcon}
+        <span className="truncate" title={path}>{toolName}{path ? ` · ${path}` : ""}</span>
+        <span className="shrink-0">Skipped after question</span>
+      </Text>,
+    );
+  }
   if (replica && presentation === "card") return wrap(<Text size="xs" tone="subtle">App available on {replica.label}</Text>);
   if (replica && resolved.category !== "Assistants") return wrap(<GenericToolDisplay icon={toolIcon} displayName={browserActivityTitle ?? resolved.displayName} params={metadataInput ?? params}
     output={event.metadata?.output} isCompact={isCompact} />);
@@ -466,9 +483,15 @@ function ToolCallBody({ event, isCompact = true, presentation = "tool", browserA
     browserActivityTitle,
   };
 
-  for (const renderer of DISPATCH) {
-    const node = renderer(ctx);
-    if (node !== null) return wrap(node);
+  // The file-change displays only show diffs. Keep Antigravity's diagnostic
+  // output expandable when an edit or write doesn't complete.
+  const incompleteAntigravityChange = event.metadata?.providerId === PROVIDER_IDS.antigravity &&
+    (status === "error" || status === "canceled") && ["edit", "write"].includes(ctx.toolNameLower);
+  if (!incompleteAntigravityChange) {
+    for (const renderer of DISPATCH) {
+      const node = renderer(ctx);
+      if (node !== null) return wrap(node);
+    }
   }
 
   // No dedicated renderer matched — a tool we haven't registered, a newly

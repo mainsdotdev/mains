@@ -1,4 +1,4 @@
-import { isSeededSpaceId } from "@mains/contracts/spaces";
+import { FIXED_SPACE_IDS, isSeededSpaceId } from "@mains/contracts/spaces";
 import { nanoid } from "nanoid";
 import { spaceRepo } from "./space.repo";
 import { ACCOUNT_ID } from "./space.constants";
@@ -135,7 +135,7 @@ export const spaceService = {
     const existing = await spaceRepo.findById(spaceId);
     if (!existing) throw new Error("Space not found");
 
-    if (isSeededSpaceId(spaceId)) await spaceRepo.archive(spaceId);
+    if (FIXED_SPACE_IDS.includes(spaceId)) await spaceRepo.archive(spaceId);
     else {
       const { assistantsService } = await import("../assistants/assistants.service");
       if (assistantsService.usesSpace(spaceId)) throw new Error("This Space belongs to an assistant. Archive it instead of deleting it");
@@ -153,6 +153,15 @@ export const spaceService = {
   async unarchive(spaceId: string): Promise<void> {
     const existing = await spaceRepo.findById(spaceId);
     if (!existing) throw new Error("Space not found");
+    if (!existing.isArchived) return;
+
+    if (isSeededSpaceId(spaceId)) {
+      const { providersService } = await import("../providers");
+      const installed = await providersService.detectInstalled();
+      if (installed[spaceId] !== true) {
+        throw new Error(`Mains couldn’t find the CLI for ${existing.name}. Check the installation and try again.`);
+      }
+    }
 
     await spaceRepo.unarchive(spaceId);
   },

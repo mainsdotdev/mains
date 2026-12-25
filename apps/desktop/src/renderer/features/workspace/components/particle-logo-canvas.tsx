@@ -10,15 +10,6 @@ const CLAUDE_PATHS = [
 
 const CLAUDE_VIEWBOX = "0 0 100 100";
 
-const COPILOT_PATHS = [
-  "M4 18v-5.5c0-.667.167-1.333.5-2",
-  "M12 7.5c0-1-.01-4.07-4-3.5-3.5.5-4 2.5-4 3.5 0 1.5 0 4 3 4 4 0 5-2.5 5-4zM4 12c-1.333.667-2 1.333-2 2 0 1 0 3 1.5 4 3 2 6.5 3 8.5 3s5.499-1 8.5-3c1.5-1 1.5-3 1.5-4 0-.667-.667-1.333-2-2",
-  "M20 18v-5.5c0-.667-.167-1.333-.5-2",
-  "M12 7.5v-.297l.01-.269.027-.298.013-.105.033-.215c.014-.073.029-.146.046-.22l.06-.223c.336-1.118 1.262-2.237 3.808-1.873 2.838.405 3.703 1.797 3.93 2.842l.036.204c0 .033.01.066.013.098l.016.185v.661l-.015.394-.02.271c-.122 1.366-.655 2.845-2.962 2.845-3.256 0-4.524-1.656-4.883-3.081l-.053-.242a3.865 3.865 0 0 1-.036-.235l-.021-.227a3.518 3.518 0 0 1-.007-.215zM10 15v2m4-2v2",
-];
-
-const COPILOT_VIEWBOX = "0 0 24 24";
-
 // Codex logo (viewBox: 0 0 12 12, stroke)
 const CODEX_PATHS = [
   "M4.274.96c.441-.181.92-.247 1.394-.19h-.001a2.78 2.78 0 0 1 1.547.704 2.763 2.763 0 0 1 1.749.19l.005.001h-.001l.026.013h.004l.064.033.004.002c.619.32 1.065.81 1.333 1.459.128.314.192.641.194.98h-.001c.007.217-.014.433-.06.645.279.305.486.669.605 1.064l.049.186v.006c.175.862-.006 1.65-.54 2.343l-.004.007h-.001l-.075.091-.005.006a2.773 2.773 0 0 1-1.251.816 2.89 2.89 0 0 1-.416.814 2.773 2.773 0 0 1-2.263 1.12c-.693-.004-1.308-.25-1.843-.722a2.142 2.142 0 0 1-.456.06l-.183.003a2.72 2.72 0 0 1-1.19-.286 2.777 2.777 0 0 1-.982-.816v.001c-.079-.104-.18-.232-.254-.383a3.478 3.478 0 0 1-.223-.576l-.001-.005a2.794 2.794 0 0 1-.03-1.301 2.735 2.735 0 0 1-.559-.931l.001-.001a2.414 2.414 0 0 1-.153-.728L.75 5.322c.003-.243.033-.485.092-.721l.004-.013a2.853 2.853 0 0 1 1.174-1.59c.127-.086.254-.155.376-.206l.193-.074c.03-.011.062-.02.093-.03.103-.32.26-.62.47-.881h.001A2.766 2.766 0 0 1 4.274.959V.96Z",
@@ -33,6 +24,12 @@ const CURSOR_PATHS = [
 ];
 
 const CURSOR_VIEWBOX = "0 0 24 24";
+
+const PI_PATHS = [
+  "M560 560H420V280H560V560Z",
+  "M420 0V280H280V140H0V0H420Z",
+  "M140 560H0V140H140V280H280V420H140V560Z",
+];
 
 interface ParticleLogoCanvasProps {
   className?: string;
@@ -50,11 +47,7 @@ export function ParticleLogoCanvas({ className, variant, text }: ParticleLogoCan
   let renderMode: "fill" | "stroke" = "fill";
   let strokeWidth = 2;
 
-  if (variant === "copilot") {
-    svgPaths = COPILOT_PATHS;
-    svgViewBox = COPILOT_VIEWBOX;
-    renderMode = "stroke";
-  } else if (variant === "codex") {
+  if (variant === "codex") {
     svgPaths = CODEX_PATHS;
     svgViewBox = CODEX_VIEWBOX;
     renderMode = "stroke";
@@ -63,6 +56,9 @@ export function ParticleLogoCanvas({ className, variant, text }: ParticleLogoCan
     svgPaths = CURSOR_PATHS;
     svgViewBox = CURSOR_VIEWBOX;
     renderMode = "fill";
+  } else if (variant === "pi") {
+    svgPaths = PI_PATHS;
+    svgViewBox = "-40 -40 640 640";
   } else if (variant === "opencode") {
     svgPaths = ["M4 3h11l5 5v13H4z"];
     svgViewBox = "0 0 24 24";

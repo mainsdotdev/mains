@@ -4,6 +4,7 @@ export { runSessionRegistry } from "./run-session-registry";
 export { managedExecutionRoots } from "./run-execution";
 export { isStoredAttachmentFile } from "./run-attachment-storage";
 export { startAttachmentMaintenance, stopAttachmentMaintenance } from "./run-attachment-maintenance";
+export { startConversationShareMaintenance, stopConversationShareMaintenance } from "./run-share.service";
 export {
   requestToolApproval,
   handleToolApprovalResponse,

@@ -1,0 +1,36 @@
+{
+  "name": "@mains/shares",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "build:viewer": "esbuild src/viewer.ts src/share.css --bundle --splitting --format=esm --jsx=automatic --alias:react=./node_modules/react --alias:@mains/contracts=../../packages/contracts/src --outdir=dist-viewer --target=es2022 --minify --loader:.png=file --asset-names=assets/[name]-[hash] --chunk-names=assets/[name]-[hash] && node scripts/copy-viewer-assets.mjs",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "test": "npm run build:viewer && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.viewer.json"
+  },
+  "dependencies": {
+    "@jsquash/jpeg": "1.6.0",
+    "@mains/contracts": "file:../../packages/contracts",
+    "@resvg/resvg-wasm": "2.6.2",
+    "mdast-util-from-markdown": "2.0.2",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261210.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261208.1",
+    "typescript": "6.0.3",
+    "wrangler": "4.173.1"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.2"
+    }
+  }
+}

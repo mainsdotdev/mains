@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ResourceCleanupError } from "../../../../runtime/resource-lifecycle";
+import { createProviderIdleTimer } from "../provider-idle";
 import type { AcpStdioServer } from "./acp-stdio";
 
 export class AcpCanceledError extends Error {}
@@ -45,6 +46,8 @@ export function createAcpLifecycle(options: {
   create: () => AcpStdioServer;
   initialize: (scope: AcpRuntimeScope) => Promise<void>;
   retired?: () => void;
+  discoveryIdleMs?: number;
+  onIdleCloseError?: (error: unknown) => void;
 }) {
   type Owned = {
     client?: AcpStdioServer;
@@ -71,6 +74,12 @@ export function createAcpLifecycle(options: {
   let starting: Promise<Owned> | undefined;
   let closing: Promise<void> | undefined;
   let stopped = false;
+  const discoveryIdle = options.discoveryIdleMs === undefined ? undefined : createProviderIdleTimer(options.discoveryIdleMs, () => {
+    const owner = discovery;
+    if (!stopped && owner?.phase === "ready" && !starting && !owner.operations.size) {
+      void close(owner).catch(options.onIdleCloseError ?? (() => {}));
+    }
+  });
   function checkAdmission() {
     if (stopped) throw new AcpCanceledError(`${options.label} driver is shut down`);
   }
@@ -124,7 +133,10 @@ export function createAcpLifecycle(options: {
       record.interrupt = stopNative(record);
       void record.interrupt.catch(() => {});
     }
-    if (discovery === record) options.retired?.();
+    if (discovery === record) {
+      discoveryIdle?.clear();
+      options.retired?.();
+    }
     const pending = Promise.resolve().then(async () => {
       await record.opening.catch(() => {});
       while (record.operations.size) await Promise.allSettled([...record.operations]);
@@ -265,7 +277,7 @@ export function createAcpLifecycle(options: {
     if (starting) return starting;
     const pending = Promise.resolve().then(async () => {
       if (discovery) {
-        if (discovery.phase === "blocked") throw new Error(`${options.label} discovery cleanup failed; retry shutdown`);
+        if (discovery.phase === "blocked" && !discoveryIdle) throw new Error(`${options.label} discovery cleanup failed; retry shutdown`);
         if (discovery.phase === "ready" && discovery.client?.isRunning) return discovery;
         await close(discovery);
       }
@@ -287,6 +299,7 @@ export function createAcpLifecycle(options: {
   }
   function shutdown(): Promise<void> {
     if (closing) return closing;
+    discoveryIdle?.clear();
     stopped = true; options.retired?.();
     // Retire every record before joining a parent that may await a CLI probe.
     const pending = Promise.allSettled([...records].map(close)).then((results) => {
@@ -312,7 +325,14 @@ export function createAcpLifecycle(options: {
         throw error;
       }
     },
-    async shared<T>(work: (scope: AcpRuntimeScope) => Promise<T>): Promise<T> { return run(await ensureDiscovery(), work); },
+    async shared<T>(work: (scope: AcpRuntimeScope) => Promise<T>): Promise<T> {
+      discoveryIdle?.clear();
+      const owner = await ensureDiscovery();
+      try { return await run(owner, work); }
+      finally {
+        if (!stopped && discovery === owner && owner.phase === "ready" && !owner.operations.size) discoveryIdle?.reset();
+      }
+    },
     temporary: <T>(work: (scope: AcpRuntimeScope) => Promise<T>, cwd?: string) => temporary(true, work, cwd),
     control: <T>(work: (scope: AcpResourceScope) => Promise<T>) => temporary(false, work),
     shutdown,

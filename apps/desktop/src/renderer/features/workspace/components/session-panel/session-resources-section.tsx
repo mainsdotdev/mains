@@ -29,6 +29,8 @@ import { ImagePreviewModal } from "@/features/workspace/components/image-preview
 import { AttachmentImagePreview } from "../attachment-image-preview";
 import { useAttachmentImage } from "../../lib/attachment-image";
 import { appApi } from "@/lib/transport";
+import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
+import { setSessionSourcesCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import { BrowserFavicon } from "@/features/workspace/components/browser-favicon";
 import { faviconUrlForHref } from "@/lib/favicon-url";
 import { PanelItem } from "./panel-item";
@@ -376,7 +378,8 @@ export function SessionResourcesSection({
   /** Draw the divider only when this component actually renders. */
   separated?: boolean;
 }) {
-  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const dispatch = useAppDispatch();
+  const sourcesOpen = !useAppSelector((state) => state.appSettings.sessionSourcesCollapsed);
   const [sourceListExpanded, setSourceListExpanded] = useState(false);
   const [deliverablesExpanded, setDeliverablesExpanded] = useState(false);
   const [preview, setPreview] = useState<ResourcePreview | null>(
@@ -462,7 +465,7 @@ export function SessionResourcesSection({
           weight="medium"
         >
           <Button
-            onClick={() => setSourcesOpen((open) => !open)}
+            onClick={() => dispatch(setSessionSourcesCollapsed(sourcesOpen))}
             aria-expanded={sourcesOpen}
             aria-controls="session-sources-content"
             className="flex w-full items-center justify-between rounded-lg px-2 pb-1 pt-2 text-left hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-400 dark:hover:bg-primary/5"

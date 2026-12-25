@@ -13,13 +13,13 @@ import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 
 interface SidebarHeaderProps {
   mode?: ModeId;
-  providerId?: string;
+  providerIds?: string[];
   onModeChange: (mode: ModeId) => void;
 }
 
 export function SidebarHeader({
   mode,
-  providerId,
+  providerIds,
   onModeChange,
 }: SidebarHeaderProps) {
   const commandMenuShortcut = keyboardShortcutLabel(
@@ -38,7 +38,7 @@ export function SidebarHeader({
         {mode && (
           <SpaceModePicker
             value={mode}
-            providerId={providerId}
+            providerIds={providerIds}
             onChange={onModeChange}
           />
         )}

@@ -121,6 +121,10 @@ export function selectTaskPresentation(
 ): TaskPresentation | null {
   if (!task && !subagent) return null;
   if (task?.skipTranscript || task?.ambient) return null;
+  // The CLI registers foreground commands as tasks too. Their own row already
+  // shows them; only a move to the background earns a strip. CLIs that predate
+  // the flag leave it unset, and keep the strip.
+  if (task?.taskType === "local_bash" && task.isBackgrounded === false) return null;
 
   const t: TaskMetadata = task ?? {};
   const tone = toneOf(t);

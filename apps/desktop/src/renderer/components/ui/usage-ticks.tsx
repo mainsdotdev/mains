@@ -13,6 +13,7 @@ function usageLevelClass(remainingPercent: number): string {
  * how close the quota is to being exhausted. */
 export function UsageTicks({
   usedPercent,
+  percentDigits = 0,
   label,
   display = "remaining",
   role = "progressbar",
@@ -20,6 +21,7 @@ export function UsageTicks({
   className,
 }: {
   usedPercent: number;
+  percentDigits?: 0 | 1;
   label: string;
   display?: "remaining" | "used";
   role?: "progressbar" | "meter";
@@ -38,7 +40,7 @@ export function UsageTicks({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(value)}
+      aria-valuenow={Number(value.toFixed(percentDigits))}
       aria-valuetext={valueText}
       className={cn("flex items-center gap-1.25", className)}
     >

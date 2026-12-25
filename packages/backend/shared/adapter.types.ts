@@ -4,13 +4,15 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import type { CodexConnectionResult } from "@mains/contracts/codex-connection";
 import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
 import type { ModeId } from "@mains/contracts/modes";
-import type { AntigravityPermissionMode, ModelServiceTier } from "@mains/contracts/run-settings";
+import type { AntigravityPermissionMode, ModelServiceTier, PiPermissionMode } from "@mains/contracts/run-settings";
 import type { StoredAttachment } from "@mains/contracts/runs";
 import type { ProviderCliInfo } from "@mains/contracts/provider-cli";
+import type { RateLimitReadMode, SpendControlLimit } from "@mains/contracts/provider-usage";
 import type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
 import type { GoalMutationOrigin, GoalSetParams } from "@mains/contracts/provider-goals";
 export type { ConnectorOAuthStartResult } from "@mains/contracts/provider-connectors";
@@ -28,7 +30,7 @@ import type {
 
 /**
  * Per-run tool policy (see `shared/mode-harness.ts`). Applied by the
- * drivers with an allowlist mechanism (claude, copilot); codex/cursor enforce
+ * drivers with an allowlist mechanism (claude); codex/cursor enforce
  * their harness through `configSnapshot` (sandbox / agent mode) instead.
  */
 export type WorkRunToolPolicy = ModeToolPolicy;
@@ -71,6 +73,8 @@ export interface RunExecutionContext {
  * Request to start a work run
  */
 export interface WorkRunRequest {
+  /** Set by the backend for a user-initiated turn with an approval UI. Never inherited from a run snapshot. */
+  interactive?: boolean;
   /** Resolved by the backend from the owning Mate profile. */
   mateApprovalMode?: MateCodexApprovalMode;
   /** Undefined for ordinary chats. A Mate always carries an explicit MCP selection. */
@@ -461,6 +465,10 @@ export type WorkRunEventHandler = (event: WorkRunEvent) => void | Promise<void>;
  * Request to continue an existing run (resume session)
  */
 export interface WorkRunContinueRequest {
+  /** Whether this turn was initiated by a user with an approval UI. */
+  interactive?: boolean;
+  /** This run already has inherited context. Never silently restart it empty. */
+  hasForkHistory?: boolean;
   mateApprovalMode?: MateCodexApprovalMode;
   mateMcpServers?: readonly string[];
   mateIntegrations?: readonly AssistantIntegrationId[];
@@ -479,7 +487,7 @@ export interface WorkRunContinueRequest {
   /** Model to use for this continuation (overrides provider default) */
   model?: string | null;
   /** The run's original system prompt, re-applied by drivers that rebuild
-   * their session config on resume (copilot). */
+   * their session config on resume. */
   systemPrompt?: string | null;
   /** Experience mode snapshot from the run row (see `src/shared/modes.ts`). */
   mode?: ModeId;
@@ -535,6 +543,8 @@ export type WorkRunSteerRequest = Pick<WorkRunContinueRequest,
  * Creates a new session branched from the source run's session state.
  */
 export interface WorkRunForkRequest {
+  /** Whether this turn was initiated by a user with an approval UI. */
+  interactive?: boolean;
   mateApprovalMode?: MateCodexApprovalMode;
   mateMcpServers?: readonly string[];
   mateIntegrations?: readonly AssistantIntegrationId[];
@@ -564,6 +574,25 @@ export interface WorkRunForkRequest {
   hooks?: HooksConfig;
   /** Per-run subagents configuration */
   agents?: AgentsConfig;
+}
+
+/** Evidence from the source run, never from a device's fork request. */
+export interface ClaudeForkReply {
+  messageId: string;
+  uuid?: string;
+  text: string;
+}
+
+/** Clone provider state without starting a turn or acquiring an execution lease. */
+export type IdleForkRequest = Omit<WorkRunForkRequest, "message" | "context" | "attachments"> & {
+  lastTurnId?: string;
+  claudeReply?: ClaudeForkReply & { sessionId: string };
+};
+
+export interface IdleForkSession {
+  /** Cursor replays the saved history on the first user message. */
+  sessionId: string | null;
+  model?: string | null;
 }
 
 /**
@@ -596,6 +625,7 @@ export interface WorkRunReviewRequest {
 export interface McpAppReadResourceRequest {
   runId: string;
   server: string;
+  environmentId?: string;
   mateMcpServers?: readonly string[];
   uri: string;
   originCallId?: string;
@@ -619,6 +649,7 @@ export interface McpAppReadResourceResult {
 export interface McpAppCallToolRequest {
   runId: string;
   server: string;
+  environmentId?: string;
   mateMcpServers?: readonly string[];
   tool: string;
   arguments?: Record<string, unknown>;
@@ -645,6 +676,9 @@ export interface McpAppExtensionSession {
 /**
  * Interface that all work run adapters must implement
  */
+export type WorkRunCompactRequest = Pick<WorkRunRequest, "runId" | "execution" | "mode" | "model" |
+  "configSnapshot" | "mateApprovalMode" | "mateMcpServers" | "mateIntegrations"> & { sessionId: string };
+
 export interface WorkRunAdapter extends RealtimeAdapterControls {
   /**
    * Start a work run with the given request.
@@ -662,6 +696,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * @returns Promise resolving to the final result when the continuation completes
    */
   continueRun?(request: WorkRunContinueRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
+  compactContext?(request: WorkRunCompactRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
   steerRun?(request: WorkRunSteerRequest): Promise<{ turnId: string }>;
   getInputStatus?(runId: string, clientUserMessageId: string, sessionId?: string): Promise<{ accepted: boolean; turnId?: string; delivery?: "queue" | "steer" }>;
   suggestFollowUp?(threadId: string, turnId: string): Promise<string | null>;
@@ -675,6 +710,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * @returns Promise resolving to the final result when the forked run completes
    */
   forkRun?(request: WorkRunForkRequest, onEvent: WorkRunEventHandler): Promise<WorkRunResult>;
+  forkIdleSession?(request: IdleForkRequest): Promise<IdleForkSession>;
 
   /**
    * Start a native code review run using the provider's built-in review mode.
@@ -703,6 +739,8 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 
   /** Restore a previously archived provider session. */
   unarchiveSession?(runId: string): Promise<void>;
+  /** Forget the local binding on handoff without deleting the native transcript. */
+  detachSession?(runId: string): void;
 
   /**
    * Delete a persisted session permanently.
@@ -754,7 +792,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * @param context - Optional context items provided to the run
    * @returns Promise resolving to a short title string (3-6 words)
    */
-  generateTitle?(goal: string, context?: WorkRunContextItem[]): Promise<string>;
+  generateTitle?(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string>;
 
   /**
    * Generate freeform text from a one-shot, headless prompt (single turn, no
@@ -774,7 +812,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * Get current rate limit information from the provider.
    * @returns Promise resolving to rate limit data, or null if not supported
    */
-  getRateLimits?(): Promise<RateLimitInfo | null>;
+  getRateLimits?(mode?: RateLimitReadMode): Promise<RateLimitInfo | null>;
 
   /** List the voices supported by the native voice conversation protocol. */
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
@@ -808,6 +846,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    * Read account info from the provider.
    */
   getAccountInfo?(): Promise<AccountInfo>;
+  testCodexConnection?(): Promise<CodexConnectionResult>;
 
   /**
    * Update the provider's CLI to the latest version (e.g. `agent update`).
@@ -897,7 +936,7 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
 // ─────────────────────────────────────────────────────────────
 // ProviderDriver — the SDK-specific seam behind WorkRunCore
 //
-// Each provider (cursor, copilot, claude, codex) ships a `ProviderDriver`
+// Each provider (cursor, claude, codex) ships a `ProviderDriver`
 // that knows its SDK's API. `createWorkRunAdapter(driver)` wraps it in the
 // shared lifecycle (status emission, artifact collection, AbortSignal
 // propagation, sessionId persistence, cleanup) and returns a WorkRunAdapter.
@@ -975,12 +1014,14 @@ export interface ProviderDriver extends RealtimeAdapterControls {
 
   /** Resume an existing session by id and build the follow-up prompt. */
   resumeSession?(request: WorkRunContinueRequest): Promise<AcquiredSession>;
+  compactSession?(request: WorkRunCompactRequest): Promise<AcquiredSession>;
   steerRun?(request: WorkRunSteerRequest): Promise<{ turnId: string }>;
   getInputStatus?(runId: string, clientUserMessageId: string, sessionId?: string): Promise<{ accepted: boolean; turnId?: string; delivery?: "queue" | "steer" }>;
   suggestFollowUp?(threadId: string, turnId: string): Promise<string | null>;
 
   /** Fork an existing session into a new run and build the prompt. */
   forkSession?(request: WorkRunForkRequest): Promise<AcquiredSession>;
+  forkIdleSession?(request: IdleForkRequest): Promise<IdleForkSession>;
 
   /** Acquire a session for a native code review. */
   reviewSession?(request: WorkRunReviewRequest): Promise<AcquiredSession>;
@@ -1021,17 +1062,19 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   canResumeSession?(runId: string): Promise<boolean>;
   archiveSession?(runId: string): Promise<void>;
   unarchiveSession?(runId: string): Promise<void>;
+  /** Forget the local binding on handoff without deleting the native transcript. */
+  detachSession?(runId: string): void;
   deleteSession?(runId: string): Promise<void>;
   listModels?(): Promise<ModelInfo[]>;
   listCommands?(workspacePath?: string): Promise<CommandInfo[]>;
   listSkills?(workspacePath?: string): Promise<SkillInfo[]>;
-  generateTitle?(goal: string, context?: WorkRunContextItem[]): Promise<string>;
+  generateTitle?(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string>;
   generateText?(
     prompt: string,
     opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
   ): Promise<string>;
   generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
-  getRateLimits?(): Promise<RateLimitInfo | null>;
+  getRateLimits?(mode?: RateLimitReadMode): Promise<RateLimitInfo | null>;
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
   selectRealtimeVoice?(voice: string): Promise<"account" | "local">;
   consumeRateLimitResetCredit?(
@@ -1044,6 +1087,7 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   setCodexMemorySetting?(setting: CodexMemorySetting, enabled: boolean): Promise<void>;
   resetCodexMemories?(): Promise<void>;
   getAccountInfo?(): Promise<AccountInfo>;
+  testCodexConnection?(): Promise<CodexConnectionResult>;
   updateCli?(): Promise<CliUpdateResult>;
   listPlugins?(signal?: AbortSignal): Promise<PluginListResponse>;
   listInstalledPlugins?(workspacePath?: string): Promise<PluginListResponse>;
@@ -1105,15 +1149,7 @@ export interface GoalWriteGuard {
   matches(goal: GoalInfo): boolean;
 }
 
-/**
- * Rate limit information from a provider
- */
-export interface SpendControlLimitInfo {
-  limit: string;
-  used: string;
-  remainingPercent: number;
-  resetsAt: number;
-}
+export type SpendControlLimitInfo = SpendControlLimit;
 
 export interface RateLimitSnapshotInfo {
   limitId?: string;
@@ -1124,8 +1160,8 @@ export interface RateLimitSnapshotInfo {
   primary?: RateLimitWindow;
   secondary?: RateLimitWindow;
   credits?: { hasCredits: boolean; balance?: string; unlimited: boolean };
-  individualLimit?: SpendControlLimitInfo;
-  spendControlReached?: boolean;
+  individualLimit?: SpendControlLimitInfo | null;
+  spendControlReached?: boolean | null;
   rateLimitReachedType?: string;
 }
 
@@ -1140,12 +1176,16 @@ export interface RateLimitResetCreditInfo {
 }
 
 export interface RateLimitInfo extends RateLimitSnapshotInfo {
+  /** Identity of the provider account that reported this usage, when supplied. */
+  accountId?: string;
   /** Whether the account may currently consume the ordinary Codex allowance. */
   ordinaryUsageAllowed?: boolean | null;
   /** Complete multi-bucket view keyed by the provider's metered limit id. */
   rateLimitsByLimitId?: Record<string, RateLimitSnapshotInfo>;
   rateLimitResetCredits?: {
     availableCount: number;
+    /** The caller requested only a count. Detailed reads may also return no rows. */
+    detailsSkipped?: true;
     /** Undefined means the backend only returned a count. */
     credits?: RateLimitResetCreditInfo[];
   };
@@ -1180,9 +1220,9 @@ export interface RateLimitWindow {
   windowDurationMins?: number;
   /** Unix timestamp when the window resets */
   resetsAt?: number;
-  /** Optional human label for the window (e.g. Copilot quota type "Premium requests"). */
+  /** Optional human label for the window. */
   label?: string;
-  /** Optional raw counts (e.g. Copilot requests used / entitlement). */
+  /** Optional raw counts. */
   used?: number;
   total?: number;
 }
@@ -1249,38 +1289,6 @@ export interface CodexAdapterConfig {
   structuredOutputs?: Record<string, StructuredOutputEntry>;
   /** ID of the currently selected structured output schema (null = disabled). */
   structuredOutputsSelectedId?: string | null;
-}
-
-/**
- * Configuration for Copilot adapter stored in providers.config
- */
-export interface CopilotAdapterConfig {
-  /** Explicit CLI override; otherwise use Mains' bundled Copilot runtime. */
-  binary?: string;
-  /** Transport method: "stdio" (default) or "tcp" */
-  useStdio?: boolean;
-  /** TCP port if transport is "tcp" */
-  port?: number;
-  /** URL of existing CLI server to connect to */
-  cliUrl?: string;
-  /** Log level for the SDK */
-  logLevel?: "debug" | "info" | "warning" | "error" | "none" | "all";
-  /** Default model to use */
-  defaultModel?: string;
-  /** Request the latency-oriented Auto routing preset; applies only to model "auto". */
-  fastMode?: boolean;
-  /** Default reasoning effort for Copilot models that support it. */
-  modelReasoningEffort?: "low" | "medium" | "high" | "xhigh";
-  /** Timeout in milliseconds for operations */
-  timeout?: number;
-  /** Whether to start the CLI process automatically */
-  autoStart?: boolean;
-  /** GitHub token for authentication — takes priority over other auth methods */
-  githubToken?: string;
-  /** Whether to use stored OAuth tokens or gh CLI auth (default: true) */
-  useLoggedInUser?: boolean;
-  /** Permission mode for tool access */
-  permissionMode?: "default" | "acceptEdits" | "bypassPermissions";
 }
 
 /**
@@ -1447,13 +1455,22 @@ export interface AntigravityAdapterConfig {
   effortLevel?: string;
 }
 
+/** Pi uses the CLI's own model credentials and settings. */
+export interface PiAdapterConfig {
+  /** Native Pi thinking level. An empty preference leaves Pi in control. */
+  effortLevel?: string;
+  permissionMode?: PiPermissionMode;
+  binary?: string;
+  defaultModel?: string;
+}
+
 /**
  * Any provider's adapter config, as stored in `providers.config`.
  * The factory narrows it per provider id; drivers cast to their own shape.
  */
 export type AdapterConfig =
+  | PiAdapterConfig
   | CodexAdapterConfig
-  | CopilotAdapterConfig
   | ClaudeCodeAdapterConfig
   | CursorAdapterConfig
   | OpenCodeAdapterConfig
@@ -2070,11 +2087,7 @@ export interface AccountInfo {
     email: string;
     planType: string;
   } | {
-    type: "copilot";
-    /** GitHub login name; null when the CLI doesn't report one. */
-    login: string | null;
-  } | {
-    type: "opencode";
+    type: "opencode" | "pi";
     /** Integration names with a stored credential, such as "OpenAI". */
     providers: string[];
   } | {

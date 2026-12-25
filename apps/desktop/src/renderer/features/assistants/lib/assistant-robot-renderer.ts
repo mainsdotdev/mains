@@ -1,4 +1,5 @@
 import type { AssistantRobotShape } from "@mains/contracts/assistants";
+import { bindRobotDepth, fragmentSource, robotContactMap } from "./assistant-robot-lighting";
 import { createRobotModel } from "./assistant-robot-models";
 import type { RobotFinish, RobotPart } from "./assistant-robot-mesh";
 
@@ -14,6 +15,7 @@ uniform vec2 uScale;
 
 varying vec3 vNormal;
 varying vec3 vSurface;
+varying vec3 vLocal;
 
 vec3 rotate(vec3 point, vec2 angles) {
   float s = sin(angles.x);
@@ -40,48 +42,16 @@ void main() {
   vec3 view = orient(point);
   vNormal = orient(vec3(roll * aNormal.xy, aNormal.z));
   vSurface = point;
+  vLocal = aPosition;
   gl_Position = vec4(view.xy * 0.99, -view.z * 0.30, 1.0 - view.z * 0.09);
 }
 `;
 
-const fragmentSource = `
-precision mediump float;
-uniform vec3 uColor;
-uniform float uFinish;
-uniform float uLidEdge;
-varying vec3 vNormal;
-varying vec3 vSurface;
+const finishes: Record<RobotFinish, number> = { matte: 0, metal: 1, glass: 2, light: 3, display: 4, iris: 5, pupil: 6 };
+const materials = Object.entries(finishes).map(([name, id]) => `#define ${name.toUpperCase()} ${id}.0`).join("\n");
+const contactMaps = new Map<AssistantRobotShape, Uint8Array>();
 
-void main() {
-  if (vSurface.y < uLidEdge) discard;
-  vec3 normal = normalize(vNormal);
-  vec3 key = normalize(vec3(-0.50, 0.68, 0.78));
-  vec3 fill = normalize(vec3(0.75, -0.40, 0.52));
-  vec3 halfLight = normalize(key + vec3(0.0, 0.0, 1.0));
-  float diffuse = 0.51 + 0.41 * max(0.0, dot(normal, key)) + 0.12 * max(0.0, dot(normal, fill));
-  float rim = pow(1.0 - abs(normal.z), 2.4);
-  float specular = max(0.0, dot(normal, halfLight));
-  float noise = fract(sin(dot(floor(vSurface.xy * 240.0 + vSurface.z * 90.0),
-    vec2(13.17, 47.53))) * 173.71) - 0.5;
-
-  vec3 rgb = uColor * (diffuse + noise * 0.035);
-  if (uFinish == 1.0) {
-    float brush = fract(sin(floor(vSurface.y * 330.0) * 17.1) * 81.7) - 0.5;
-    rgb += vec3(pow(specular, 8.0) * 0.23 + rim * 0.10 + brush * 0.033);
-  } else if (uFinish == 2.0) {
-    rgb += vec3(pow(specular, 15.0) * 0.23 + pow(specular, 4.0) * 0.047);
-  } else if (uFinish == 3.0) {
-    rgb = uColor * 0.92 + vec3(0.09);
-  } else {
-    rgb += vec3(pow(specular, 12.0) * 0.10 + rim * 0.045);
-  }
-  rgb += vec3(0.09 * (1.0 - smoothstep(0.0, 0.012, vSurface.y - uLidEdge)));
-  gl_FragColor = vec4(rgb, 1.0);
-}
-`;
-
-const finishes: Record<RobotFinish, number> = { matte: 0, metal: 1, glass: 2, light: 3 };
-type RobotPose = {
+export type RobotPose = {
   yaw: number;
   pitch: number;
   roll?: number;
@@ -90,6 +60,9 @@ type RobotPose = {
   blink?: number;
   focus?: number;
   accent?: number;
+  secondaryAccent?: number;
+  open?: number;
+  mini?: boolean;
 };
 
 function compile(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
@@ -109,7 +82,7 @@ function createProgram(gl: WebGLRenderingContext) {
   const shaders: WebGLShader[] = [];
   try {
     shaders.push(compile(gl, gl.VERTEX_SHADER, vertexSource));
-    shaders.push(compile(gl, gl.FRAGMENT_SHADER, fragmentSource));
+    shaders.push(compile(gl, gl.FRAGMENT_SHADER, materials + "\n" + fragmentSource));
     shaders.forEach(shader => gl.attachShader(program, shader));
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
@@ -135,15 +108,23 @@ export function createRobotRenderer(canvas: HTMLCanvasElement, shape: AssistantR
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   const position = uniform("uPosition"), orbit = uniform("uOrbit"), partRoll = uniform("uPartRoll");
   const look = uniform("uLook"), scale = uniform("uScale"), color = uniform("uColor"), finish = uniform("uFinish");
-  const lidEdge = uniform("uLidEdge");
+  const lidEdge = uniform("uLidEdge"), face = uniform("uFace");
+  let depth: WebGLTexture | null = null;
   const parts: Array<RobotPart & { buffer: WebGLBuffer; tint: [number, number, number] }> = [];
   function dispose() {
     parts.forEach(({ buffer }) => gl.deleteBuffer(buffer));
+    gl.deleteTexture(depth);
     gl.deleteProgram(program);
   }
 
   try {
-    for (const part of createRobotModel(shape)) {
+    const model = createRobotModel(shape);
+    depth = gl.createTexture();
+    if (!depth) throw new Error("Could not allocate robot depth map");
+    const map = contactMaps.get(shape) ?? robotContactMap(model);
+    contactMaps.set(shape, map);
+    bindRobotDepth(gl, depth, map);
+    for (const part of model) {
       const buffer = gl.createBuffer();
       if (!buffer) throw new Error("Could not allocate robot mesh");
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -158,12 +139,15 @@ export function createRobotRenderer(canvas: HTMLCanvasElement, shape: AssistantR
 
   return {
     dispose,
-    draw({ yaw, pitch, roll = 0, lookX = 0, lookY = 0, blink = 0, focus = 0, accent = 0 }: RobotPose) {
+    draw({ yaw, pitch, roll = 0, lookX = 0, lookY = 0, blink = 0, focus = 0, open = 0,
+      accent = 0, secondaryAccent = accent, mini = false }: RobotPose) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.useProgram(program);
+      gl.bindTexture(gl.TEXTURE_2D, depth);
+      gl.uniform2f(face, lookX * .045, lookY * .038);
       gl.enable(gl.CULL_FACE);
       gl.enable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
@@ -171,15 +155,19 @@ export function createRobotRenderer(canvas: HTMLCanvasElement, shape: AssistantR
       gl.enableVertexAttribArray(positionAttr);
       gl.enableVertexAttribArray(normalAttr);
 
-      gl.uniform3f(orbit, yaw, pitch + focus * 0.036, roll);
+      // Reflections use the viewing angle directly. A full turn must return
+      // the glass and pupil highlights to exactly the same positions.
+      const turn = 2 * Math.PI;
+      gl.uniform3f(orbit, yaw - turn * Math.round(yaw / turn), pitch + focus * 0.036, roll);
 
       function drawPart(part: typeof parts[number]) {
         let [x, y, z] = part.position;
         let gazeX = 0, gazeY = 0, width = 1, height = 1, lowerEdge = -2;
         let sin = 0, cos = 1;
-        if (part.gesture && accent) {
+        if (part.gesture) {
           const { translate, roll: angle = 0, pivot, oneWay } = part.gesture;
-          const drive = oneWay ? Math.abs(accent) : accent;
+          const value = part.gesture.secondary ? secondaryAccent : accent;
+          const drive = oneWay ? Math.abs(value) : value;
           sin = Math.sin(angle * drive);
           cos = Math.cos(angle * drive);
           if (pivot) {
@@ -198,21 +186,23 @@ export function createRobotRenderer(canvas: HTMLCanvasElement, shape: AssistantR
           case "terminalEyes":
             gazeX = lookX * 0.045;
             gazeY = lookY * 0.038;
-            height = Math.max(0.09, 1 - blink * 0.91 - focus * 0.29);
+            width = mini ? 1.13 : 1;
+            height = Math.max(.09, 1.07 + open * .18 - blink * .99 - focus * .37) * (mini ? 1.20 : 1);
             break;
           case "iris":
             gazeX = lookX * 0.101;
             gazeY = lookY * 0.040;
-            width = height = 1 - focus * 0.22;
+            width = height = (part.finish === "iris" ? 1.04 : .98) - focus * .22;
             break;
           case "lid":
             // Reveal the upper lid down to its moving edge, keeping the rim fixed inside the lens.
-            lowerEdge = y + 0.082 - blink * 0.43 - focus * 0.018;
+            lowerEdge = y + .18 + open * .11 - blink * (.53 + open * .11) - focus * .075;
             break;
           case "specialistEyes":
             gazeX = Math.max(-1, Math.min(1, lookX)) * .049;
             gazeY = Math.max(-1, Math.min(1, lookY)) * .044;
-            height = Math.max(.08, 1 - blink * .92 - focus * .24);
+            width = mini ? 1.27 : 1.03;
+            height = Math.max(.08, 1.05 + open * .114 - blink * .97 - focus * .32) * (mini ? 1.18 : 1);
             break;
         }
         gl.uniform3f(position, x, y, z);

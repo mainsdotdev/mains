@@ -65,6 +65,54 @@ async function watchCommands(path = "/workspace", id = "claude_code") {
   await subscription.unwrap();
 }
 
+describe("Codex usage reads", () => {
+  it("polls the count every minute without polling credit details or changing other providers", async () => {
+    vi.useFakeTimers();
+    const details = { availableCount: 1, credits: [{ id: "earned", status: "available" }] };
+    try {
+      mocks.invoke.mockImplementation(async (_handler, args) => ({
+        success: true, data: { accountId: "A", rateLimitResetCredits: args[1] === "summary"
+          ? { availableCount: 1, detailsSkipped: true } : details },
+      }));
+      const summary = store.dispatch(providersApi.endpoints.getProviderRateLimits.initiate("codex", {
+        subscriptionOptions: { pollingInterval: 60_000 },
+      }));
+      subscriptions.push(summary);
+      await summary.unwrap();
+      const detailRead = store.dispatch(providersApi.endpoints.getCodexResetCreditDetails.initiate({
+        accountId: "A", availableCount: 1,
+      }));
+      subscriptions.push(detailRead);
+      expect(await detailRead.unwrap()).toEqual(details);
+      await vi.advanceTimersByTimeAsync(120_050);
+      const other = store.dispatch(providersApi.endpoints.getProviderRateLimits.initiate("claude_code"));
+      subscriptions.push(other);
+      await other.unwrap();
+      const requests = mocks.invoke.mock.calls.filter(([method]) => method === CHANNELS.providers.getRateLimits);
+      expect(requests.map(([, args]) => args)).toEqual([
+        ["codex", "summary"], ["codex"], ["codex", "summary"], ["codex", "summary"], ["claude_code"],
+      ]);
+      expect(providersApi.endpoints.getCodexResetCreditDetails.select({
+        accountId: "A", availableCount: 1,
+      })(store.getState()).data).toEqual(details);
+    } finally {
+      store.dispatch(baseApi.util.resetApiState());
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([{ accountId: "other", availableCount: 1 }, { accountId: "A", availableCount: 2 }])(
+    "rejects details that no longer match the account and count %j", async (expected) => {
+      mocks.invoke.mockResolvedValueOnce({ success: true, data: {
+        accountId: "A", rateLimitResetCredits: { availableCount: 1, credits: [{ id: "stale" }] },
+      } });
+      const request = store.dispatch(providersApi.endpoints.getCodexResetCreditDetails.initiate(expected));
+      subscriptions.push(request);
+      expect(await request.unwrap()).toBeNull();
+    },
+  );
+});
+
 describe("provider discovery cache", () => {
   it("refreshes watched skills in every workspace only for the changed provider", async () => {
     for (const args of [commands("/first", "codex"), commands("/second", "codex"), commands("/other")]) {

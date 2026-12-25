@@ -36,6 +36,7 @@ import { signLocalDocument } from "@/lib/local-document-url";
 import { atlasError } from "../hooks/use-save-to-atlas";
 import { AUTOSAVE_INTERVAL_MS, createPageSaveQueue, type PageDraft } from "../lib/page-save-queue";
 import { downloadText } from "@/lib/download-text";
+import { registerUnsavedDraft } from "@/lib/restart-to-update";
 import { pageFileData } from "../lib/page-upload";
 import { createAtlasPageLifecycle, type AtlasPageOperation } from "../lib/page-lifecycle";
 import type {
@@ -335,6 +336,10 @@ function PageEditor({
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [saveState.dirty, flush]);
+  useEffect(
+    () => (saveState.dirty ? registerUnsavedDraft(flush) : undefined),
+    [saveState.dirty, flush],
+  );
   const [history, setHistory] = useState(false);
   const revisions = useAtlasRevisionsQuery(
     { accountId, id },
@@ -464,17 +469,13 @@ function PageEditor({
     if (!lifecycle.canEdit || saveState.error) return false;
     return lifecycle.run(() => {}, "send");
   }, [saveState.error, lifecycle]);
-  const backToPages = () => {
-    void lifecycle.run(() => navigate("/atlas?type=page"))
-      .catch((error: unknown) => toast.error(atlasError(error)));
-  };
 
   return (
     <div
       className="atlas-page relative flex h-full min-h-0 flex-col"
       id={`atlas-panel-${id}`}
-      role="tabpanel"
-      aria-labelledby={`atlas-tab-${id}`}
+      role="region"
+      aria-label={name || "Untitled page"}
     >
       <AtlasPageToolbar
         title={name}
@@ -483,7 +484,6 @@ function PageEditor({
         trashed={!!page.item.trashedAt}
         collectionId={page.item.collectionId}
         collections={collections}
-        onBack={backToPages}
         onFavorite={() => {
           void updateItem({ accountId, id, isFavorite: !page.item.isFavorite })
             .unwrap()

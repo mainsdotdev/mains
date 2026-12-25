@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 
 const configuredBinary = process.env.CODEX_BINARY || "codex";
 const codexBinary = configuredBinary === path.basename(configuredBinary) ? configuredBinary : path.resolve(configuredBinary);
@@ -36,8 +37,28 @@ function supportsAccountVoiceSettings(version) {
   return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
 }
 
+function supportsRateLimitSummary(version) {
+  return compareVersions(version, "0.167.0") >= 0 && !version.includes("0.167.0-");
+}
+
+function supportsMcpServerFilter(version) {
+  return compareVersions(version, "0.167.0") >= 0 && !version.includes("0.167.0-");
+}
+
+function supportsMcpConnectorFilter(version) {
+  return compareVersions(version, "0.174.0") >= 0 && !version.includes("0.174.0-");
+}
+
+function supportsVoicePreviews(version) {
+  return compareVersions(version, "0.176.0") >= 0 && !version.includes("0.176.0-");
+}
+
+function readBinding(relativePath) {
+  return fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
+}
+
 function assertContains(relativePath, snippets) {
-  const source = fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
+  const source = readBinding(relativePath);
   for (const snippet of snippets) {
     if (!source.includes(snippet)) {
       throw new Error(
@@ -47,11 +68,58 @@ function assertContains(relativePath, snippets) {
   }
 }
 
+function assertTurnHistory(version) {
+  assertContains("v2/ThreadTurnsListParams.ts", [
+    "threadId: string", "cursor?: string | null", "limit?: number | null",
+    "sortDirection?: SortDirection | null", "itemsView?: TurnItemsView | null",
+  ]);
+  assertContains("v2/SortDirection.ts", ['"desc"']);
+  assertContains("v2/TurnItemsView.ts", ['"full"']);
+
+  // Follow both array element types. Their names can change independently
+  // without changing the wire fields used by getInputStatus.
+  const page = readBinding("v2/ThreadTurnsListResponse.ts");
+  assert.match(page, /\bnextCursor:\s*string \| null\s*[,;}]/, "thread/turns/list must return nextCursor");
+  const turnType = page.match(/\bdata:\s*Array<(\w+)>\s*[,;}]/)?.[1];
+  assert.ok(turnType, "thread/turns/list must return data[]");
+
+  const turn = readBinding(`v2/${turnType}.ts`);
+  assert.match(turn, /\bid:\s*string\s*[,;}]/, "thread/turns/list must return a string id for each turn");
+  assert.match(turn, /\bitemsView:\s*TurnItemsView\b/, "thread/turns/list must report the returned items view");
+  const itemType = turn.match(/\bitems:\s*Array<(\w+)>\s*[,;}]/)?.[1];
+  assert.ok(itemType, "thread/turns/list must return items[] for each turn");
+
+  const item = readBinding(`v2/${itemType}.ts`);
+  assert.match(
+    item,
+    /"type":\s*"userMessage"[^}]*\bclientId:\s*string \| null\s*[,;}]/,
+    "thread/turns/list must expose userMessage.clientId",
+  );
+
+  // 0.176 exposes metadata for searches, but not for steering inputs.
+  if (compareVersions(version, "0.177.0") >= 0 && !version.includes("0.177.0-")) {
+    assertContains("v2/TurnItemsView.ts", ['"summary"']);
+    assertContains("v2/TurnStatus.ts", ['"completed"', '"inProgress"']);
+    assert.match(turn, /\bmetadata:\s*\w+\s*\| null\b/, "summary turns must expose nullable metadata");
+    assertContains("ClientRequest.ts", ['"method": "thread/metadata/list"']);
+    assertContains("v2/ThreadMetadataListParams.ts", ["threadId: string", "turnId?: string | null", "cursor?: string | null"]);
+    assertContains("v2/ThreadMetadataListResponse.ts", ["nextCursor: string | null", "unavailableTurnIds: Array<string>"]);
+    assertContains("v2/ThreadMetadataEntry.ts", ["turnId: string", "record:"]);
+    assertContains("v2/ThreadTurnMetadataRecord.ts", ['"type": "steer"', '"type": "steerInlineImage"', "clientId?: string"]);
+    assertContains("v2/ThreadTurnMetadataSteer.ts", ["contentIndex: number", "clientId?: string"]);
+  }
+}
+
 async function smokeRuntime(cliVersion) {
   const codexHome = path.join(temporaryRoot, "codex-home");
   const cwd = path.join(temporaryRoot, "workspace");
   fs.mkdirSync(codexHome);
   fs.mkdirSync(cwd);
+  const peer = fileURLToPath(new URL("../../../packages/backend/test/fixtures/mcp-scope-server.mjs", import.meta.url));
+  const servers = ["mains_scope_a", "mains_scope_b"];
+  fs.writeFileSync(path.join(codexHome, "config.toml"), servers.map(name => [
+    `[mcp_servers.${name}]`, `command = ${JSON.stringify(process.execPath)}`, `args = ${JSON.stringify([peer])}`,
+  ].join("\n")).join("\n"));
   const child = spawn(codexBinary, ["app-server", "-c", "check_for_update_on_startup=false"], {
     cwd,
     env: { ...process.env, CODEX_HOME: codexHome, OPENAI_API_KEY: "", CODEX_API_KEY: "" },
@@ -159,8 +227,15 @@ async function smokeRuntime(cliVersion) {
       throw new Error("hooks/list did not return a hook inventory");
     }
 
+    // A signed-out server must reach the authentication check for both forms.
+    const usageAuth = /authentication required to read rate limits/i;
+    await assert.rejects(request("account/rateLimits/read"), usageAuth);
+    if (supportsRateLimitSummary(cliVersion)) {
+      await assert.rejects(request("account/rateLimits/read", { excludeResetCreditDetails: true }), usageAuth);
+    }
     if (supportsAccountVoiceSettings(cliVersion)) {
-      await assert.rejects(request("account/voiceSettings/read"), /ChatGPT authentication required for voice settings/);
+      const params = supportsVoicePreviews(cliVersion) ? { spokenLanguage: "en" } : undefined;
+      await assert.rejects(request("account/voiceSettings/read", params), /ChatGPT authentication required for voice settings/);
     } else {
       const { voices } = await request("thread/realtime/listVoices", {});
       const available = voices?.v3?.length ? voices.v3 : voices?.v1;
@@ -201,6 +276,21 @@ async function smokeRuntime(cliVersion) {
       typeof started?.model !== "string"
     ) {
       throw new Error("thread/start did not return thread.id and model");
+    }
+    const filter = {
+      threadId: started.thread.id, detail: "toolsAndAuthOnly", limit: 100,
+      ...(supportsMcpServerFilter(cliVersion) ? { serverName: servers[0] } : {}),
+      ...(supportsMcpConnectorFilter(cliVersion) ? { connectorId: "canvas" } : {}),
+    };
+    const statuses = await request("mcpServerStatus/list", filter);
+    const fixtures = statuses.data.filter(({ name }) => servers.includes(name));
+    assert.deepEqual(fixtures.map(({ name }) => name).sort(), filter.serverName ? [filter.serverName] : servers);
+    for (const server of fixtures) {
+      assert.deepEqual(Object.keys(server.tools).sort(), filter.connectorId ? ["canvas"] : ["calendar", "canvas"]);
+    }
+    if (filter.connectorId) {
+      const missing = await request("mcpServerStatus/list", { ...filter, connectorId: "absent" });
+      assert.deepEqual(missing.data.map(({ name, tools }) => [name, Object.keys(tools)]), [[filter.serverName, []]]);
     }
   } finally {
     output.close();
@@ -249,10 +339,7 @@ try {
     '"method": "account/rateLimits/read"',
     '"method": "plugin/list"',
   ]);
-  assertContains("v2/ThreadTurnsListParams.ts", [
-    "threadId: string", "cursor?: string | null", "itemsView?: TurnItemsView | null",
-  ]);
-  assertContains("v2/ThreadTurnsListResponse.ts", ["data: Array<Turn>", "nextCursor: string | null"]);
+  assertTurnHistory(versionOutput);
   assertContains("v2/ModelListParams.ts", ["cursor?: string | null"]);
   assertContains("v2/SkillsListParams.ts", [
     "cwds?: Array<string>",
@@ -262,6 +349,13 @@ try {
     "rateLimitsByLimitId:",
     "rateLimitResetCredits:",
   ]);
+  if (supportsRateLimitSummary(versionOutput)) {
+    assertContains("v2/GetAccountRateLimitsParams.ts", ["excludeResetCreditDetails?: boolean"]);
+  }
+  if (compareVersions(versionOutput, "0.175.0") >= 0 && !versionOutput.includes("0.175.0-")) {
+    assertContains("v2/SpendControlLimitSnapshot.ts", ["unit: SpendControlUnit"]);
+    assertContains("v2/SpendControlUnit.ts", ['"credit"', '"usd"']);
+  }
   assertContains("v2/ThreadStartParams.ts", [
     "dynamicTools?: Array<DynamicToolSpec>",
   ]);
@@ -343,6 +437,20 @@ try {
     assertContains("ClientRequest.ts", ['"method": "account/voiceSettings/read"', '"method": "account/voiceSettings/write"']);
     assertContains("v2/AccountVoiceSettingsReadResponse.ts", ["selected: string", "voices: Array<AccountVoiceOption>"]);
     assertContains("v2/AccountVoiceSettingsWriteParams.ts", ["voice: string"]);
+    if (supportsVoicePreviews(versionOutput)) {
+      assertContains("v2/AccountVoiceSettingsReadParams.ts", ["spokenLanguage?: string | null"]);
+      assertContains("v2/AccountVoiceOption.ts", ["accent: string | null", "description: string | null", "previewUrl: string | null"]);
+    }
+  }
+  assertContains("v2/ListMcpServerStatusParams.ts", [
+    "threadId?: string | null", "detail?: McpServerStatusDetail",
+    ...(supportsMcpServerFilter(versionOutput) ? ["serverName?: string | null"] : []),
+    ...(supportsMcpConnectorFilter(versionOutput) ? ["connectorId?: string | null", "environmentId?: string | null"] : []),
+  ]);
+  if (supportsMcpConnectorFilter(versionOutput)) {
+    for (const binding of ["McpServerStatus", "McpResourceReadParams", "McpServerToolCallParams"]) {
+      assertContains(`v2/${binding}.ts`, ["environmentId?: string | null"]);
+    }
   }
   assertContains("v2/McpResourceReadParams.ts", [
     "threadId?: string | null",

@@ -3,6 +3,7 @@ import { Button, DropdownMenu, DropdownMenuItem, Input, Text } from "@/component
 import { ArrowUp, Plus, ProjectFolder, Search } from "@/components/ui/icons";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
 import { useModeConfig } from "@/hooks/use-mode-config";
+import { cn } from "@/lib/cn";
 import {
   useGetAccountQuery,
   useListCollectionsQuery,
@@ -14,6 +15,23 @@ import {
 } from "@/lib/redux/api";
 import type { NewConversationContext } from "../lib/ui-context";
 import { requestCommandMenuQuickAction } from "@/features/command-menu/command-menu-bridge";
+
+/** Project and branch as the session panel shows them: `mains/dev`, the branch faint. */
+function WorkspaceName({ projectName, branch, emphasized = false }: {
+  projectName: string;
+  branch: string | null;
+  emphasized?: boolean;
+}) {
+  return (
+    <span className="flex min-w-0 items-baseline">
+      <Text as="span" size="inherit" tone="inherit" weight={emphasized ? "medium" : undefined}
+        className={cn("truncate", branch && "max-w-36", emphasized && "text-primary-700 dark:text-primary-200")}>
+        {projectName}
+      </Text>
+      {branch && <Text as="span" size="inherit" tone="faint" className="min-w-0 truncate">/{branch}</Text>}
+    </span>
+  );
+}
 
 export function NewConversationContextSelect({
   workspace,
@@ -44,23 +62,22 @@ export function NewConversationContextSelect({
   const { data: gitStates = [] } = useListWorkspaceGitStatesQuery(undefined, { skip: !isDeveloper });
   const projectById = new Map(projects.map((item) => [item.id, item]));
   const gitStateById = new Map(gitStates.map((item) => [item.workspaceId, item]));
-  const workspaceName = (item: Pick<Workspace, "id" | "name">) => gitStateById.get(item.id)?.branch ?? item.name;
   const workspaceProject = workspace?.projectId ? projectById.get(workspace.projectId) : undefined;
+  const workspaceParts = (item: Pick<Workspace, "id" | "name" | "projectId">) => {
+    const projectName = (item.projectId ? projectById.get(item.projectId)?.name : undefined) ?? item.name;
+    const branch = gitStateById.get(item.id)?.branch ?? item.name;
+    return { projectName, branch: branch !== projectName ? branch : null };
+  };
+  const workspaceLabel = (item: Pick<Workspace, "id" | "name" | "projectId">) => {
+    const { projectName, branch } = workspaceParts(item);
+    return branch ? `${projectName} / ${branch}` : projectName;
+  };
   const label = isDeveloper
-    ? workspace
-      ? [workspaceProject?.name, workspaceName(workspace)]
-          .filter((name, index, names) => name && names.indexOf(name) === index)
-          .join(" / ")
-      : "No workspace"
+    ? workspace ? workspaceLabel(workspace) : "No workspace"
     : project?.name ?? "No project";
   const selectedProject = isDeveloper ? workspaceProject : project;
   const query = search.trim().toLocaleLowerCase();
   const matches = (name: string) => name.toLocaleLowerCase().includes(query);
-  const workspaceLabel = (item: Workspace) => {
-    const projectName = (item.projectId ? projectById.get(item.projectId)?.name : undefined) ?? item.name;
-    const branch = gitStateById.get(item.id)?.branch ?? (item.name !== projectName ? item.name : null);
-    return branch ? `${projectName} / ${branch}` : projectName;
-  };
   const choices = isDeveloper ? workspaces.filter((item) => !item.isArchived && matches(workspaceLabel(item))) : [];
   const projectChoices = collections.filter((item) => !item.isArchived && matches(item.name));
   const showNoProject = !isDeveloper && matches("No project");
@@ -100,7 +117,9 @@ export function NewConversationContextSelect({
         <span className="shrink-0 text-primary-500" aria-hidden="true">
           {selectedProject ? <ProjectIcon icon={selectedProject.icon} projectName={selectedProject.name} /> : <ProjectFolder className="size-3.5 " />}
         </span>
-        <span className="min-w-0 truncate">{label}</span>
+        {isDeveloper && workspace
+          ? <WorkspaceName {...workspaceParts(workspace)} emphasized />
+          : <span className="min-w-0 truncate">{label}</span>}
         <ArrowUp aria-hidden="true" className="size-3.5 shrink-0 text-primary-500 rotate-180" />
       </Button>
       <DropdownMenu
@@ -144,7 +163,7 @@ export function NewConversationContextSelect({
                     disabled={gitStateById.get(item.id)?.pathExists === false}
                     onClick={() => select({ workspaceId: item.id })}>
                     <span aria-hidden="true" className="shrink-0"><ProjectIcon icon={groupProject?.icon ?? null} projectName={groupProject?.name ?? item.name} /></span>
-                    <span className="min-w-0 truncate">{workspaceLabel(item)}</span>
+                    <WorkspaceName {...workspaceParts(item)} />
                   </DropdownMenuItem>
                 );
               })}

@@ -1,7 +1,6 @@
-import { Archive, Close, Option, Edit, OpenWith, Pin, PinFilled } from "@/components/ui/icons";
+import { Archive, Close, Option, Edit, Pin, PinFilled } from "@/components/ui/icons";
 import type { Run } from "../types";
-import { cn } from "@/lib/cn";
-import { PROVIDER_VARIANTS, type ProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariant, type ProviderVariant } from "@/lib/provider-variants";
 import {
   AnimatedTitle,
   AsciiSpinner,
@@ -10,14 +9,12 @@ import {
   Input,
 } from "@/components/ui";
 import { BaseTab } from "./base-tab";
-import { lazy, Suspense, useState, useRef, useCallback, useEffect } from "react";
-
-const RunHandoffDialog = lazy(() => import("./run-handoff-dialog").then((module) => ({ default: module.RunHandoffDialog })));
+import { useState, useRef, useCallback, useEffect } from "react";
+import { RunProviderIcons } from "./run-provider-icons";
 
 interface RunTabProps {
   run: Run;
   isActive: boolean;
-  isFirst?: boolean;
   onClick: () => void;
   onClose: () => void;
   onTogglePin?: () => void;
@@ -27,36 +24,31 @@ interface RunTabProps {
   variant?: ProviderVariant;
 }
 
-function VariantIcon({ variant }: { variant: string; isActive: boolean }) {
-
-
-  const descriptor = PROVIDER_VARIANTS[variant as ProviderVariant];
-  if (!descriptor) return null;
-  const Icon = descriptor.accentIcon ?? descriptor.icon;
-  return <Icon className={cn("size-4", descriptor.accentClassName)} />;
-}
-
 /** Shared with read-only replica tabs, which pass `live` from the source's presence. */
-export function TabIcon({ run, variant, isActive, live }: { run: Pick<Run, "status">; variant: string; isActive: boolean; live?: boolean }) {
+export function TabIcon({ run, variant, live, pinned }: {
+  run: Pick<Run, "status" | "previousProviderIds">; variant: ProviderVariant; live?: boolean; pinned?: boolean;
+}) {
   const isRunning = live ?? (run.status === "running" || run.status === "queued");
   return (
-    <span className="flex items-center justify-center size-4 shrink-0">
+    <span className="relative flex h-4 min-w-4 shrink-0 items-center justify-center">
       {isRunning ? (
-        <AsciiSpinner variant={variant as ProviderVariant} />
+        <AsciiSpinner variant={variant} />
       ) : (
-        <VariantIcon variant={variant} isActive={isActive} />
+        <RunProviderIcons provider={getProviderVariant(variant)} previousProviderIds={run.previousProviderIds} />
+      )}
+      {pinned && (
+        <span role="img" aria-label={isRunning ? "Pinned chat in progress" : "Pinned chat"}
+          className="absolute -bottom-1 -right-1 rounded-full bg-primary p-px dark:bg-primary-950">
+          <PinFilled className="size-2.5" aria-hidden="true" />
+        </span>
       )}
     </span>
   );
 }
 
-export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "copilot" }: RunTabProps) {
+export function RunTab({ run, isActive, onClick, onClose, onTogglePin, onArchive, onRename, title, variant = "claude" }: RunTabProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [isHandoffOpen, setIsHandoffOpen] = useState(false);
-  const closeHandoff = useCallback(() => setIsHandoffOpen(false), []);
-  const canHandoff = run.mode === "developer" && !!run.workspaceId && !run.isReplica;
   const isPinned = run.pinnedAt != null;
-  const isLive = run.status === "running" || run.status === "queued";
   const menuWidth = 140;
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -135,16 +127,10 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, 
     <>
       <BaseTab
         isActive={isActive}
-        isFirst={isFirst}
         onClick={onClick}
         onClose={handleOptionsClick}
         closeLabel="Chat options"
-        icon={isPinned ? (
-          <span className="relative" role="img" aria-label={isLive ? "Pinned chat in progress" : "Pinned chat"}>
-            <PinFilled className="size-3.5" aria-hidden="true" />
-            {isLive && <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />}
-          </span>
-        ) : <TabIcon run={run} variant={variant} isActive={isActive} />}
+        icon={<TabIcon run={run} variant={variant} pinned={isPinned} />}
         label={label}
         tooltip={isRenaming ? undefined : run.title || run.goal || title}
         closeIcon={<Option className="size-3.5 text-primary-900 dark:text-primary-100 hover:text-primary-900 dark:hover:text-primary-100" />}
@@ -172,21 +158,11 @@ export function RunTab({ run, isActive, isFirst, onClick, onClose, onTogglePin, 
           {isPinned ? <PinFilled className="size-3.5" /> : <Pin className="size-3.5" />}
           <span>{isPinned ? "Unpin" : "Pin"}</span>
         </DropdownMenuItem>}
-        {canHandoff && <DropdownMenuItem disabled={isLive} onClick={() => {
-          setIsDropdownOpen(false);
-          setIsHandoffOpen(true);
-        }}>
-          <OpenWith className="size-3.5" />
-          <span>Handoff</span>
-        </DropdownMenuItem>}
         <DropdownMenuItem onClick={handleArchive}>
           <Archive className="size-3.5" />
           <span>Archive</span>
         </DropdownMenuItem>
       </DropdownMenu>
-      {isHandoffOpen && <Suspense fallback={null}>
-        <RunHandoffDialog sourceRunId={run.id} onClose={closeHandoff} />
-      </Suspense>}
     </>
   );
 }

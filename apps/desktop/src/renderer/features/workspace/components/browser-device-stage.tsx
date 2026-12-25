@@ -64,10 +64,11 @@ export function BrowserDeviceStage({
     const stage = stageRef.current;
     if (!stage) return;
     const update = () => {
-      const rect = stage.getBoundingClientRect();
+      // Split transitions scale the whole pane. Size the underlying viewport
+      // from its layout box so an opening frame cannot lock in a smaller size.
       setStageSize({
-        width: Math.max(1, Math.round(rect.width)),
-        height: Math.max(1, Math.round(rect.height)),
+        width: Math.max(1, stage.clientWidth),
+        height: Math.max(1, stage.clientHeight),
       });
     };
     update();

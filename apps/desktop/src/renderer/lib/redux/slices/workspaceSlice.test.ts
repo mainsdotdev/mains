@@ -23,7 +23,6 @@ import reducer, {
   setComposerContextKey,
   setDraftText,
   setSelectedFile,
-  setWorkspaceSidebarTab,
   toggleExplorerPath,
 } from "./workspaceSlice";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
@@ -177,11 +176,10 @@ describe("workspaceSlice — saved workspace views", () => {
     expect(state.activeTab).toBe("run-a");
   });
 
-  it("restores the selected file, tab, explorer and sidebar for each workspace", () => {
+  it("restores the selected file, tab, and expanded folders for each workspace", () => {
     let state = reducer(undefined, activate("space/ws-a", "ws-a"));
     state = reducer(state, setSelectedFile({ name: "a.ts", fullPath: "/a/a.ts", type: "file" }));
     state = reducer(state, toggleExplorerPath("/a"));
-    state = reducer(state, setWorkspaceSidebarTab("changes"));
     state = reducer(state, setActiveTab("run-a"));
     state = reducer(state, activate("space/ws-b", "ws-b"));
     expect(state.selectedFile).toBeNull();
@@ -190,7 +188,6 @@ describe("workspaceSlice — saved workspace views", () => {
     state = reducer(state, activate("space/ws-a", "ws-a"));
     expect(state.selectedFile?.fullPath).toBe("/a/a.ts");
     expect(state.explorerExpandedPaths).toEqual(["/a"]);
-    expect(state.sidebarTab).toBe("changes");
     expect(state.activeTab).toBe("run-a");
     state = reducer(state, activate("space/ws-b", "ws-b"));
     expect(state.activeTab).toBe("run-b");

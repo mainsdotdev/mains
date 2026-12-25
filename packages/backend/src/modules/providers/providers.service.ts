@@ -10,7 +10,8 @@ import type {
   DetectedClisResponse,
 } from "./providers.dto";
 import { isEffortLevel } from "@mains/contracts/effort-levels";
-import { isProviderId, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { isProviderId, LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import { CLAUDE_OUTPUT_STYLES, type ClaudeOutputStyle, type MobileProviderSettings } from "@mains/contracts/mobile-provider-settings";
 import type { MobileGoalChange, MobileGoalSummary } from "@mains/contracts/provider-goals";
@@ -28,6 +29,7 @@ import {
   listCommandsForProvider,
   listSkillsForProvider,
   getAccountInfoForProvider,
+  createWorkAdapter,
   updateCliForProvider,
   listPluginsForProvider,
   listInstalledPluginsForProvider,
@@ -73,9 +75,20 @@ import type {
   GoalWriteGuard,
 } from "../../../shared/adapter.types";
 
+// Older runs still reference the retired row. Keep it in storage and out of
+// provider discovery, configuration and execution, even if it was enabled.
+function isCurrentProvider(provider: ProviderResponse): boolean {
+  return provider.id !== LEGACY_COPILOT_PROVIDER_ID;
+}
+
+function assertCurrentProviderId(id: string): void {
+  if (id === LEGACY_COPILOT_PROVIDER_ID) throw new Error("This provider is no longer supported");
+}
+
 /** Resolve a provider and require it to be enabled — the shared preamble of
  * every adapter-backed operation. */
 async function requireEnabledProvider(id: string): Promise<ProviderResponse> {
+  assertCurrentProviderId(id);
   const provider = await providersRepo.findById(id);
   if (!provider) throw new Error("Provider not found");
   if (!provider.isEnabled) throw new Error("Provider is not enabled");
@@ -132,24 +145,25 @@ function parseMobileGoalChange(input: unknown): MobileGoalChange {
 // ─────────────────────────────────────────────────────────────
 export const providersService = {
   async getAll(): Promise<ProviderResponse[]> {
-    return providersRepo.findAll();
+    return (await providersRepo.findAll()).filter(isCurrentProvider);
   },
 
   async getById(id: string): Promise<ProviderResponse | null> {
-    return providersRepo.findById(id);
+    return id === LEGACY_COPILOT_PROVIDER_ID ? null : providersRepo.findById(id);
   },
 
   async getByKind(
     kind: "llm_runtime" | "agent_runtime",
   ): Promise<ProviderResponse[]> {
-    return providersRepo.findByKind(kind);
+    return (await providersRepo.findByKind(kind)).filter(isCurrentProvider);
   },
 
   async getEnabled(): Promise<ProviderResponse[]> {
-    return providersRepo.findEnabled();
+    return (await providersRepo.findEnabled()).filter(isCurrentProvider);
   },
 
   async create(payload: CreateProviderPayload): Promise<string> {
+    assertCurrentProviderId(payload.id);
     const existing = await providersRepo.findById(payload.id);
     if (existing) {
       throw new Error("Provider with this ID already exists");
@@ -162,6 +176,7 @@ export const providersService = {
     id: string,
     payload: UpdateProviderPayload,
   ): Promise<ProviderResponse> {
+    assertCurrentProviderId(id);
     const updated = await providersRepo.update(id, payload);
     if (!updated) {
       throw new Error("Provider not found");
@@ -182,8 +197,8 @@ export const providersService = {
    * patch-shaped write. The desktop toolbar still goes through `update` with
    * the whole config; this exists for paired devices, which must neither
    * round-trip credentials nor reach the rest of the config. Mirrors the
-   * renderer's `use-provider-models.ts` handlers: Codex and Copilot store
-   * effort as `modelReasoningEffort` and infer thinking from it, Claude and
+   * renderer's `use-provider-models.ts` handlers: Codex stores
+   * effort as `modelReasoningEffort` and infers thinking from it. Claude and
    * Cursor keep `thinkingMode` + `effortLevel` (an explicit level turns
    * ultracode off); fast mode is Codex's "fast" service tier and a boolean
    * elsewhere; goal and plan are Codex-only and mutually exclusive.
@@ -192,6 +207,7 @@ export const providersService = {
     id: string,
     patch: UpdateRunSettingsPayload,
   ): Promise<ProviderResponse> {
+    assertCurrentProviderId(id);
     const voice = patch.realtimeVoice;
     if (voice !== undefined && (id !== PROVIDER_IDS.codex || typeof voice !== "string" || !voice || voice.length > 128)) {
       throw new Error("Invalid Codex voice");
@@ -204,14 +220,14 @@ export const providersService = {
       }
       // App-server effort identifiers are opaque; preserve them on this path
       // just as the conversation settings and model catalog do.
-      const opaqueEffort = id === PROVIDER_IDS.codex || id === PROVIDER_IDS.opencode || id === PROVIDER_IDS.antigravity;
+      const opaqueEffort = id === PROVIDER_IDS.codex || id === PROVIDER_IDS.opencode || id === PROVIDER_IDS.antigravity || id === PROVIDER_IDS.pi;
       const level = opaqueEffort
         ? patch.effortLevel
         : patch.effortLevel.trim().toLowerCase();
       if (!opaqueEffort && level && !isEffortLevel(level)) {
         throw new Error(`Unknown effort level "${patch.effortLevel}"`);
       }
-      if (id === PROVIDER_IDS.codex || id === PROVIDER_IDS.copilot) {
+      if (id === PROVIDER_IDS.codex) {
         changes.modelReasoningEffort = level || undefined;
         changes.thinkingMode = !!level;
       } else {
@@ -281,14 +297,17 @@ export const providersService = {
   },
 
   async delete(id: string): Promise<void> {
+    assertCurrentProviderId(id);
     await providersRepo.delete(id);
   },
 
   async enable(id: string): Promise<void> {
+    assertCurrentProviderId(id);
     await providersRepo.setEnabled(id, true);
   },
 
   async disable(id: string): Promise<void> {
+    assertCurrentProviderId(id);
     await providersRepo.setEnabled(id, false);
   },
 
@@ -312,8 +331,9 @@ export const providersService = {
     return skills;
   },
 
-  async getRateLimits(id: string): Promise<RateLimitInfo | null> {
+  async getRateLimits(id: string, mode?: RateLimitReadMode): Promise<RateLimitInfo | null> {
     const provider = await requireEnabledProvider(id);
+    if (id === PROVIDER_IDS.codex && mode === "summary") return getRateLimitsForProvider(provider, mode);
     return getRateLimitsForProvider(provider);
   },
 
@@ -418,18 +438,25 @@ export const providersService = {
     return getAccountInfoForProvider(provider);
   },
 
+  async testCodexConnection() {
+    const provider = await requireEnabledProvider(PROVIDER_IDS.codex);
+    const adapter = createWorkAdapter(provider);
+    if (!adapter.testCodexConnection) throw new Error("Codex connection testing is unavailable.");
+    return adapter.testCodexConnection();
+  },
+
   async getMobileSettings(id: unknown): Promise<MobileProviderSettings> {
     if (!isProviderId(id)) throw new Error("Unknown provider");
     const provider = await providersRepo.findById(id);
-    const kind = id === PROVIDER_IDS.claude ? "claude" : id === PROVIDER_IDS.copilot ? "copilot" : id;
-    const hasUsage = id === PROVIDER_IDS.claude || id === PROVIDER_IDS.codex || id === PROVIDER_IDS.copilot;
+    const kind = id === PROVIDER_IDS.claude ? "claude" : id;
+    const hasUsage = id === PROVIDER_IDS.claude || id === PROVIDER_IDS.codex;
     const [account, usage, installed] = await Promise.all([
       provider?.isEnabled ? getAccountInfoForProvider(provider).catch(() => undefined) : undefined,
       provider?.isEnabled && hasUsage ? getRateLimitsForProvider(provider).catch(() => null) : null,
       providersService.detectInstalled().then(result => result[kind]).catch(() => undefined),
     ]);
     return { id, enabled: provider?.isEnabled === true,
-      ...(id !== PROVIDER_IDS.copilot && account && { account: mobileProviderAccount(account.account) }),
+      ...(account && { account: mobileProviderAccount(account.account) }),
       ...(id === PROVIDER_IDS.antigravity && account?.antigravityPermissionModes && { antigravityPermissionModes: account.antigravityPermissionModes }),
       cli: mobileProviderCli(account?.cli, installed), ...(usage && { usage: mobileProviderUsage(id, usage) }),
       ...(id === PROVIDER_IDS.claude && { outputStyle: mobileClaudeOutputStyle(provider?.config?.outputStyle) }) };
@@ -552,13 +579,13 @@ export const providersService = {
   },
 
   async detectInstalled(): Promise<DetectedClisResponse> {
-    const [claude, copilot, codex, cursor, opencode, antigravity] = await Promise.all([
+    const [claude, codex, cursor, opencode, antigravity, pi] = await Promise.all([
       providersRepo.findById(PROVIDER_IDS.claude),
-      providersRepo.findById(PROVIDER_IDS.copilot),
       providersRepo.findById(PROVIDER_IDS.codex),
       providersRepo.findById(PROVIDER_IDS.cursor),
       providersRepo.findById(PROVIDER_IDS.opencode),
       providersRepo.findById(PROVIDER_IDS.antigravity),
+      providersRepo.findById(PROVIDER_IDS.pi),
     ]);
     const binary = (provider: typeof claude) =>
       typeof provider?.config?.binary === "string" && provider.config.binary
@@ -566,11 +593,11 @@ export const providersService = {
         : undefined;
     return detectInstalledClis({
       claude: binary(claude),
-      copilot: binary(copilot),
       codex: binary(codex),
       cursor: binary(cursor),
       opencode: binary(opencode),
       antigravity: binary(antigravity),
+      pi: binary(pi),
     });
   },
 };

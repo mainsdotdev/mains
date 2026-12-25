@@ -26,17 +26,11 @@ import { ChoiceStep } from "./choice-step";
 import { GitHubCliStep } from "./github-cli-step";
 import { ThemeStep } from "./theme-step";
 import { WelcomeIntroStep } from "./welcome-intro-step";
-import { RisoBackdrop } from "./riso-backdrop";
 import { useOnboardingWindow } from "../hooks/use-onboarding-window";
 import { prepareWorkspaceWindow } from "../lib/onboarding-completion";
 import "../onboarding.css";
 
-const COPY: Record<OnboardingStepId, { title: string; description: string }> = {
-  welcome: {
-    title: "Welcome to\nMains.",
-    description:
-      "A home for your ideas and the agents that bring them to life. Let’s make it yours.",
-  },
+const COPY: Record<Exclude<OnboardingStepId, "welcome">, { title: string; description: string }> = {
   providers: {
     title: "Who’s on\nyour team?",
     description:
@@ -45,7 +39,7 @@ const COPY: Record<OnboardingStepId, { title: string; description: string }> = {
   "github-cli": {
     title: "GitHub CLI",
     description:
-      "Publish repositories and open pull requests from Mains with the GitHub CLI.",
+      "Push changes, publish repositories, and open pull requests from Mains.",
   },
   theme: {
     title: "A little more\nyou.",
@@ -74,11 +68,20 @@ const panelVariants = {
   exit: (direction: number) => ({ opacity: 0, x: direction * -16 }),
 };
 
+function panelTransition(reducedMotion: boolean) {
+  return {
+    duration: reducedMotion ? 0.12 : 0.3,
+    ease: [0.22, 1, 0.36, 1] as const,
+  };
+}
+
 function StepPanel({
+  className = "onboarding-step-panel",
   children,
   direction,
   reducedMotion,
 }: {
+  className?: string;
   children: ReactNode;
   direction: number;
   reducedMotion: boolean;
@@ -86,7 +89,7 @@ function StepPanel({
   const isPresent = useIsPresent();
   return (
     <m.div
-      className="onboarding-step-panel"
+      className={className}
       inert={!isPresent}
       aria-hidden={!isPresent || undefined}
       custom={reducedMotion ? 0 : direction}
@@ -94,10 +97,7 @@ function StepPanel({
       initial="enter"
       animate="visible"
       exit="exit"
-      transition={{
-        duration: reducedMotion ? 0.12 : 0.3,
-        ease: [0.22, 1, 0.36, 1],
-      }}
+      transition={panelTransition(reducedMotion)}
     >
       {children}
     </m.div>
@@ -112,16 +112,19 @@ export function OnboardingScreen() {
   const flow = useOnboarding(() =>
     prepareWorkspaceWindow(frameRef.current, windowChrome, reducedMotion),
   );
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { step, goNext, goBack } = flow;
+  const welcome = step === "welcome";
+  // Both headings can stay mounted when a slide is reversed mid-transition.
+  const welcomeHeading = useRef<HTMLHeadingElement>(null);
+  const setupHeading = useRef<HTMLHeadingElement>(null);
   const started = useRef(false);
-  const { goNext, goBack } = flow;
+  const stepNumber = flow.index + 1;
+  const stepCount = ONBOARDING_STEPS.length;
   const nextLabel = flow.isLastStep
     ? "Get started"
-    : flow.step === "welcome"
-      ? "Let’s begin"
-      : flow.step === "github-cli" && flow.gitHubCliStatus?.status !== "ready"
-        ? "Set up later"
-        : "Continue";
+    : step === "github-cli" && flow.gitHubCliStatus?.status !== "ready"
+      ? "Set up later"
+      : "Continue";
   const palette = paintedPalette(
     resolveAppearance(flow.palettes[flow.appearance], flow.appearance),
     flow.appearance,
@@ -140,9 +143,10 @@ export function OnboardingScreen() {
   } as CSSProperties;
 
   useEffect(() => {
-    if (started.current) headingRef.current?.focus({ preventScroll: true });
+    const heading = welcome ? welcomeHeading : setupHeading;
+    if (started.current) heading.current?.focus({ preventScroll: true });
     started.current = true;
-  }, [flow.step]);
+  }, [step, welcome]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -174,9 +178,15 @@ export function OnboardingScreen() {
   }, [goNext, goBack]);
 
   let panel: ReactNode;
-  switch (flow.step) {
+  switch (step) {
     case "welcome":
-      panel = <WelcomeIntroStep darkAppearance={flow.palettes.dark} />;
+      panel = (
+        <WelcomeIntroStep
+          headingRef={welcomeHeading}
+          onBegin={goNext}
+          disabled={!flow.canContinue}
+        />
+      );
       break;
     case "providers":
       panel = (
@@ -265,167 +275,157 @@ export function OnboardingScreen() {
       break;
   }
 
+  const content = welcome ? panel : (
+    <section
+      ref={frameRef}
+      className="onboarding-frame"
+      aria-label="Set up your workspace"
+      aria-busy={flow.isSaving}
+    >
+      <aside className="onboarding-copy">
+        <div className="onboarding-navigation">
+          <Button
+            variant="subtle"
+            className="onboarding-back"
+            onClick={flow.goBack}
+            disabled={flow.isSaving}
+          >
+            <ChevronUp className="size-3.5 -rotate-90" /> Back
+          </Button>
+        </div>
+        <div className="onboarding-story">
+          <AnimatePresence
+            initial={false}
+            custom={reducedMotion ? 0 : flow.direction}
+          >
+            <StepPanel
+              key={step}
+              direction={flow.direction}
+              reducedMotion={reducedMotion}
+            >
+              <h1
+                className="font-sf-expanded"
+                ref={setupHeading}
+                tabIndex={-1}
+              >
+                {COPY[step].title}
+              </h1>
+              <p>{COPY[step].description}</p>
+            </StepPanel>
+          </AnimatePresence>
+        </div>
+        <footer className="onboarding-footer">
+          {flow.saveError && (
+            <p className="onboarding-error" role="alert">
+              {flow.saveError}
+            </p>
+          )}
+          {(step === "worktrees" ||
+            step === "notifications" ||
+            flow.isLastStep) &&
+            flow.settingsError && (
+              <p className="onboarding-error" role="alert">
+                Couldn’t load your preferences.{" "}
+                <Button
+                  variant="subtle"
+                  className="onboarding-text-button"
+                  onClick={flow.retrySettings}
+                >
+                  Retry
+                </Button>
+              </p>
+            )}
+          {flow.providerNeedsAttention && (
+            <p className="onboarding-error">
+              A selected provider needs another look.{" "}
+              <Button
+                variant="subtle"
+                className="onboarding-text-button"
+                onClick={flow.returnToProviders}
+              >
+                Review providers
+              </Button>
+            </p>
+          )}
+
+          <Button
+            variant="primary"
+            className="onboarding-next"
+            onClick={flow.goNext}
+            disabled={!flow.canContinue}
+            isLoading={flow.isSaving}
+          >
+            {nextLabel}
+          </Button>
+          <div className="onboarding-footer-note">
+            {step !== "providers" && step !== "github-cli" && (
+              <span>You can change these later in Settings.</span>
+            )}
+          </div>
+        </footer>
+      </aside>
+      <div className="onboarding-visual">
+        <AnimatePresence
+          initial={false}
+          custom={reducedMotion ? 0 : flow.direction}
+        >
+          <StepPanel
+            key={step}
+            direction={flow.direction}
+            reducedMotion={reducedMotion}
+          >
+            {panel}
+          </StepPanel>
+        </AnimatePresence>
+      </div>
+      <div
+        className="onboarding-progress"
+        data-complete={flow.isLastStep || undefined}
+        role="progressbar"
+        aria-label="Setup progress"
+        aria-valuemin={1}
+        aria-valuemax={stepCount}
+        aria-valuenow={stepNumber}
+        aria-valuetext={`Step ${stepNumber} of ${stepCount}`}
+        style={{ "--step-progress": `${(stepNumber / stepCount) * 100}%` } as CSSProperties}
+      >
+        <span />
+      </div>
+    </section>
+  );
+
   return (
     <MainLayout>
       <LazyMotion features={domAnimation}>
         <main
-          className="onboarding-root"
+          className={welcome ? "onboarding-root onboarding-intro" : "onboarding-root"}
           inert={flow.isCompleting}
-          data-native-window={windowChrome || undefined}
           style={themeStyle}
           data-appearance={flow.appearance}
           data-reduced-motion={reducedMotion || undefined}
           aria-label="Welcome to Mains"
         >
-          <div
-            className="onboarding-scene "
-            style={
-              {
-                "--onboarding-gradient-accent": palette.accent,
-                "--onboarding-gradient-surface": palette.background,
-              } as CSSProperties
-            }
-          >
-            <div className="onboarding-gradient" aria-hidden="true">
-              <div />
-              <div />
-              <div />
-            </div>
-            <section
-              ref={frameRef}
-              className="onboarding-frame"
-              aria-label="Set up your workspace"
-              aria-busy={flow.isSaving}
+          <AnimatePresence initial={false} custom={reducedMotion ? 0 : flow.direction}>
+            {welcome && (
+              <m.div
+                key="artwork"
+                className="onboarding-artwork"
+                aria-hidden="true"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={panelTransition(reducedMotion)}
+              />
+            )}
+            <StepPanel
+              key={welcome ? "welcome" : "setup"}
+              className="onboarding-page"
+              direction={flow.direction}
+              reducedMotion={reducedMotion}
             >
-              <aside className="onboarding-copy">
-                <div className="onboarding-navigation">
-                  {flow.index > 0 ? (
-                    <Button
-                      variant="subtle"
-                      className="onboarding-back"
-                      onClick={flow.goBack}
-                      disabled={flow.isSaving}
-                    >
-                      <ChevronUp className="size-3.5 -rotate-90" /> Back
-                    </Button>
-                  ) : (
-                    <span className="onboarding-brand">
- 
-                    </span>
-                  )}
-                </div>
-                <div className="onboarding-story">
-                  <AnimatePresence
-                    initial={false}
-                    custom={reducedMotion ? 0 : flow.direction}
-                  >
-                    <StepPanel
-                      key={flow.step}
-                      direction={flow.direction}
-                      reducedMotion={reducedMotion}
-                    >
-                      <h1
-                        className="font-sf-expanded"
-                        ref={headingRef}
-                        tabIndex={-1}
-                      >
-                        {COPY[flow.step].title}
-                      </h1>
-                      <p>{COPY[flow.step].description}</p>
-                    </StepPanel>
-                  </AnimatePresence>
-                </div>
-                <footer className="onboarding-footer">
-                  {flow.saveError && (
-                    <p className="onboarding-error" role="alert">
-                      {flow.saveError}
-                    </p>
-                  )}
-                  {(flow.step === "worktrees" ||
-                    flow.step === "notifications" ||
-                    flow.isLastStep) &&
-                    flow.settingsError && (
-                      <p className="onboarding-error" role="alert">
-                        Couldn’t load your preferences.{" "}
-                        <Button
-                          variant="subtle"
-                          className="onboarding-text-button"
-                          onClick={flow.retrySettings}
-                        >
-                          Retry
-                        </Button>
-                      </p>
-                    )}
-                  {flow.providerNeedsAttention && (
-                    <p className="onboarding-error">
-                      A selected provider needs another look.{" "}
-                      <Button
-                        variant="subtle"
-                        className="onboarding-text-button"
-                        onClick={flow.returnToProviders}
-                      >
-                        Review providers
-                      </Button>
-                    </p>
-                  )}
-
-                  <Button
-                    variant="primary"
-                    className="onboarding-next"
-                    onClick={flow.goNext}
-                    disabled={!flow.canContinue}
-                    isLoading={flow.isSaving}
-                  >
-                    {nextLabel}
-                  </Button>
-                  <div className="onboarding-footer-note">
-                    {flow.step !== "providers" && flow.step !== "welcome" && flow.step !== "github-cli" && (
-                      <span>You can change these later in Settings.</span>
-                    )}
-                  </div>
-                  <div
-                    className="onboarding-progress"
-                    role="progressbar"
-                    aria-label="Setup progress"
-                    aria-valuemin={1}
-                    aria-valuemax={ONBOARDING_STEPS.length}
-                    aria-valuenow={flow.index + 1}
-                    aria-valuetext={`Step ${flow.index + 1} of ${ONBOARDING_STEPS.length}`}
-                  >
-                    {ONBOARDING_STEPS.map((step, index) => (
-                      <span
-                        key={step}
-                        data-current={index === flow.index || undefined}
-                        data-complete={index < flow.index || undefined}
-                      />
-                    ))}
-                  </div>
-                </footer>
-              </aside>
-              <div className="onboarding-visual">
-                <AnimatePresence
-                  initial={false}
-                  custom={reducedMotion ? 0 : flow.direction}
-                >
-                  <StepPanel
-                    key={flow.step}
-                    direction={flow.direction}
-                    reducedMotion={reducedMotion}
-                  >
-                    {flow.step !== "welcome" && (
-                      <RisoBackdrop
-                        className={`onboarding-step-riso onboarding-step-riso-${flow.step}`}
-                      />
-                    )}
-                    {panel}
-                  </StepPanel>
-                </AnimatePresence>
-              </div>
-            </section>
-            {/* <span className="onboarding-version">
-              Mains · v{__APP_VERSION__}
-            </span> */}
-          </div>
+              {content}
+            </StepPanel>
+          </AnimatePresence>
         </main>
       </LazyMotion>
     </MainLayout>

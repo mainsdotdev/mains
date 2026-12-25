@@ -6,16 +6,17 @@
 import { createPluginMutationLifecycle, type PluginMutation } from "../../../../shared/plugin-mutation-lifecycle";
 import { ResourceCleanupError } from "../../../runtime/resource-lifecycle";
 import type { ProviderResponse } from "../providers.dto";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import { providerAccountCacheKey, providerCatalogConfigKey } from "../../../../shared/provider-catalog";
 import type {
   WorkRunAdapter,
   AdapterConfig,
-  CopilotAdapterConfig,
   ClaudeCodeAdapterConfig,
   CodexAdapterConfig,
   CursorAdapterConfig,
   OpenCodeAdapterConfig,
   AntigravityAdapterConfig,
+  PiAdapterConfig,
   ModelInfo,
   CommandInfo,
   SkillInfo,
@@ -30,9 +31,9 @@ import type {
 } from "../../../../shared/adapter.types";
 import { createClaudeDriver } from "./claude/claude.driver";
 import { createCodexDriver } from "./codex/codex.driver";
-import { createCopilotDriver } from "./copilot/copilot.driver";
 import { createCursorDriver } from "./cursor/cursor.driver";
 import { createAntigravityDriver } from "./antigravity/antigravity.driver";
+import { createPiDriver } from "./pi/pi.driver";
 import { createOpenCodeDriver } from "./opencode/opencode.driver";
 import { createWorkRunAdapter } from "./work-run-core";
 import {
@@ -76,12 +77,6 @@ function refreshAdapterConfig(adapter: WorkRunAdapter, config: AdapterConfig): v
  */
 function buildAdapterConfig(provider: ProviderResponse): AdapterConfig {
   switch (provider.id) {
-    case PROVIDER_IDS.copilot:
-      return {
-        ...(provider.config as CopilotAdapterConfig | null),
-        defaultModel: provider.defaultModel ?? undefined,
-      } satisfies CopilotAdapterConfig;
-
     case PROVIDER_IDS.claude:
       return {
         ...(provider.config as ClaudeCodeAdapterConfig | null),
@@ -105,6 +100,12 @@ function buildAdapterConfig(provider: ProviderResponse): AdapterConfig {
         ...(provider.config as AntigravityAdapterConfig | null),
         defaultModel: provider.defaultModel ?? undefined,
       } satisfies AntigravityAdapterConfig;
+
+    case PROVIDER_IDS.pi:
+      return {
+        ...(provider.config as PiAdapterConfig | null),
+        defaultModel: provider.defaultModel ?? undefined,
+      } satisfies PiAdapterConfig;
 
     case PROVIDER_IDS.opencode:
       return {
@@ -202,12 +203,6 @@ export function createWorkAdapter(provider: ProviderResponse): WorkRunAdapter {
   let adapter: WorkRunAdapter;
 
   switch (provider.id) {
-    case PROVIDER_IDS.copilot:
-      adapter = createWorkRunAdapter(
-        createCopilotDriver(config as CopilotAdapterConfig),
-      );
-      break;
-
     case PROVIDER_IDS.claude:
       adapter = createWorkRunAdapter(
         createClaudeDriver(config as ClaudeCodeAdapterConfig),
@@ -230,6 +225,10 @@ export function createWorkAdapter(provider: ProviderResponse): WorkRunAdapter {
       adapter = createWorkRunAdapter(
         createAntigravityDriver(config as AntigravityAdapterConfig),
       );
+      break;
+
+    case PROVIDER_IDS.pi:
+      adapter = createWorkRunAdapter(createPiDriver(config as PiAdapterConfig));
       break;
 
     case PROVIDER_IDS.opencode:
@@ -560,10 +559,11 @@ export async function startConnectorOAuthForProvider(
 
 export async function getRateLimitsForProvider(
   provider: ProviderResponse,
+  mode?: RateLimitReadMode,
 ): Promise<import("../../../../shared/adapter.types").RateLimitInfo | null> {
   const adapter = createWorkAdapter(provider);
   if (!adapter.getRateLimits) return null;
-  return adapter.getRateLimits();
+  return mode === "summary" ? adapter.getRateLimits(mode) : adapter.getRateLimits();
 }
 
 export async function listRealtimeVoicesForProvider(

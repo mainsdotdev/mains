@@ -10,7 +10,6 @@ vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: mode.v
 import appSettings from "@/lib/redux/slices/appSettingsSlice";
 import workspace, { activateWorkspaceView, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import preview, { openPreviewTab } from "@/lib/redux/slices/previewSlice";
-import { workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
 import { useOpenPullRequest } from "./use-open-pull-request";
 
 afterEach(() => { cleanup(); mode.value = "developer"; });
@@ -24,9 +23,9 @@ function harness(path = "/code") {
 }
 
 describe("opening PR previews", () => {
-  it("reselects one PR beside other resources and scopes it to the remote workspace", () => {
+  it("reselects one PR beside other resources and scopes it to the remote chat", () => {
     const h = harness();
-    const ownerKey = workspaceBrowserExpansionKey("remote", "ws");
+    const ownerKey = "chat-1";
     act(() => h.result.current("https://github.com/Acme/Widget/pull/176"));
     const firstId = h.state.getState().preview.byOwner[ownerKey].activeTabId;
     act(() => h.state.dispatch(openPreviewTab({ ownerKey, tab: { kind: "app", id: "app", title: "Canvas" } })));
@@ -37,7 +36,7 @@ describe("opening PR previews", () => {
     expect(group.tabs[0]).toMatchObject({ kind: "pull-request", prRef: { provider: "github", owner: "acme", repo: "widget", number: 176 } });
     expect(group.open).toBe(true);
   });
-  it.each(["work", "chat"])("keeps %s previews with their conversation", (value) => {
+  it.each(["developer", "work", "chat"])("keeps %s previews with their conversation", (value) => {
     mode.value = value;
     const h = harness();
     act(() => h.result.current("https://github.com/acme/widget/pull/176"));

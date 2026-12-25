@@ -16,7 +16,11 @@ export function awaitResourceResult<T>(promise: Promise<T>, signal: AbortSignal)
 
 /** Keyed discovery ownership. Native I/O and response validation stay in adapters. */
 export function createAsyncResourceLifecycle<T>(options: {
+  /** Share concurrent discovery without retaining per-session keys, errors or results. */
+  inFlightOnly?: boolean;
   ttlMs?: number;
+  /** Release snapshots when their TTL ends, even if the key is never read again. */
+  evictOnExpiry?: boolean;
   retryMs?: number;
   /** Double the delay on consecutive failures up to this limit. */
   maxRetryMs?: number;
@@ -27,15 +31,43 @@ export function createAsyncResourceLifecycle<T>(options: {
   publish?(key: string, snapshot: ResourceSnapshot<T>, context: ResourceReadContext): Promise<void> | void;
 }) {
   type Flight = { controller: AbortController; promise: Promise<ResourceSnapshot<T>>; consumers: number; settled: boolean; retained: boolean };
-  type Entry = { snapshot?: ResourceSnapshot<T>; prepared: boolean; retryAt: number; retryDelay: number; error?: unknown; flight?: Flight };
+  type Entry = { snapshot?: ResourceSnapshot<T>; prepared: boolean; retryAt: number; retryDelay: number; error?: unknown; flight?: Flight; expiryTimer?: ReturnType<typeof setTimeout> };
   const entries = new Map<string, Entry>();
   const publications = new Map<string, Promise<unknown>>();
   const initialRetry = options.retryMs ?? 0;
   const maxRetry = options.maxRetryMs ?? initialRetry;
+  const ttlMs = options.ttlMs ?? 0;
   let closed = false;
   const retired = () => new DOMException("This discovery cache was retired.", "AbortError");
   const fresh = (snapshot?: ResourceSnapshot<T>) => snapshot !== undefined &&
-    Date.now() >= snapshot.fetchedAt && Date.now() - snapshot.fetchedAt < (options.ttlMs ?? 0);
+    Date.now() >= snapshot.fetchedAt && Date.now() - snapshot.fetchedAt < ttlMs;
+
+  function releaseIdleEntry(key: string, entry: Entry) {
+    if (entry.flight || entries.get(key) !== entry) return;
+    if (options.inFlightOnly || (options.evictOnExpiry && !entry.snapshot && entry.retryAt <= Date.now())) entries.delete(key);
+  }
+
+  function evictSnapshot(key: string, entry: Entry) {
+    clearTimeout(entry.expiryTimer);
+    entry.expiryTimer = undefined;
+    entry.snapshot = undefined;
+    releaseIdleEntry(key, entry);
+  }
+
+  function storeSnapshot(key: string, entry: Entry, snapshot: ResourceSnapshot<T>) {
+    entry.snapshot = snapshot;
+    if (!options.evictOnExpiry || !Number.isFinite(ttlMs)) return;
+    clearTimeout(entry.expiryTimer);
+    const expiresAt = snapshot.fetchedAt + ttlMs;
+    function expire() {
+      if (entries.get(key) !== entry || entry.snapshot !== snapshot) return;
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) { evictSnapshot(key, entry); return; }
+      entry.expiryTimer = setTimeout(expire, Math.min(remaining, 0x7fffffff));
+      entry.expiryTimer.unref();
+    }
+    expire();
+  }
 
   function read(key = "", { signal, force = false, load }: {
     signal?: AbortSignal;
@@ -62,19 +94,20 @@ export function createAsyncResourceLifecycle<T>(options: {
           if (!owned.prepared) {
             const seed = await options.prepare?.(key, context); context.assertCurrent();
             owned.prepared = true;
-            if (seed && Number.isFinite(seed.fetchedAt) && seed.fetchedAt >= 0 && seed.fetchedAt <= Date.now()) owned.snapshot = seed;
+            if (seed && Number.isFinite(seed.fetchedAt) && seed.fetchedAt >= 0 && seed.fetchedAt <= Date.now()) storeSnapshot(key, owned, seed);
             if (!force && fresh(owned.snapshot)) return owned.snapshot!;
           }
           const loader = load ?? (options.load && ((context: ResourceReadContext) => options.load!(key, context)));
           if (!loader) throw new Error("No discovery loader was provided.");
           const value = await loader(context); context.assertCurrent();
           const snapshot = { value, fetchedAt: Date.now() };
-          if (options.cacheIf && !options.cacheIf(value)) return snapshot;
+          if (options.inFlightOnly || (options.cacheIf && !options.cacheIf(value))) return snapshot;
           // A replacement cannot publish ahead of an older admitted native write.
           const previous = publications.get(key) ?? Promise.resolve();
           const publication = previous.catch(() => {}).then(async () => {
             context.assertCurrent(); await options.publish?.(key, snapshot, context); context.assertCurrent();
-            owned.snapshot = snapshot; owned.retryAt = 0; owned.retryDelay = initialRetry; owned.error = undefined;
+            owned.retryAt = 0; owned.retryDelay = initialRetry; owned.error = undefined;
+            storeSnapshot(key, owned, snapshot);
           });
           publications.set(key, publication);
           const clear = () => { if (publications.get(key) === publication) publications.delete(key); };
@@ -91,7 +124,12 @@ export function createAsyncResourceLifecycle<T>(options: {
         }),
       };
       owned.flight = flight;
-      const settle = () => { flight.settled = true; if (owned.flight === flight) owned.flight = undefined; };
+      const settle = () => {
+        flight.settled = true;
+        if (owned.flight !== flight) return;
+        owned.flight = undefined;
+        releaseIdleEntry(key, owned);
+      };
       void flight.promise.then(settle, settle);
     }
     const flight = owned.flight;
@@ -104,6 +142,7 @@ export function createAsyncResourceLifecycle<T>(options: {
         flight.consumers--;
         if (!flight.consumers && !flight.settled && !flight.retained) {
           if (owned.flight === flight) owned.flight = undefined;
+          releaseIdleEntry(key, owned);
           flight.controller.abort();
         }
         if (success) resolve(value as ResourceSnapshot<T>); else reject(value);
@@ -117,10 +156,19 @@ export function createAsyncResourceLifecycle<T>(options: {
   }
   function invalidate(key?: string) {
     const targets = key === undefined ? [...entries.entries()] : [...entries.entries()].filter(([candidate]) => candidate === key);
-    for (const [id, entry] of targets) { entries.delete(id); entry.flight?.controller.abort(retired()); }
+    for (const [id, entry] of targets) {
+      entries.delete(id);
+      clearTimeout(entry.expiryTimer);
+      entry.flight?.controller.abort(retired());
+    }
   }
   return { read, invalidate,
-    peek: (key = "") => entries.get(key)?.snapshot,
+    isReading: (key = "") => Boolean(entries.get(key)?.flight),
+    peek(key = "") {
+      const entry = entries.get(key);
+      if (options.evictOnExpiry && entry?.snapshot && Date.now() - entry.snapshot.fetchedAt >= ttlMs) evictSnapshot(key, entry);
+      return entry?.snapshot;
+    },
     dispose() { closed = true; invalidate(); },
   };
 }

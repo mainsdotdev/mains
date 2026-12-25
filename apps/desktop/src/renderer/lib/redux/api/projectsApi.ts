@@ -3,7 +3,6 @@ import { getTransport } from "@/lib/transport";
 import type { AppDispatch, RootState } from "../index";
 import { reconcilePersistedUiState } from "../ui-state-reconciliation";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
-import type { IssueWithEntity } from "./entitiesApi";
 
 export interface Project extends Partial<import("@mains/contracts/bridge").BackendOwnership> {
   id: string;
@@ -57,42 +56,6 @@ export interface UpdateProjectPayload {
   commitInstructions?: string;
   prInstructions?: string;
 }
-
-// ─────────────────────────────────────────────────────────────
-// Project resources (formerly workspaceResourcesApi)
-// ─────────────────────────────────────────────────────────────
-
-export interface ProjectResource {
-  id: string;
-  projectId: string;
-  resourceId: string;
-  createdAt: string;
-}
-
-export interface ProjectResourceWithDetails extends ProjectResource {
-  resource: {
-    id: string;
-    connectionId: string;
-    externalId: string;
-    kind: string;
-    name: string | null;
-    url: string | null;
-    metadata: string | null;
-  };
-}
-
-export interface AvailableResource {
-  id: string;
-  connectionId: string;
-  externalId: string;
-  kind: string;
-  name: string | null;
-  url: string | null;
-  metadata: string | null;
-  isLinked: boolean;
-}
-
-export type ProjectIssue = IssueWithEntity;
 
 export const projectsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -243,70 +206,6 @@ export const projectsApi = baseApi.injectEndpoints({
         { type: "Projects", id },
       ],
     }),
-
-    // ── resources ──
-    listProjectResources: builder.query<ProjectResourceWithDetails[], string>({
-      query: (projectId) => ({
-        handler: CHANNELS.projects.listResources,
-        args: [projectId],
-      }),
-      transformResponse: (response: { resources: ProjectResourceWithDetails[] }) =>
-        response.resources,
-      providesTags: (_result, _error, projectId) => [
-        { type: "ProjectResources", id: projectId },
-      ],
-    }),
-
-    listAvailableResources: builder.query<AvailableResource[], string>({
-      query: (projectId) => ({
-        handler: CHANNELS.projects.listAvailableResources,
-        args: [projectId],
-      }),
-      transformResponse: (response: { resources: AvailableResource[] }) =>
-        response.resources,
-      providesTags: ["ProjectResources"],
-    }),
-
-    addProjectResource: builder.mutation<
-      { resource: ProjectResource },
-      { projectId: string; resourceId: string }
-    >({
-      query: (payload) => ({
-        handler: CHANNELS.projects.addResource,
-        args: [payload],
-      }),
-      invalidatesTags: (_result, _error, { projectId }) => [
-        { type: "ProjectResources", id: projectId },
-        { type: "ProjectIssues", id: projectId },
-      ],
-    }),
-
-    removeProjectResource: builder.mutation<
-      void,
-      { projectId: string; resourceId: string }
-    >({
-      query: (payload) => ({
-        handler: CHANNELS.projects.removeResource,
-        args: [payload],
-      }),
-      invalidatesTags: (_result, _error, { projectId }) => [
-        { type: "ProjectResources", id: projectId },
-        { type: "ProjectIssues", id: projectId },
-      ],
-    }),
-
-    // ── issues (via linked resources) ──
-    listProjectIssues: builder.query<ProjectIssue[], string>({
-      query: (projectId) => ({
-        handler: CHANNELS.projects.listIssues,
-        args: [projectId],
-      }),
-      transformResponse: (response: { issues: ProjectIssue[] }) =>
-        response.issues,
-      providesTags: (_result, _error, projectId) => [
-        { type: "ProjectIssues", id: projectId },
-      ],
-    }),
   }),
 });
 
@@ -328,12 +227,4 @@ export const {
   useRemoveProjectMutation,
   useDeleteProjectMutation,
   useArchiveProjectMutation,
-  // resources
-  useListProjectResourcesQuery,
-  useListAvailableResourcesQuery,
-  useLazyListAvailableResourcesQuery,
-  useAddProjectResourceMutation,
-  useRemoveProjectResourceMutation,
-  // issues
-  useListProjectIssuesQuery,
 } = projectsApi;

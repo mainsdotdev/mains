@@ -4,9 +4,10 @@ import { EMPTY_HISTORY, beginHistoryWindow, completeHistoryWindow, failHistoryWi
   historyWindowRequest, createHistoryRequests, type HistoryWindowState as HistoryState } from "@mains/contracts/transcript-history";
 import type { RunTurn } from "@/lib/redux/api";
 import { appApi } from "@/lib/transport";
-import { onTransportChange } from "@/lib/transport/registry";
+import { getTransport, onTransportChange } from "@/lib/transport/registry";
+import type { TransportStatus } from "@/lib/transport/types";
 import type { RunEvent } from "../types";
-import { mergeRunEvents, mergeMappedRunEvents } from "../lib/run-event-mappers";
+import { historySyncBase, mapHistoryPage, type MappedHistoryPage } from "../lib/run-history-page";
 import { createRunCache, pruneRunMap } from "../lib/run-cache";
 
 export interface TranscriptHistory {
@@ -32,12 +33,13 @@ export function useRunHistory(cache: ReturnType<typeof createRunCache>, activeRu
   const [states, setStates] = useState<Record<string, HistoryState>>({});
   const stateRef = useRef<Record<string, HistoryState>>({});
   const [requests] = useState(createHistoryRequests);
-  const attached = useRef(true);
+  const [pages] = useState(() => new Map<string, MappedHistoryPage>());
+  const attached = useRef<typeof cache | null>(cache);
   const latestSequence = useRef(0);
   useLayoutEffect(() => {
-    attached.current = true;
-    return () => { attached.current = false; requests.clear(); };
-  }, [requests]);
+    attached.current = cache;
+    return () => { attached.current = null; requests.clear(); pages.clear(); };
+  }, [cache, requests, pages]);
 
   const update = useCallback((runId: string, state: HistoryState) => {
     stateRef.current = { ...stateRef.current, [runId]: state };
@@ -45,40 +47,45 @@ export function useRunHistory(cache: ReturnType<typeof createRunCache>, activeRu
   }, []);
 
   const load = useCallback((runId: string, direction: ReadRunHistoryPayload["direction"] = "refresh") => {
-    if (!attached.current) return Promise.resolve();
+    if (attached.current !== cache) return Promise.resolve();
     return requests.run(runId, cache, direction, async (signal) => {
-      const initial = stateRef.current[runId] ?? EMPTY_HISTORY;
+      const initial = cache.isLoaded(runId) ? stateRef.current[runId] ?? EMPTY_HISTORY : EMPTY_HISTORY;
       const request = historyWindowRequest(runId, initial, direction);
       update(runId, beginHistoryWindow(initial, request.direction));
       try {
-        const response = await appApi.runs.getHistory(request);
+        const read = async (base?: string) => {
+          const response = await appApi.runs.getHistory({
+            ...request, historySync: base ? { version: 1, base } : { version: 1 },
+          });
+          if (signal.aborted) return;
+          if (!response.success) throw new Error(response.error);
+          const mapped = mapHistoryPage(response.data, runId, pages.get(runId), base);
+          return mapped ? { page: response.data, mapped } : undefined;
+        };
+        let accepted = await read(historySyncBase(request, pages.get(runId)));
+        if (!accepted && !signal.aborted) {
+          const previous = pages.get(runId);
+          if (previous) previous.token = undefined;
+          accepted = await read();
+        }
         if (signal.aborted) return;
-        if (!response.success) throw new Error(response.error);
-        const page = response.data;
+        if (!accepted) throw new Error("Invalid conversation history response");
+        const { page, mapped } = accepted;
         const allowed = cache.touch(runId);
         // Only an already retained window can be evicted. Other conversations
         // may still be preparing their independent first page.
-        for (const [id, state] of Object.entries(stateRef.current)) {
-          if (state.loaded && !allowed.has(id)) requests.retire(id);
+        for (const id of pages.keys()) {
+          if (!allowed.has(id)) {
+            requests.retire(id);
+            pages.delete(id);
+          }
         }
         cache.markLoaded(runId);
-        const incoming = mergeRunEvents([], page.artifacts, page.toolCalls);
-        const ids = new Set(incoming.map((event) => event.id));
-        setRunEvents((previousEvents) => {
-          const existing = previousEvents[runId] ?? [];
-          const retained = existing.every((event) => ids.has(event.id)) ? existing : existing.filter((event) => ids.has(event.id));
-          const events = mergeMappedRunEvents(retained, incoming);
-          return pruneRunMap(events === previousEvents[runId] ? previousEvents : { ...previousEvents, [runId]: events }, allowed);
-        });
-        const turns: RunTurn[] = page.turns.map((turn) => ({
-          ...turn,
-          startedAt: turn.startedAt == null ? null : new Date(turn.startedAt).getTime(),
-          endedAt: turn.endedAt == null ? null : new Date(turn.endedAt).getTime(),
-          createdAt: new Date(turn.createdAt).getTime(),
-          changes: turn.changes ? { ...turn.changes,
-            undoneAt: turn.changes.undoneAt == null ? null : new Date(turn.changes.undoneAt).getTime() } : null,
-        }));
-        setRunTurns((previousTurns) => pruneRunMap({ ...previousTurns, [runId]: turns }, allowed));
+        pages.set(runId, mapped);
+        setRunEvents((events) => pruneRunMap(events[runId] === mapped.events
+          ? events : { ...events, [runId]: mapped.events }, allowed));
+        setRunTurns((turns) => pruneRunMap(turns[runId] === mapped.turns
+          ? turns : { ...turns, [runId]: mapped.turns }, allowed));
         const metadata = new Set(allowed);
         for (const [id, state] of Object.entries(stateRef.current)) {
           if (!state.loaded && state.loading) metadata.add(id);
@@ -88,29 +95,52 @@ export function useRunHistory(cache: ReturnType<typeof createRunCache>, activeRu
           request.direction === "latest" ? ++latestSequence.current : initial.latestRevision));
       } catch (error) {
         if (signal.aborted) return;
+        const previous = pages.get(runId);
+        if (previous) previous.token = undefined;
         update(runId, failHistoryWindow(stateRef.current[runId] ?? initial, request.direction, error));
       }
     });
-  }, [cache, requests, update]);
+  }, [cache, pages, requests, update]);
 
   const clear = useCallback(() => {
     requests.clear();
+    pages.clear();
     cache.clear();
     stateRef.current = {};
     setStates({});
     setRunEvents({});
     setRunTurns({});
-  }, [cache, requests]);
-  useLayoutEffect(() => onTransportChange(clear), [clear]);
+  }, [cache, pages, requests]);
+  useLayoutEffect(() => {
+    // A WebSocket can reconnect without replacing its transport. Keep the
+    // visible transcript, but retire in-flight reads and connection tokens.
+    const retireConnection = (status: TransportStatus) => {
+      for (const page of pages.values()) page.token = undefined;
+      // Reads queued while disconnected already requested a full page.
+      if (status === "connected") return;
+      requests.clear();
+      for (const [id, state] of Object.entries(stateRef.current)) {
+        if (state.loading) update(id, { ...state, loading: false });
+      }
+    };
+    let unsubscribe = getTransport().onStatusChange(retireConnection);
+    const offChange = onTransportChange((transport) => {
+      unsubscribe();
+      clear();
+      unsubscribe = transport.onStatusChange(retireConnection);
+    });
+    return () => { offChange(); unsubscribe(); };
+  }, [clear, pages, requests, update]);
   const forget = useCallback((runId: string) => {
     requests.retire(runId);
+    pages.delete(runId);
     const next = { ...stateRef.current };
     delete next[runId];
     stateRef.current = next;
     setStates(next);
     setRunEvents((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== runId)));
     setRunTurns((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== runId)));
-  }, [requests]);
+  }, [pages, requests]);
 
   const current = activeRunId ? states[activeRunId] : undefined;
   const history: TranscriptHistory = {

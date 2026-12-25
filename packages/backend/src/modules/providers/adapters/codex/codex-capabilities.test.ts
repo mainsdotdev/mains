@@ -50,6 +50,32 @@ async function startServer(
   return server;
 }
 
+it.each([
+  [-32602, "Invalid params", true],
+  [-32600, "Unknown field excludeResetCreditDetails", true],
+  [-32600, "codex account authentication required to read rate limits", false],
+  [-32001, "Server disconnected", false],
+] as const)("handles %s errors for summary reads (%s)", async (code, message, retry) => {
+  const sendRequest = vi.fn().mockRejectedValueOnce(Object.assign(new Error(message), { code }))
+    .mockResolvedValue({ rateLimits: { limitId: "codex" }, ordinaryUsageAllowed: false });
+  const server = { sendRequest } as unknown as CodexAppServer;
+  const replacement = { sendRequest } as unknown as CodexAppServer;
+  let current = server;
+  const service = createCodexCapabilities({ ensureServer: async () => current, getRunningServer: () => current,
+    getCliHealth: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+  service.enableRateLimitSummary(server);
+  const result = await service.getRateLimits("summary");
+  if (retry) expect(result?.ordinaryUsageAllowed).toBe(false);
+  else expect(result).toBeNull();
+  expect(sendRequest).toHaveBeenCalledTimes(retry ? 2 : 1);
+  await service.getRateLimits("summary");
+  expect(sendRequest).toHaveBeenLastCalledWith("account/rateLimits/read", retry ? undefined : { excludeResetCreditDetails: true });
+  current = replacement;
+  service.enableRateLimitSummary(current);
+  await service.getRateLimits("summary");
+  expect(sendRequest).toHaveBeenLastCalledWith("account/rateLimits/read", { excludeResetCreditDetails: true });
+});
+
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop()));
   for (const dir of tempDirs.splice(0)) {
@@ -60,6 +86,31 @@ afterEach(async () => {
 });
 
 describe("Codex capabilities", () => {
+  it("pins connector login until its matching completion, including an early notification", async () => {
+    let respond!: (value: { authorizationUrl: string; loginId: string }) => void;
+    const sendRequest = vi.fn(() => new Promise((resolve) => { respond = resolve; }));
+    const server = { sendRequest } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server, getCliHealth: vi.fn() });
+    try {
+      const login = capabilities.startConnectorOAuth("fixture");
+      await Promise.resolve();
+      expect(capabilities.hasPendingOAuth).toBe(true);
+      capabilities.connectorOAuthCompleted(server, { name: "fixture", threadId: null, loginId: "old", success: true });
+      respond({ authorizationUrl: "https://example.com/oauth", loginId: "current" });
+      await login;
+      expect(capabilities.hasPendingOAuth).toBe(true);
+      capabilities.connectorOAuthCompleted(server, { name: "fixture", threadId: null, loginId: "current", success: true });
+      expect(capabilities.hasPendingOAuth).toBe(false);
+
+      const retry = capabilities.startConnectorOAuth("fixture");
+      await Promise.resolve();
+      capabilities.connectorOAuthCompleted(server, { name: "fixture", threadId: null, loginId: "retry", success: true });
+      respond({ authorizationUrl: "https://example.com/oauth", loginId: "retry" });
+      await retry;
+      expect(capabilities.hasPendingOAuth).toBe(false);
+    } finally { capabilities.shutdown(); }
+  });
+
   it.each(["cancel", "server-close", "shutdown"] as const)("does not restart an invalidated catalog after %s", async (action) => {
     let finish!: (value: unknown) => void;
     const sendRequest = vi.fn((method: string) => method === "experimentalFeature/list"
@@ -198,6 +249,36 @@ describe("Codex capabilities", () => {
     });
     await capabilities.listInstalledPlugins(); await repeated;
     expect(vi.mocked(server.sendRequest).mock.calls.filter(([method]) => method === "plugin/installed")).toHaveLength(1);
+    capabilities.shutdown();
+  });
+
+  it("uses a fresh workspace's installed plugins as fallback and lets them expire after five minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let offline = false;
+    const server = { sendRequest: vi.fn(async (method: string, params?: { cwds?: string[] }) => {
+      if (method === "experimentalFeature/list") return { data: [{ name: "plugins", enabled: true }], nextCursor: null };
+      if (offline) throw new Error("offline");
+      return { marketplaces: [{ name: "local", path: params?.cwds?.[0], plugins: [] }] };
+    }) } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server,
+      getCliHealth: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+    try {
+      await capabilities.listInstalledPlugins(false, "/older");
+      vi.advanceTimersByTime(1);
+      await capabilities.listInstalledPlugins(false, "/younger");
+      vi.advanceTimersByTime(5 * 60_000 - 2);
+      offline = true;
+      await expect(capabilities.listInstalledPlugins(true, "/older")).resolves.toMatchObject({
+        marketplaces: [{ path: "/older" }], remoteSyncError: "offline",
+      });
+      vi.advanceTimersByTime(1);
+      await expect(capabilities.listInstalledPlugins(false, "/older")).resolves.toMatchObject({
+        marketplaces: [], remoteSyncError: "offline",
+      });
+      await expect(capabilities.listInstalledPlugins(false, "/younger")).resolves.toMatchObject({
+        marketplaces: [{ path: "/younger" }], remoteSyncError: null,
+      });
+    } finally { capabilities.shutdown(); vi.useRealTimers(); }
   });
 
   it("abandons an unused catalog before reading its assets and reuses its pending native request on return", async () => {

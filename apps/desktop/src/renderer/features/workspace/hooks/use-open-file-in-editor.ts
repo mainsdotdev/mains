@@ -1,15 +1,14 @@
-import { useCallback } from "react";
-import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import {
-  setSelectedFile,
-  setActiveTab,
-} from "@/lib/redux/slices/workspaceSlice";
+import { useCallback, useRef } from "react";
+import { useStore } from "react-redux";
+import type { RootState } from "@/lib/redux";
+import { useAppSelector } from "@/lib/redux/hooks";
 import { useGetWorkspaceQuery } from "@/lib/redux/api";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { useDocumentViewer } from "@/hooks/use-document-viewer";
 import { classifyDocType } from "@/lib/document-viewer";
 import { selectSessionRunId } from "@/features/workspace/components/session-panel/select-session-run";
-import { appApi } from "@/lib/transport";
+import { appApi, getTransport } from "@/lib/transport";
+import { useCapabilities } from "@/lib/platform";
 import { toast } from "@/components/ui";
 import { useReplicaView } from "@/hooks/use-replica-view";
 import { fileBasename, fileHrefPath, isAbsoluteFilePath } from "@/lib/file-path";
@@ -18,8 +17,9 @@ import type {
   FileNode,
   ServiceResponse,
 } from "@/features/workspace/types/file-explorer";
-import { isOutputMediaType } from "@mains/contracts/output-files";
+import { isArchiveFilePath, isOutputMediaType } from "@mains/contracts/output-files";
 import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
+import { useOpenWorkspaceEditor } from "./use-open-workspace-editor";
 
 /**
  * Opens a file the user clicked — a link in agent markdown, a tool card's path,
@@ -32,11 +32,15 @@ import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
  * Where it opens depends on the mode: Developer has an editor tab, the
  * tab-less modes don't, so there the file goes to the OS. Every path that
  * fails says so — a click that silently does nothing reads as a broken app.
+ * Markdown archive links opt into the desktop Save File dialog.
  */
-export function useOpenFileInEditor() {
+export function useOpenFileInEditor({ downloadArchives = false } = {}) {
   const replica = useReplicaView();
-  const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
+  const openEditor = useOpenWorkspaceEditor();
   const { showTabs } = useModeConfig();
+  const { nativeDialogs } = useCapabilities();
+  const savingArchive = useRef(false);
   const { open: openDocument } = useDocumentViewer();
   const workspaceId = useAppSelector(
     (s) => s.workspace.activeWorkspaceId,
@@ -48,10 +52,11 @@ export function useOpenFileInEditor() {
   const sessionRunId = useAppSelector((s) => selectSessionRunId(s.workspace));
 
   return useCallback(
-    async (filePath: string) => {
+    async (filePath: string, line?: number) => {
       const reference = filePath?.trim() ?? "";
       const trimmed = /^file:/i.test(reference) ? fileHrefPath(reference) : reference;
       if (!trimmed) return;
+      const source = store.getState().workspace;
       if (replica) {
         const docType = classifyDocType(trimmed, true);
         if (!replica.runId || !docType) { toast.error(`This file is available on ${replica.label}`); return; }
@@ -62,6 +67,8 @@ export function useOpenFileInEditor() {
         } catch (error) { toast.error(error instanceof Error ? error.message : `File available on ${replica.label}`); }
         return;
       }
+
+      const archiveTransport = downloadArchives && line === undefined && nativeDialogs && isArchiveFilePath(trimmed) ? getTransport() : null;
 
       // Workspace-less runs (work, chat) still have a directory their files
       // live in — agents write bare filenames into their answers, and without
@@ -76,8 +83,26 @@ export function useOpenFileInEditor() {
         }
       }
 
-      const open = (absolutePath: string) => {
+      const open = async (absolutePath: string, externalArchive = false) => {
+        const current = store.getState().workspace;
+        if (current.workspaceViewKey !== source.workspaceViewKey || current.composerContextKey !== source.composerContextKey) return;
         const name = fileBasename(absolutePath);
+        if (archiveTransport?.kind === "ipc") {
+          if (archiveTransport !== getTransport() || savingArchive.current) return;
+          savingArchive.current = true;
+          try {
+            const result = externalArchive
+              ? await window.api.fileExplorer.saveExternalArchiveAs(absolutePath)
+              : await appApi.fileExplorer.saveFileAs(absolutePath, name);
+            if (!result.success) toast.error(result.error);
+            else if (result.data) toast.success(`Saved to ${result.data}`);
+          } catch {
+            toast.error("Failed to save file");
+          } finally {
+            savingArchive.current = false;
+          }
+          return;
+        }
         const dotIdx = name.lastIndexOf(".");
         const extension = dotIdx > 0 ? name.slice(dotIdx + 1) : undefined;
         const docType = classifyDocType(absolutePath, true);
@@ -95,16 +120,14 @@ export function useOpenFileInEditor() {
           type: "file",
           extension,
         };
-        dispatch(setSelectedFile(node));
-        dispatch(setActiveTab("editor"));
+        openEditor(node, { reveal: line === undefined ? undefined : { fullPath: absolutePath, line, start: 0, end: 0 } });
       };
 
-      const fileExists = async (p: string): Promise<boolean> => {
+      const getPathInfo = async (p: string) => {
         try {
-          const res = await appApi.fileExplorer.getPathInfo(p);
-          return res.success && res.data.isFile;
+          return await appApi.fileExplorer.getPathInfo(p);
         } catch {
-          return false;
+          return null;
         }
       };
 
@@ -135,9 +158,12 @@ export function useOpenFileInEditor() {
         : rootPath
           ? `${rootPath.replace(/[\\/]$/, "")}/${cleaned}`
           : null;
-      if (direct && (await fileExists(direct))) {
-        open(direct);
-        return;
+      if (direct) {
+        const info = await getPathInfo(direct);
+        if (info?.success && info.data.isFile) return open(direct);
+        if (info?.success === false && archiveTransport?.kind === "ipc") {
+          return open(direct, true);
+        }
       }
 
       // A relative Markdown link may name a file in the conversation's directory.
@@ -160,8 +186,7 @@ export function useOpenFileInEditor() {
               candidates.find((e) => e.fullPath.replace(/\\/g, "/").endsWith(`/${cleaned.replace(/\\/g, "/")}`)) ??
               candidates[0];
             if (best) {
-              open(best.fullPath);
-              return;
+              return open(best.fullPath);
             }
           }
         } catch {
@@ -171,6 +196,6 @@ export function useOpenFileInEditor() {
 
       toast.error(`File not found: ${basename}`);
     },
-    [dispatch, workspaceRoot, sessionRunId, showTabs, openDocument, replica],
+    [openEditor, store, workspaceRoot, sessionRunId, showTabs, openDocument, replica, downloadArchives, nativeDialogs],
   );
 }

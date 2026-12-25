@@ -17,12 +17,11 @@ export interface ProviderCliInfo {
 /** Availability on the backend, including Mains' bundled runtimes. */
 export interface DetectedClis {
   claude: boolean;
-  copilot: boolean;
   codex: boolean;
   cursor: boolean;
   opencode: boolean;
   /** Missing on hosts that predate the provider. */
   antigravity?: boolean;
+  pi?: boolean;
   claudeSource?: ProviderCliSource;
-  copilotSource?: ProviderCliSource;
 }

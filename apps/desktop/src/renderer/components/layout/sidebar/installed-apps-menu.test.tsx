@@ -7,6 +7,7 @@ import { Provider } from "react-redux";
 import { afterEach, expect, it, vi } from "vitest";
 import appSettingsReducer, { setInstalledAppsHintSeen } from "@/lib/redux/slices/appSettingsSlice";
 import type { InstalledHtmlApp } from "../../../../shared/html-apps";
+import * as platform from "@/lib/platform";
 import { InstalledAppsMenu } from "./installed-apps-menu";
 
 const defaultIcon = "data:image/png;base64,ZGVmYXVsdA==";
@@ -41,6 +42,23 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("uses an app submenu on macOS and still requires confirmation to uninstall", async () => {
+  vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+  const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 4 });
+  const uninstall = vi.fn();
+  vi.stubGlobal("api", { app: { showDropdown }, htmlApps: { ...mockCatalog([app]).api, uninstall } });
+  const user = userEvent.setup();
+  renderMenu(menuStore(true));
+  await user.click(await screen.findByRole("button", { name: "Installed apps" }));
+  await screen.findByRole("alertdialog", { name: "Uninstall Pomodoro?" });
+  expect(showDropdown.mock.calls[0][0].items).toMatchObject([{ label: "Pomodoro", submenu: [
+    { label: "Open" }, { separator: true }, { label: "Edit in Codex" }, { label: "Edit in Claude" },
+    { label: "App settings" }, { label: "Uninstall app" },
+  ] }]);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(uninstall).not.toHaveBeenCalled();
 });
 
 it("hides the icon until the first install and highlights it once", async () => {

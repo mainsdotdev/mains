@@ -68,7 +68,8 @@ export function useProviderCliInstallation(providerId: string) {
   });
   const account = useGetProviderAccountInfoQuery(providerId);
   return {
-    installed: variant && detected.data ? detected.data[variant.variant] : undefined,
+    installed: !detected.isError && variant && variant.variant !== "history" ? detected.data?.[variant.variant] : undefined,
+    detectionFailed: detected.isError,
     installCommand: variant?.installCommand ?? null,
     setupGuideUrl: variant?.setupGuideUrl,
     label: variant?.label,
@@ -120,6 +121,18 @@ export function ProviderCliSection({
       setUpdateResult(extractErrorMessage(error, "Update failed."));
     }
   };
+
+  if (installation.detectionFailed) {
+    return (
+      <SettingsSection title="CLI">
+        <SettingsRow title={cliName} description="Mains couldn’t check the CLI installation.">
+          <Button variant={buttonVariant} onClick={installation.recheck} isLoading={installation.isChecking}>
+            Recheck
+          </Button>
+        </SettingsRow>
+      </SettingsSection>
+    );
+  }
 
   if (installation.installed === false) {
     const { installCommand, setupGuideUrl, isChecking, recheck } = installation;
@@ -316,7 +329,12 @@ export interface ProviderUsageRow {
   /** Optional bucket heading used when a provider exposes multiple allowances. */
   group?: string;
   label: string;
-  usedPercent: number;
+  /** Null means explicitly unlimited. */
+  usedPercent: number | null;
+  /** Maximum decimal places in the remaining percentage. Defaults to whole percentages. */
+  percentDigits?: 0 | 1;
+  amount?: string;
+  reached?: boolean;
   resetsAt?: number;
   used?: number;
   total?: number;
@@ -334,10 +352,16 @@ export interface ProviderUsageSummary {
  */
 export type UsageReadout = "percentLeft" | "counts";
 
+export function formatUsageRemaining({ usedPercent, percentDigits = 0 }: ProviderUsageRow): string | null {
+  if (usedPercent === null) return null;
+  const remaining = 100 - Math.min(100, Math.max(0, usedPercent));
+  return remaining.toLocaleString(undefined, { maximumFractionDigits: percentDigits });
+}
+
 /**
  * One rate-limit row. The meter always draws what's left; `readout` only picks
  * the number beside it — a bare percentage (Codex) or, where a provider reports
- * raw counts, how many of them are left (Copilot's `176 / 200`). The counts read
+ * raw counts, how many of them are left (e.g. `176 / 200`). The counts read
  * the same direction as the bar: the leading number is the remainder, not the
  * consumption. They fall back to the percentage when the provider didn't send
  * them, so the text never contradicts the bar.
@@ -349,32 +373,43 @@ function UsageRateLimitRow({
   row: ProviderUsageRow;
   readout: UsageReadout;
 }) {
-  const remaining = 100 - row.usedPercent;
+  const remaining = formatUsageRemaining(row);
   const hasCounts = typeof row.used === "number" && typeof row.total === "number";
   // Clamped: a provider that reports more used than it entitles (or a snapshot
   // caught mid-reset) shouldn't render a negative remainder.
   const remainingCount = hasCounts ? Math.max(0, row.total! - row.used!) : 0;
 
   return (
-    <div className="flex items-center justify-between py-3">
-      <div className="flex flex-col gap-0.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <div className="flex min-w-0 flex-col gap-0.5">
         <Text as="span" weight="medium">
           {row.label}
         </Text>
-        {row.resetsAt && (
+        {row.amount && (
+          <Text as="span" size="xs" tone="subtle" className="tabular-nums [overflow-wrap:anywhere]">
+            {row.amount}
+          </Text>
+        )}
+        {!!row.resetsAt && (
           <Text as="span" size="xs" tone="subtle">
             {formatResetDate(row.resetsAt)}
           </Text>
         )}
       </div>
-      <div className="flex items-center gap-3">
-        <UsageTicks usedPercent={row.usedPercent} label={row.label} />
-        {readout === "counts" && hasCounts ? (
-          <Text as="span" tone="subtle" align="right" className="w-28 tabular-nums">
+      <div className="flex min-w-0 max-w-full items-center gap-3">
+        {row.usedPercent !== null && (
+          <UsageTicks usedPercent={row.usedPercent} percentDigits={row.percentDigits} label={row.label} className="w-47 min-w-0 justify-between gap-0" />
+        )}
+        {remaining === null ? (
+          <Text as="span" tone="subtle">Unlimited</Text>
+        ) : row.reached ? (
+          <Text as="span" tone="warning" className="shrink-0">Limit reached</Text>
+        ) : readout === "counts" && hasCounts ? (
+          <Text as="span" tone="subtle" align="right" className="w-28 shrink-0 tabular-nums">
             {`${remainingCount.toLocaleString()} / ${row.total!.toLocaleString()}`}
           </Text>
         ) : (
-          <Text as="span" tone="subtle" align="right" className="w-16">
+          <Text as="span" tone="subtle" align="right" className="min-w-16 shrink-0 whitespace-nowrap tabular-nums">
             {remaining}% left
           </Text>
         )}
@@ -485,8 +520,8 @@ export function ProviderUsageSection({
             </div>
           ) : null}
           {summary && (
-            <div className="flex items-center justify-between border-t border-primary-200/60 py-3 dark:border-primary-800/20">
-              <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-primary-200/60 py-3 dark:border-primary-800/20">
+              <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
                 <Text as="span" weight="medium">
                   {summary.label}
                 </Text>
@@ -496,7 +531,7 @@ export function ProviderUsageSection({
                   </Text>
                 )}
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
                 <Text as="span" tone="subtle" align="right">
                   {summary.value}
                 </Text>
@@ -520,21 +555,26 @@ export function selectedSchemaLabel(config: {
   return config.structuredOutputs?.[id]?.name ?? "Off";
 }
 
-function ActiveAgentSection({ variant, label }: { variant: ProviderVariant; label: string }) {
-  const { spacesById, visibleAgentCount, isUpdating, toggleAgent } = useAgentSpaces();
+function ActiveAgentSection({ variant, label }: { variant: Exclude<ProviderVariant, "history">; label: string }) {
+  const { spacesById, visibleAgentCount, isUpdating, canActivate, toggleAgent } = useAgentSpaces();
   const space = spacesById.get(variant);
   const enabled = !!space && !space.isArchived;
   const isLastActiveAgent = enabled && visibleAgentCount === 1;
+  const needsCli = !enabled && !canActivate(variant);
 
   return (
     <SettingsSection>
       <SettingsRow
         title="Active agent"
-        description={isLastActiveAgent ? "At least one agent must stay active." : `Show ${label} in the agent picker.`}
+        description={isLastActiveAgent
+          ? "At least one agent must stay active."
+          : needsCli
+            ? `Mains must detect the ${label} CLI before you can activate this agent.`
+            : `Show ${label} in the agent picker.`}
       >
         <Toggle
           enabled={enabled}
-          disabled={!space || isLastActiveAgent || isUpdating}
+          disabled={!space || isLastActiveAgent || needsCli || isUpdating}
           aria-label="Active agent"
           onChange={async () => {
             try {
@@ -575,7 +615,7 @@ export function ProviderSettingsLayout({
       errorMessage={`${title} provider not found. Make sure it is configured in the database.`}
       className={className}
     >
-      {agent && <ActiveAgentSection variant={agent.variant} label={agent.label} />}
+      {agent && agent.variant !== "history" && <ActiveAgentSection variant={agent.variant} label={agent.label} />}
       {children}
     </SettingsPageShell>
   );

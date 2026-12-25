@@ -205,11 +205,18 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     };
   }
 
+  if (driver.compactSession) {
+    const compact = driver.compactSession.bind(driver);
+    adapter.compactContext = (request, onEvent) =>
+      runLifecycle(request.runId, () => compact(request), null, onEvent);
+  }
+
   if (driver.forkSession) {
     const fork = driver.forkSession.bind(driver);
     adapter.forkRun = (request, onEvent) =>
       runLifecycle(request.runId, () => fork(request), request, onEvent);
   }
+  if (driver.forkIdleSession) adapter.forkIdleSession = driver.forkIdleSession.bind(driver);
 
   if (driver.reviewSession) {
     const review = driver.reviewSession.bind(driver);
@@ -234,6 +241,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
     adapter.archiveSession = driver.archiveSession.bind(driver);
   if (driver.unarchiveSession)
     adapter.unarchiveSession = driver.unarchiveSession.bind(driver);
+  if (driver.detachSession) adapter.detachSession = driver.detachSession.bind(driver);
   if (driver.deleteSession)
     adapter.deleteSession = driver.deleteSession.bind(driver);
   if (driver.listModels) adapter.listModels = driver.listModels.bind(driver);
@@ -269,6 +277,8 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
   if (driver.clearGoal) adapter.clearGoal = driver.clearGoal.bind(driver);
   if (driver.getAccountInfo)
     adapter.getAccountInfo = driver.getAccountInfo.bind(driver);
+  if (driver.testCodexConnection)
+    adapter.testCodexConnection = driver.testCodexConnection.bind(driver);
   if (driver.updateCli) adapter.updateCli = driver.updateCli.bind(driver);
   if (driver.listPlugins) adapter.listPlugins = driver.listPlugins.bind(driver);
   if (driver.listInstalledPlugins)

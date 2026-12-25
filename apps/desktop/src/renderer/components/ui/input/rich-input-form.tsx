@@ -77,6 +77,8 @@ export interface RichInputFormHandle {
   ) => boolean;
   /** Replace a leading "<trigger><filter>" token at the caret with the given plain-text replacement. Returns false if the caret was not in a text node (e.g. after focus moved to a dropdown). */
   replaceTokenWithText: (triggerChar: RichTriggerChar, replacement: string) => boolean;
+  /** The query split around the selection, or null when the selection is elsewhere or cuts through Markdown. */
+  splitAtSelection: () => { before: string; after: string } | null;
 }
 
 interface RichInputFormProps {
@@ -100,6 +102,7 @@ interface RichInputFormProps {
   /** Return true when pasted files were added as attachments. */
   onPasteFiles?: (files: File[]) => boolean;
   placeholder?: string;
+  placeholderTone?: "faint" | "subtle";
   placeholderIcon?: ReactNode;
   focusShortcutLabel?: string;
   compact?: boolean;
@@ -612,6 +615,28 @@ function serializeRoot(root: HTMLElement): string {
   return serializeChildren(root, lastLeaf(root));
 }
 
+function splitAtSelection(root: HTMLElement): { before: string; after: string } | null {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return null;
+  const serialize = (edge: "before" | "after") => {
+    const part = document.createRange();
+    part.selectNodeContents(root);
+    if (edge === "before") part.setEnd(range.startContainer, range.startOffset);
+    else part.setStart(range.endContainer, range.endOffset);
+    const copy = document.createElement("div");
+    copy.appendChild(part.cloneContents());
+    return serializeChildren(copy, edge === "after" ? lastLeaf(copy) : null);
+  };
+  const before = serialize("before");
+  const after = serialize("after");
+  // Half of a formatted block serializes differently from the whole one.
+  const query = serializeRoot(root);
+  return query.startsWith(before) && query.endsWith(after) && before.length + after.length <= query.length &&
+    (!range.collapsed || before.length + after.length === query.length) ? { before, after } : null;
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -928,6 +953,7 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
       onCaretContextChange,
       onPasteFiles,
       placeholder,
+      placeholderTone = "faint",
       placeholderIcon,
       focusShortcutLabel,
       compact = false,
@@ -1123,6 +1149,7 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
           if (ok) fireChange();
           return ok;
         },
+        splitAtSelection: () => editorRef.current && splitAtSelection(editorRef.current),
       }),
       [fireChange],
     );
@@ -1258,8 +1285,8 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
         {isEmpty && placeholder && (
           <Text
             as="div"
-            tone="faint"
-            className={`pointer-events-none absolute flex items-start gap-1.5 opacity-75 ${compact ? "inset-x-0 top-1.5" : dense ? "left-5 right-5 top-3" : `left-5 top-4 ${showFocusHint ? "right-5 pr-20 @max-[480px]/composer:pr-0" : "right-5"}`}`}
+            tone={placeholderTone}
+            className={`pointer-events-none absolute flex items-start gap-1.5 ${placeholderTone === "faint" ? "opacity-75" : ""} ${compact ? "inset-x-0 top-1.5" : dense ? "left-5 right-5 top-3" : `left-5 top-4 ${showFocusHint ? "right-5 pr-20 @max-[480px]/composer:pr-0" : "right-5"}`}`}
           >
             {placeholderIcon ? (
               <span

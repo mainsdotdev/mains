@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import CoreTransferable
 import ImageIO
+import QuickLook
 import UniformTypeIdentifiers
 
 /// The pickers return small, app-owned JPEGs; previews never decode a full camera original.
@@ -17,6 +18,10 @@ enum AttachmentImage {
         // The attached JPEG retains the complete image.
         let edge = min(image.width, image.height)
         return image.cropping(to: CGRect(x: (image.width - edge) / 2, y: (image.height - edge) / 2, width: edge, height: edge))
+    }
+    nonisolated static func preview(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return thumbnail(source, pixels: 4096)
     }
     nonisolated private static func thumbnail(_ source: CGImageSource, pixels: Int) -> CGImage? {
         CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -63,6 +68,7 @@ struct ComposerAttachmentStrip: View {
     @ObserveHotReload private var hotReload
     #endif
     let attachments: [PromptAttachment]
+    let preview: (PromptAttachment) -> Void
     let remove: (UUID) -> Void
     private var images: [PromptAttachment] { attachments.filter { $0.type == "image" } }
     private var documents: [PromptAttachment] { attachments.filter { $0.type != "image" } }
@@ -72,11 +78,15 @@ struct ComposerAttachmentStrip: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(images) { attachment in
-                            AttachmentThumbnail(attachment: attachment)
-                                .frame(width: 104, height: 104)
-                                .accessibilityHidden(true)
-                                .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 16))
-                                .clipShape(.rect(cornerRadius: 16))
+                            Button { preview(attachment) } label: {
+                                AttachmentThumbnail(attachment: attachment)
+                                    .frame(width: 104, height: 104)
+                                    .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 16))
+                                    .clipShape(.rect(cornerRadius: 16))
+                                    .contentShape(.rect(cornerRadius: 16))
+                            }
+                                .accessibilityLabel("Preview \(attachment.name)")
+                                .accessibilityIdentifier("attachment-photo-\(attachment.id)")
                                 .overlay(alignment: .topTrailing) {
                                     Button { remove(attachment.id) } label: {
                                         Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
@@ -87,8 +97,6 @@ struct ComposerAttachmentStrip: View {
                                     .buttonStyle(ChatPressStyle()).accessibilityLabel("Remove \(attachment.name)")
                                     .accessibilityIdentifier("removeAttachment-\(attachment.id)")
                                 }
-                                .accessibilityElement(children: .contain).accessibilityLabel(attachment.name)
-                                .accessibilityIdentifier("attachment-photo-\(attachment.id)")
                         }
                     }
                 }.frame(height: 104).scrollIndicators(.hidden).accessibilityIdentifier("attachmentPhotos")
@@ -98,9 +106,15 @@ struct ComposerAttachmentStrip: View {
                     HStack(spacing: 8) {
                         ForEach(documents) { attachment in
                             HStack(spacing: 6) {
-                                Image(systemName: "doc").foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 28).background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
-                                Text(attachment.name).font(.caption).lineLimit(1)
+                                Button { preview(attachment) } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "doc").foregroundStyle(.secondary)
+                                            .frame(width: 28, height: 28).background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+                                        Text(attachment.name).font(.caption).lineLimit(1)
+                                    }.frame(height: 36).contentShape(.rect)
+                                }
+                                .accessibilityLabel("Preview \(attachment.name)")
+                                .accessibilityIdentifier("attachment-document-\(attachment.id)")
                                 Button { remove(attachment.id) } label: {
                                     Image(systemName: "xmark").font(.system(size: 11)).foregroundStyle(.secondary)
                                         .frame(width: 32, height: 36).contentShape(.rect)
@@ -114,6 +128,86 @@ struct ComposerAttachmentStrip: View {
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct ComposerAttachmentPreview: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let attachment: PromptAttachment
+    @Environment(\.dismiss) private var dismiss
+    @State private var content: PreviewContent?
+
+    private enum PreviewContent: Sendable {
+        case image(UIImage)
+        case document(PreviewExportFile)
+        case unavailable
+    }
+
+    private var isImage: Bool {
+        if case .image = content { return true }
+        return false
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch content {
+                case .image(let image):
+                    ZoomableFileImage(image: image)
+                        .ignoresSafeArea(.container)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(attachment.name)
+                        .accessibilityIdentifier("draftAttachmentImagePreview")
+                case .document(let file):
+                    OutputQuickLook(url: file.url)
+                case .unavailable:
+                    EmptyStateView(artwork: .documents, title: "Preview unavailable",
+                                   description: Text("This file can still be sent with your message.")).centered
+                case nil:
+                    MediaSkeleton(symbol: attachment.type == "image" ? "photo" : "doc")
+                        .accessibilityLabel("Opening \(attachment.name)")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .expandedNavigationTitle(isImage ? "" : attachment.name)
+            .toolbarBackground(isImage ? .hidden : .automatic, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Close preview", systemImage: "xmark") { dismiss() } }
+            }
+        }
+        .safeAreaPadding(.top, AppNavigationStyle.topInset)
+        .background(isImage ? Color.black : Color(.systemBackground))
+        .preferredColorScheme(isImage ? .dark : nil)
+        .task(id: attachment.id) {
+            let attachment = attachment
+            let result = await Task.detached(priority: .userInitiated) { Self.load(attachment) }.value
+            guard !Task.isCancelled else { return }
+            if case .document(let file) = result, !QLPreviewController.canPreview(file.url as NSURL) {
+                content = .unavailable
+            } else {
+                content = result
+            }
+        }
+        .onDisappear { content = nil }
+    }
+
+    nonisolated private static func load(_ attachment: PromptAttachment) -> PreviewContent {
+        guard let bytes = Data(base64Encoded: attachment.data) else { return .unavailable }
+        if attachment.type == "image", let image = AttachmentImage.preview(bytes) { return .image(UIImage(cgImage: image)) }
+
+        var name = TranscriptMedia.fileName(attachment.name)
+        if (name as NSString).pathExtension.isEmpty, let ext = UTType(mimeType: attachment.mimeType)?.preferredFilenameExtension {
+            name += "." + ext
+        }
+        do {
+            let file = try PreviewExportFile(name: name)
+            try bytes.write(to: file.url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return .document(file)
+        } catch {
+            return .unavailable
+        }
     }
 }
 

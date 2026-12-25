@@ -45,9 +45,16 @@ export function UpdateBanner() {
         </div>
 
         {state.status === "downloaded" && (
-          <Button variant="primary" fullWidth onClick={install}>
-            Restart & Update
-          </Button>
+          <>
+            {state.error && (
+              <Text size="xs" tone="danger" role="alert">
+                {state.error}
+              </Text>
+            )}
+            <Button variant="primary" fullWidth onClick={install}>
+              Restart & Update
+            </Button>
+          </>
         )}
       </div>
     </div>

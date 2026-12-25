@@ -59,6 +59,9 @@ app.resources_build_phase.add_file_reference(robot_avatars)
 robot_thumbnails = resources.new_file('../../desktop/src/renderer/features/assistants/assets/robots')
 robot_thumbnails.last_known_file_type = 'folder'
 app.resources_build_phase.add_file_reference(robot_thumbnails)
+share_previews = resources.new_file('../../shares/public/share-previews')
+share_previews.last_known_file_type = 'folder'
+app.resources_build_phase.add_file_reference(share_previews)
 voice_sounds = resources.new_file('VoiceSounds')
 voice_sounds.last_known_file_type = 'folder'
 app.resources_build_phase.add_file_reference(voice_sounds)
@@ -108,6 +111,8 @@ app.build_configurations.each do |configuration|
     configuration.build_settings['COMPILATION_CACHE_ENABLE_CACHING[sdk=iphonesimulator*]'] = 'NO'
     configuration.build_settings['SWIFT_ENABLE_OPAQUE_TYPE_ERASURE[sdk=iphonesimulator*]'] = 'YES'
   else
+    # Compress the full Icon Composer catalog without filtering devices or appearances.
+    configuration.build_settings['ASSETCATALOG_COMPILER_OPTIMIZATION'] = 'space'
     configuration.build_settings['EXCLUDED_SOURCE_FILE_NAMES'] = 'DeveloperHotReload.swift'
   end
 end

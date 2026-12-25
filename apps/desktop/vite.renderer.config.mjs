@@ -9,6 +9,7 @@ const pkg = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'package.j
 //  https://vitejs.dev/config
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
+  worker: { format: 'es' },
   // Standalone previews/tests must not replace the live renderer's prebundles.
   cacheDir: path.resolve(import.meta.dirname, 'node_modules/.vite/renderer'),
   // `@mains/contracts` is a live `file:` dependency shared with the mobile app.
@@ -26,6 +27,13 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: path.resolve(import.meta.dirname, '.vite/renderer'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: { minify: { codegen: { asciiOnly: true } } },
+      input: {
+        index: path.resolve(import.meta.dirname, 'src/renderer/index.html'),
+        intro: path.resolve(import.meta.dirname, 'src/renderer/onboarding-intro.html'),
+      },
+    },
   },
   resolve: {
     alias: {

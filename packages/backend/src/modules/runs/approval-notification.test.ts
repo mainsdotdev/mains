@@ -74,13 +74,13 @@ describe("describeApprovalNotification", () => {
     });
   });
 
-  it("gives MCP tools and copilot permissions a readable name", () => {
+  it("gives MCP tools and permission requests a readable name", () => {
     expect(
       describeApprovalNotification(request({ toolName: "mcp__github__create_issue" })).title,
     ).toBe("Allow create_issue (github)?");
     expect(
       describeApprovalNotification(
-        request({ toolName: "[permission:shell]", question: 'Copilot requests "shell" permission' }),
+        request({ toolName: "[permission:shell]", question: 'The agent requests "shell" permission' }),
       ),
     ).toMatchObject({ title: "Allow shell permission?", body: "" });
   });

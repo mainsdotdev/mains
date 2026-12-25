@@ -14,6 +14,37 @@ import Testing
     #expect(TranscriptForkAnchor.rowID(in: [row("stream", .response, live: true)], atLatest: true, active: true, hasLocalContinuation: false) == nil)
 }
 
+@Test func earlierClaudePagesRequireVerifiedMainRepliesAndAnUpdatedHost() throws {
+    let stamp = Date()
+    let overrides: [[String: JSONValue]] = [
+        [:], [:], ["messagePhase": .string("commentary")], ["streaming": .bool(true)],
+        ["isFromSubagent": .bool(true)], ["parentToolUseId": .string("child")],
+        ["voiceWorkId": .string("voice")], ["providerMessageId": .string(" ")],
+        ["forkHistory": .bool(false)], ["forkHistory": .bool(false)],
+    ]
+    var rows: [TranscriptRow] = []
+    var reports: [Artifact] = []
+    for (index, patch) in overrides.enumerated() {
+        let id = index + 1
+        let meta: [String: JSONValue] = ["source": .string("assistant.message"), "forkHistory": .bool(true),
+            "messagePhase": .string("final_answer"), "providerMessageId": .string(id <= 2 ? "multi" : "reply-\(id)")]
+        var row = TranscriptRow(id: "row-\(id)", kind: .response, text: "Text", date: stamp, live: false, deferredArtifactID: nil)
+        row.sourceID = id
+        row.turnID = id
+        rows.append(row)
+        reports.append(Artifact(id: id, runId: "source", kind: "report", content: row.text,
+                                metadata: .object(meta.merging(patch) { _, value in value }), createdAt: stamp))
+    }
+    let turns = try JSONDecoder().decode([RunTurn].self, from: Data(#"[{"id":9,"status":"failed"},{"id":10,"status":"completed"}]"#.utf8))
+    let page = HistoryPage(artifacts: reports, toolCalls: [], turns: turns, start: nil, end: nil, last: nil, hasOlder: false, hasNewer: true)
+    func anchors(supported: Bool) -> [String: TranscriptForkAnchor] {
+        TranscriptForkAnchor.targets(in: rows, page: page, providerID: "claude_code", active: false,
+                                     hasLocalContinuation: false, supportsClaudeMessageFork: supported)
+    }
+    #expect(anchors(supported: false).isEmpty)
+    #expect(anchors(supported: true) == ["row-2": .claudeMessage(2), "row-10": .claudeMessage(10)])
+}
+
 @MainActor private final class ForkProbe {
     struct Call { let args: [JSONValue]; let commandID: String? }
     var calls: [Call] = []
@@ -50,16 +81,48 @@ import Testing
 }
 
 @Suite(.serialized) struct ConversationForkTests {
-    @MainActor private func setup() async throws -> (BackendSession, DemoBackend, ForkProbe, String) {
+    @MainActor private func setup(providerID: String = "codex") async throws -> (BackendSession, DemoBackend, ForkProbe, String) {
         let backend = try DemoBackend(stepDelay: .milliseconds(2), streamDelay: .milliseconds(1)), probe = ForkProbe()
         let session = BackendSession(storage: MemoryStorage(), makeTransport: { _ in ForkTransport(backend, probe) })
         await session.restore(); session.setActive(true); try session.startDemo()
         try await eventually { session.isConnected }
-        session.grantConsent(providerID: "codex", backendID: DemoBackend.backendID)
-        let id = try await session.send("Source conversation", spaceID: "codex", workspaceID: backend.defaultWorkspaceID)
+        session.grantConsent(providerID: providerID, backendID: DemoBackend.backendID)
+        let space = try #require(session.spaces.first { $0.providerId == providerID })
+        let id = try await session.send("Source conversation", spaceID: space.id, workspaceID: backend.defaultWorkspaceID)
         await session.selectConversation(id)
         try await eventually { session.pendingMessage == nil && session.conversations.first { $0.id == id }?.status == "succeeded" }
         return (session, backend, probe, id)
+    }
+
+    @Test @MainActor func anEarlierClaudeMessageRetainsItsBoundaryAcrossDeliveryRecoveryAndNestedForks() async throws {
+        let (session, backend, probe, sourceID) = try await setup(providerID: "claude_code")
+        defer { session.exitDemo(); backend.shutdown() }
+        _ = try await session.send("Later question", runID: sourceID)
+        try await eventually { session.transcript.page?.turns.count == 2 && session.transcript.page?.turns.last?.status == "completed"
+            && session.canForkConversation(sourceID) }
+        func targets() -> [TranscriptForkAnchor] {
+            let anchors = TranscriptForkAnchor.targets(in: session.transcript.rows, page: session.transcript.page,
+                providerID: "claude_code", active: false, hasLocalContinuation: false, supportsClaudeMessageFork: session.supportsClaudeMessageFork)
+            return session.transcript.rows.compactMap { anchors[$0.id] }
+        }
+        #expect(targets().count == 2)
+        let anchor = try #require(targets().first)
+        guard case .claudeMessage(let id) = anchor else { Issue.record("Expected a Claude reply"); return }
+        probe.failAfter = .timeout
+        await #expect(throws: MainsError.self) { try await session.forkConversation(sourceID, from: anchor) }
+        let attempt = try #require(session.pendingFork)
+        #expect(attempt.payload["lastMessageArtifactId"] == .number(Double(id)))
+        #expect(attempt.payload["message"] == .null && attempt.payload["lastTurnId"] == .null)
+        let child = try await session.checkForkDelivery()
+        #expect(probe.calls.count == 2 && probe.calls.allSatisfy { $0.commandID == attempt.id && $0.args == [attempt.payload] })
+        _ = try await session.readQueuedRun(child)
+        await session.selectConversation(child)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
+        #expect(session.transcript.page?.turns.isEmpty == true)
+        let next = try #require(targets().last)
+        #expect(next != anchor)
+        let nested = try await session.forkConversation(child, from: next)
+        #expect(nested != child && nested != sourceID)
     }
 
     @Test @MainActor func forkInheritsTheSourceWithoutConsumingItsDraftFilesHistoryOrQueue() async throws {
@@ -86,9 +149,50 @@ import Testing
         #expect(session.existingMessageQueue(for: id) == nil && !session.draft(for: id).hasContent)
         let call = try #require(probe.calls.first)
         #expect(call.commandID?.isEmpty == false)
-        #expect(call.args == [.object(["sourceRunId": .string(sourceID), "accountId": .string("demo-account"), "message": .string("Continue from where this session left off.")])])
+        #expect(call.args == [.object(["sourceRunId": .string(sourceID), "accountId": .string("demo-account"), "expectedTarget": source.target.payload])])
         await session.selectConversation(id)
-        #expect(session.transcript.rows.contains { $0.kind == .prompt && $0.text == "Continue from where this session left off." })
+        #expect(!child.isActive && session.transcript.page?.turns.isEmpty == true)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
+        #expect(session.transcript.rows.contains { $0.kind == .response })
+    }
+
+    @Test @MainActor func anEarlierReplyOpensIdleAndOnlyTheNextExplicitMessageStartsATurn() async throws {
+        let (session, backend, probe, sourceID) = try await setup()
+        defer { session.exitDemo(); backend.shutdown() }
+        _ = try await session.send("Later question", runID: sourceID)
+        try await eventually { session.pendingMessage == nil && session.transcript.page?.turns.last?.status == "completed" &&
+            session.transcript.page?.turns.count == 2 && session.canForkConversation(sourceID) }
+        let targets = TranscriptForkAnchor.targets(in: session.transcript.rows, page: session.transcript.page, providerID: "codex",
+                                                   active: false, hasLocalContinuation: false)
+        let first = try #require(session.transcript.page?.turns.first?.metadata?["providerTurnId"].string)
+        #expect(targets.count == 2 && targets.values.contains(.through(first)))
+        let page = try #require(session.transcript.page)
+        var turns = page.turns
+        turns[0].metadata = .object(["providerTurnId": .string(first), "priorSession": .bool(true)])
+        let changed = HistoryPage(artifacts: page.artifacts, toolCalls: page.toolCalls, turns: turns, start: page.start, end: page.end,
+                                  last: page.last, hasOlder: page.hasOlder, hasNewer: page.hasNewer)
+        let afterHandoff = TranscriptForkAnchor.targets(in: session.transcript.rows, page: changed, providerID: "codex",
+                                                       active: false, hasLocalContinuation: false)
+        #expect(afterHandoff.count == 1 && !afterHandoff.values.contains(.through(first)))
+        #expect(TranscriptForkAnchor.targets(in: session.transcript.rows, page: page, providerID: "antigravity",
+                                             active: false, hasLocalContinuation: false).isEmpty)
+        probe.failAfter = .timeout
+        await #expect(throws: MainsError.self) { try await session.forkConversation(sourceID, from: .through(first)) }
+        let attempt = try #require(session.pendingFork)
+        #expect(attempt.payload["lastTurnId"].string == first && attempt.payload["message"] == .null)
+        let id = try await session.checkForkDelivery()
+        #expect(probe.calls.count == 2 && probe.calls.allSatisfy { $0.commandID == attempt.id && $0.args == [attempt.payload] })
+        _ = try await session.readQueuedRun(id)
+        await session.selectConversation(id)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation"])
+        #expect(session.transcript.page?.turns.isEmpty == true && !session.draft(for: id).hasContent)
+        #expect(TranscriptForkAnchor.targets(in: session.transcript.rows, page: session.transcript.page, providerID: "codex",
+            active: false, hasLocalContinuation: false).values.contains(.through(first)))
+        _ = try await session.send("My new direction", runID: id)
+        try await eventually { session.transcript.page?.turns.count == 1 && session.transcript.page?.turns.last?.status == "completed" }
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation", "My new direction"])
+        await session.selectConversation(sourceID)
+        #expect(session.transcript.rows.filter { $0.kind == .prompt }.map(\.text) == ["Source conversation", "Later question"])
     }
 
     @Test @MainActor func consentOfflineAndActiveOrReplicaRunsCannotStartAFork() async throws {
@@ -139,7 +243,7 @@ import Testing
         let forkID = try await session.checkForkDelivery()
         #expect(session.pendingFork == nil && probe.calls.count == 2)
         #expect(probe.calls.allSatisfy { $0.commandID == original.id && $0.args == [original.payload] })
-        #expect(probe.acceptedIDs == [forkID, forkID], "The demo receipt replays one child, even while it is already active.")
+        #expect(probe.acceptedIDs == [forkID, forkID], "The demo receipt replays one idle child.")
     }
 
     @Test @MainActor func aDefiniteForkRefusalLeavesTheSourceUsable() async throws {
@@ -196,9 +300,12 @@ extension SessionIntegrationTests {
         #expect(child.mode == source.mode && child.providerId == source.providerId && child.spaceId == source.spaceId)
         #expect(child.workspaceId == source.workspaceId && child.collectionId == source.collectionId)
         #expect(session.settings(forRunID: firstID) == settings)
-        #expect(!session.transcript.rows.contains { $0.text == "Continue from where this session left off." })
+        let original = session.transcript.rows.filter { $0.kind == .prompt || $0.kind == .response }.map(\.text)
+        #expect(!original.isEmpty && session.transcript.rows.contains { $0.kind == .tool })
         await session.selectConversation(firstID)
-        #expect(session.transcript.rows.filter { $0.kind == .prompt && $0.text == "Continue from where this session left off." }.count == 1)
+        #expect(!child.isActive)
+        #expect(session.transcript.rows.map(\.text) == original)
+        #expect(pending.payload["message"] == .null && !session.draft(for: firstID).hasContent)
         await session.selectConversation(source.id)
         try await fault("disconnect")
         let secondID = try await session.forkConversation(source.id)

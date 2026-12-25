@@ -9,6 +9,29 @@ function deferred<T>() {
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 afterEach(() => vi.useRealTimers());
 
+it("shares only active reads and never evicts a replacement when an invalidated read settles", async () => {
+  const old = deferred<number>(), current = deferred<number>();
+  const load = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+    .mockRejectedValueOnce(new Error("offline")).mockResolvedValue(3);
+  const cache = createAsyncResourceLifecycle<number>({ inFlightOnly: true, load });
+  const first = cache.read("key").catch((error: Error) => error.name);
+  await flush();
+  cache.invalidate();
+  expect(await first).toBe("AbortError");
+  const replacement = cache.read("key");
+  old.resolve(1);
+  await flush();
+  expect(cache.isReading("key")).toBe(true);
+  const joined = cache.read("key");
+  current.resolve(2);
+  expect(await joined).toBe(await replacement);
+  expect(cache.isReading("key")).toBe(false);
+  expect(cache.peek("key")).toBeUndefined();
+  await expect(cache.read("key")).rejects.toThrow("offline");
+  expect((await cache.read("key")).value).toBe(3);
+  expect(load).toHaveBeenCalledTimes(4);
+});
+
 it("claims a key before a reentrant load and keeps other keys independent", async () => {
   let repeated: Promise<unknown> | undefined;
   const load = vi.fn(async (key: string) => { if (key === "first") repeated = cache.read(key); return key; });
@@ -25,6 +48,49 @@ it("reuses a fresh value, expires it at its boundary, and shares forced refreshe
   const first = cache.read("", { force: true }), second = cache.read("", { force: true });
   await flush(); refreshed.resolve(2); await Promise.all([first, second]); expect(load).toHaveBeenCalledTimes(2);
   vi.setSystemTime(now + 1000); expect((await cache.read()).value).toBe(3); expect(load).toHaveBeenCalledTimes(3);
+});
+
+it("evicts an untouched key at expiry while keeping a younger key warm", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const prepare = vi.fn().mockResolvedValue(undefined);
+  const load = vi.fn(async (key: string) => key);
+  const cache = createAsyncResourceLifecycle({ ttlMs: 1000, evictOnExpiry: true, prepare, load });
+  await cache.read("older");
+  vi.advanceTimersByTime(500);
+  const younger = await cache.read("younger");
+  vi.advanceTimersByTime(500);
+
+  expect(await cache.read("younger")).toBe(younger);
+  // Re-running preparation proves the timer removed the idle entry itself.
+  await cache.read("older");
+  expect(prepare.mock.calls.map(([key]) => key)).toEqual(["older", "younger", "older"]);
+  cache.invalidate("older");
+  expect(vi.getTimerCount()).toBe(1);
+  cache.dispose();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("expires the previous value without canceling an active refresh", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const next = deferred<number>();
+  const load = vi.fn().mockResolvedValueOnce(1).mockReturnValueOnce(next.promise);
+  const cache = createAsyncResourceLifecycle<number>({ ttlMs: 1000, evictOnExpiry: true, load });
+  await cache.read();
+  vi.advanceTimersByTime(500);
+  const refreshing = cache.read("", { force: true });
+  await flush();
+  vi.advanceTimersByTime(500);
+
+  expect(cache.peek()).toBeUndefined();
+  expect(cache.isReading()).toBe(true);
+  const joined = cache.read();
+  next.resolve(2);
+  expect(await refreshing).toBe(await joined);
+  vi.advanceTimersByTime(999);
+  expect(cache.peek()?.value).toBe(2);
+  vi.advanceTimersByTime(1);
+  expect(cache.peek()).toBeUndefined();
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 it("retains a stale value and measures retry cooldown from failed completion", async () => {

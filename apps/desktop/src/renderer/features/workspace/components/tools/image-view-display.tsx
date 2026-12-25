@@ -20,10 +20,7 @@ export function ImageViewDisplay({
 }) {
   const imagePath = params.path ?? "";
   const fileName = imagePath.split("/").pop() || "image";
-  const url = useLocalImageUrl(imagePath);
   const [isExpanded, setIsExpanded] = useToolExpansion();
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [thumbFailed, setThumbFailed] = useState(false);
 
   return (
     <div>
@@ -39,28 +36,41 @@ export function ImageViewDisplay({
       </ToolHeader>
       {imagePath && (
         <ToolCollapse isExpanded={isExpanded}>
-          <Button
-            type="button"
-            onClick={() => url && setPreviewOpen(true)}
-            className="my-1 block overflow-hidden rounded-lg border border-primary-200/60 dark:border-primary-800/60"
-            title={`Preview ${fileName}`}
-          >
-            {url && !thumbFailed ? (
-              <img
-                src={url}
-                alt={fileName}
-                className="block max-h-32 max-w-32 object-contain"
-                loading="lazy"
-                onError={() => setThumbFailed(true)}
-              />
-            ) : (
-              <span className="flex h-24 w-24 items-center justify-center">
-                <Picture className="size-6 text-primary-500" />
-              </span>
-            )}
-          </Button>
+          <ToolImageThumbnail path={imagePath} fileName={fileName} />
         </ToolCollapse>
       )}
+    </div>
+  );
+}
+
+/** Small preview of a local image inside a tool row; opens the full-size viewer. */
+export function ToolImageThumbnail({ path, fileName }: { path: string; fileName: string }) {
+  const url = useLocalImageUrl(path);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  return (
+    <>
+      <Button
+        type="button"
+        onClick={() => url && setPreviewOpen(true)}
+        className="my-1 block overflow-hidden rounded-lg border border-primary-200/60 dark:border-primary-800/60"
+        title={`Preview ${fileName}`}
+      >
+        {url && !thumbFailed ? (
+          <img
+            src={url}
+            alt={fileName}
+            className="block max-h-32 max-w-32 object-contain"
+            loading="lazy"
+            onError={() => setThumbFailed(true)}
+          />
+        ) : (
+          <span className="flex h-24 w-24 items-center justify-center">
+            <Picture className="size-6 text-primary-500" />
+          </span>
+        )}
+      </Button>
       {previewOpen && url && !thumbFailed && (
         <ImagePreviewModal
           name={fileName}
@@ -68,6 +78,6 @@ export function ImageViewDisplay({
           onClose={() => setPreviewOpen(false)}
         />
       )}
-    </div>
+    </>
   );
 }

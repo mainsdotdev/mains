@@ -5,28 +5,31 @@ export const ANTIGRAVITY_PERMISSION_MODE_IDS = ["default", "accept-edits", "auto
 export type AntigravityPermissionMode = (typeof ANTIGRAVITY_PERMISSION_MODE_IDS)[number];
 export const DEFAULT_ANTIGRAVITY_PERMISSION_MODE = "auto" satisfies AntigravityPermissionMode;
 
+export const PI_PERMISSION_MODE_IDS = ["default", "full-access"] as const;
+export type PiPermissionMode = (typeof PI_PERMISSION_MODE_IDS)[number];
+export const DEFAULT_PI_PERMISSION_MODE = "full-access" satisfies PiPermissionMode;
+
 /**
  * The permission / sandbox mode each provider accepts, and the config key it
  * lives under. Ids only — labels are a renderer concern
- * (`lib/provider-modes.ts`). Copilot reads the shared four; Claude's list
- * adds `auto` and `dontAsk`, which Copilot's driver has no branch for.
+ * (`lib/provider-modes.ts`).
  */
 export const PERMISSION_MODE_IDS: Record<ProviderId, readonly string[]> = {
   [PROVIDER_IDS.claude]: CLAUDE_PERMISSION_MODE_IDS,
-  [PROVIDER_IDS.copilot]: ["default", "acceptEdits", "plan", "bypassPermissions"],
   [PROVIDER_IDS.codex]: ["read-only", "workspace-write", "danger-full-access"],
   [PROVIDER_IDS.cursor]: ["ask", "agent", "plan"],
   [PROVIDER_IDS.opencode]: ["build", "plan"],
   [PROVIDER_IDS.antigravity]: ANTIGRAVITY_PERMISSION_MODE_IDS,
+  [PROVIDER_IDS.pi]: PI_PERMISSION_MODE_IDS,
 };
 
 export const PERMISSION_CONFIG_KEY: Record<ProviderId, string> = {
   [PROVIDER_IDS.claude]: "permissionMode",
-  [PROVIDER_IDS.copilot]: "permissionMode",
   [PROVIDER_IDS.codex]: "sandboxMode",
   [PROVIDER_IDS.cursor]: "mode",
   [PROVIDER_IDS.opencode]: "agent",
   [PROVIDER_IDS.antigravity]: "mode",
+  [PROVIDER_IDS.pi]: "permissionMode",
 };
 
 export function permissionModeIdsFor(providerId: string): readonly string[] {
@@ -104,14 +107,14 @@ export function pickRunSettingConfig(config: Record<string, unknown> = {}): RunS
 export function snapshotRunSettingConfig(providerId: string, config: Record<string, unknown> = {}): RunSettingConfig {
   const defaults: Record<string, string> = {
     [PROVIDER_IDS.claude]: DEFAULT_CLAUDE_PERMISSION_MODE,
-    [PROVIDER_IDS.copilot]: "default",
     [PROVIDER_IDS.codex]: "workspace-write",
     [PROVIDER_IDS.cursor]: "agent",
     [PROVIDER_IDS.opencode]: "build",
     [PROVIDER_IDS.antigravity]: DEFAULT_ANTIGRAVITY_PERMISSION_MODE,
+    [PROVIDER_IDS.pi]: DEFAULT_PI_PERMISSION_MODE,
   };
   const permissionKey = permissionConfigKeyFor(providerId);
-  const coupledThinking = providerId === PROVIDER_IDS.codex || providerId === PROVIDER_IDS.copilot;
+  const coupledThinking = providerId === PROVIDER_IDS.codex;
   const thinkingMode = typeof config.thinking === "boolean" ? config.thinking :
     coupledThinking && !!config.modelReasoningEffort;
   return {

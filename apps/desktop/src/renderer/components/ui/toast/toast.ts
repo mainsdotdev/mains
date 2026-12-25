@@ -89,6 +89,7 @@ function createToast(
       options.duration ?? (type === "loading" ? Infinity : DEFAULT_DURATION),
     icon: options.icon,
     action: options.action,
+    secondaryAction: options.secondaryAction,
     dismissible: options.dismissible ?? true,
     dismissing: false,
     createdAt: Date.now(),

@@ -2,6 +2,7 @@ import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
 import type { IpcInvokeContext } from "../../ipc-kit/handler-registry";
 import { ok, fail } from "@mains/contracts/service-response";
+import type { RateLimitReadMode } from "@mains/contracts/provider-usage";
 import { providersService, providerForPairedDevice } from "./providers.service";
 import { skillsForPairedDevice } from "./providers.device-projection";
 import { readMobilePluginIcons } from "./providers.mobile-plugin-icons";
@@ -116,7 +117,7 @@ export function registerProvidersIpc(): void {
 
   ipcMain.handle(
     CHANNELS.providers.getRateLimits,
-    handle((id: string) => providersService.getRateLimits(id)),
+    handle((id: string, mode?: RateLimitReadMode) => providersService.getRateLimits(id, mode)),
   );
 
   ipcMain.handle(CHANNELS.providers.getMobileSettings, handle((id: unknown) => providersService.getMobileSettings(id)));
@@ -180,6 +181,7 @@ export function registerProvidersIpc(): void {
     CHANNELS.providers.getAccountInfo,
     handle((id: string) => providersService.getAccountInfo(id)),
   );
+  ipcMain.handle(CHANNELS.providers.testCodexConnection, handle(() => providersService.testCodexConnection()));
 
   ipcMain.handle(
     CHANNELS.providers.updateCli,
@@ -305,6 +307,7 @@ export function unregisterProvidersIpc(): void {
     CHANNELS.providers.changeMobileGoal,
     CHANNELS.providers.clearGoal,
     CHANNELS.providers.getAccountInfo,
+    CHANNELS.providers.testCodexConnection,
     CHANNELS.providers.updateCli,
     CHANNELS.providers.getPlugins,
     CHANNELS.providers.cancelPluginCatalog,

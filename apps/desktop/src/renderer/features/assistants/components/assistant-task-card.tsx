@@ -5,12 +5,11 @@ import { ArrowUp } from "@/components/ui/icons";
 import { AgentMarkdown } from "@/components/agent-markdown";
 import { plainActivityText } from "@/features/workspace/lib/run-activity";
 import { cn } from "@/lib/cn";
-import { useGetAccountQuery, useGetWorkspaceQuery } from "@/lib/redux/api";
+import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAssistantOverviewQuery, useAssistantAssignmentQuery } from "@/lib/redux/api/assistantsApi";
 import { useAssistantUpdates } from "../hooks/use-assistant-updates";
 import { assistantHref } from "../lib/assistant-navigation";
-import { errorText, pullRequestReviewPresentation } from "../lib/assistant-ui";
-import { AssistantAvatar } from "./assistant-avatar";
+import { assignmentDisplayTitle, errorText, pullRequestReviewPresentation } from "../lib/assistant-ui";
 import { AssistantCardReport, AssistantCardSection } from "./assistant-card-section";
 import { ArchivedMateBadge, AssignmentStatusBadge } from "./assignment-status-badge";
 
@@ -21,14 +20,13 @@ const disclosureClassName = "grid grid-cols-[minmax(0,1fr)] transition-[grid-tem
 export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: string; runId?: string }) {
   useAssistantUpdates();
   const navigate = useNavigate();
+  const titleId = useId();
   const detailsId = useId();
   const [disclosure, setDisclosure] = useState<{ taskKey: string; expanded: boolean }>();
   const { data: account } = useGetAccountQuery();
   const { currentData: overview } = useAssistantOverviewQuery(account?.id ?? "", { skip: !account });
   const { currentData: found, error, refetch } = useAssistantAssignmentQuery({ accountId: account?.id ?? "", id: assignmentId }, { skip: !account });
   const task = found && (found.fromRunId === runId || found.workerRunId === runId) ? found : undefined;
-  const workspaceId = task?.execution.mode === "developer" ? task.execution.workspaceId : "";
-  const { currentData: workspace } = useGetWorkspaceQuery(workspaceId, { skip: !workspaceId });
   const assistant = overview?.assistants.find(a => a.id === task?.toAssistantId);
   if (error) return <Button variant="ghost" onClick={() => void refetch()}>Retry mate request</Button>;
   if (found === null) return <p className="py-3 text-xs text-primary-500">This mate request is unavailable.</p>;
@@ -39,11 +37,10 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
   const hasOpened = disclosure?.taskKey === taskKey;
   const expanded = hasOpened && disclosure.expanded;
   const review = pullRequestReviewPresentation(task);
-  const name = assistant?.name ?? "Mate";
+  const title = assignmentDisplayTitle(task.title, task.taskKey);
   const archived = assistant?.isArchived === true;
-  const scope = review ? "PR review" : workspace?.name ?? (task.execution.mode === "work" ? "Work" : "");
-  const running = task.status === "running" || task.status === "queued";
   const workerRunId = task.workerRunId;
+  const showAssignee = !!task.fromRunId && task.fromRunId === runId && runId !== workerRunId;
   const canOpenChat = workerRunId && workerRunId !== runId && ["running", "blocked", "completed", "failed"].includes(task.status);
   const result = review?.result ?? task.result;
   const evidence = review?.evidence ?? task.evidence;
@@ -56,18 +53,18 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
   const activityRows = activity.filter(item => item.id !== reportActivity?.id && (!review || item.kind !== "request"));
 
   return (
-    <article aria-label={`${name} task`} className="my-2 flex w-full min-w-0 max-w-transcript-bubble flex-col gap-2 text-primary-900 dark:text-primary-100">
+    <article aria-labelledby={titleId} className="my-2 flex w-full min-w-0 max-w-transcript-bubble flex-col gap-2 text-primary-900 dark:text-primary-100">
       <div className="glass-card rounded-transcript-bubble p-1.5">
         <div className="p-1.5">
           <Button variant="bare" aria-expanded={expanded} aria-controls={detailsId}
             onClick={() => setDisclosure({ taskKey, expanded: !expanded })}
-            className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-primary-300/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent dark:hover:bg-primary/5">
-            <AssistantAvatar avatar={assistant?.avatar} working={running && !archived} animated={!archived}
-              seed={task.toAssistantId} className={cn("size-6", archived && "grayscale")} />
+            className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-xl px-2 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-              <span className="truncate text-sm font-medium">{name}</span>
+              <span id={titleId} className="min-w-0 truncate text-sm font-medium">{title}</span>
+              {showAssignee && <span className="max-w-[35%] shrink-0 truncate text-xs text-primary-600 dark:text-primary-400">
+                <span aria-hidden="true">· </span>{assistant?.name ?? "Mate"}
+              </span>}
               {archived && <ArchivedMateBadge />}
-              {scope && <span className="truncate text-xs text-primary-600 dark:text-primary-400"><span aria-hidden="true">· </span>{scope}</span>}
             </span>
             <AssignmentStatusBadge status={task.status} />
             <ArrowUp aria-hidden="true" className={cn("size-3.5 shrink-0 text-primary-500 transition-transform duration-250 ease-in-out motion-reduce:transition-none", expanded ? "rotate-180" : "rotate-90")} />
@@ -82,28 +79,30 @@ export function AssistantTaskCard({ assignmentId, runId }: { assignmentId: strin
         <div id={detailsId} role="group" aria-label="Task details" aria-hidden={!expanded || undefined} inert={!expanded}
           className={cn(disclosureClassName, expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
           <div className="min-h-0 overflow-hidden">
-            {hasOpened && <div className="space-y-2 px-2.5 pb-2.5 pt-0.5">
+            {hasOpened && <div className="space-y-3 px-2.5 pb-2.5 pt-1.5">
               {taskError && !errorInActivity && <ErrorText role="alert" size="xs" className="wrap-anywhere px-2.5 py-1.5">{taskError}</ErrorText>}
-              {(result || evidence.length > 0) && <AssistantCardSection title="Report" label="Task report" status={reportActivity && deliveryLabels[reportActivity.deliveryStatus]}>
+              {(result || evidence.length > 0) && <AssistantCardSection title="Report" label="Task report"
+                status={reportActivity && deliveryLabels[reportActivity.deliveryStatus]} headingAbove>
                 <AssistantCardReport result={result} evidence={evidence} />
                 {reportActivity?.error && <ErrorText size="xs" className="wrap-anywhere">{errorText(reportActivity.error)}</ErrorText>}
               </AssistantCardSection>}
-              {review && <AssistantCardSection title="Review scope">
+              {review && <AssistantCardSection title="Review scope" headingAbove>
                 <Text size="xs" tone="secondary" className="wrap-anywhere">
                   {review.reference} <span aria-hidden="true">·</span> <code>{review.commit}</code>
                   {review.truncated && " · Partial diff"}
                 </Text>
               </AssistantCardSection>}
-              {review?.focus && <AssistantCardSection title="Review focus">
+              {review?.focus && <AssistantCardSection title="Review focus" headingAbove>
                 <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{review.focus}</Text>
               </AssistantCardSection>}
-              {!review && task.prompt && !requestInActivity && <AssistantCardSection title="Task request">
+              {!review && task.prompt && !requestInActivity && <AssistantCardSection title="Task request" headingAbove>
                 <Text size="s" tone="secondary" className="whitespace-pre-wrap wrap-anywhere">{task.prompt}</Text>
               </AssistantCardSection>}
-              {!!activityRows.length && <ol aria-label="Task activity" className="space-y-2">
+              {!!activityRows.length && <ol aria-label="Task activity" className="space-y-3">
                 {activityRows.map(item => {
                   const showMessage = item.kind !== "result" || item.content !== task.result;
-                  return <AssistantCardSection key={item.id} as="li" title={activityLabels[item.kind]} status={deliveryLabels[item.deliveryStatus]}>
+                  return <AssistantCardSection key={item.id} as="li" title={activityLabels[item.kind]}
+                    status={deliveryLabels[item.deliveryStatus]} headingAbove>
                     {(showMessage || item.error) ? <>
                       {showMessage && <AgentMarkdown className="wrap-anywhere text-s [&>.document-paragraph]:leading-relaxed">{item.kind === "status" ? errorText(item.content) : item.kind === "result" && review ? review.formatText(item.content) : item.content}</AgentMarkdown>}
                       {item.error && <ErrorText size="xs" className="wrap-anywhere">{errorText(item.error)}</ErrorText>}

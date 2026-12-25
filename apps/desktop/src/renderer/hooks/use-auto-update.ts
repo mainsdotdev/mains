@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { restartToUpdate } from "@/lib/restart-to-update";
 import { createUpdateProjection, initialUpdateState } from "../../shared/update-lifecycle";
 
 export function useAutoUpdate() {
@@ -35,12 +36,7 @@ export function useAutoUpdate() {
   const install = useCallback(() => {
     const read = owner.current?.read();
     if (!read) return;
-    void (async () => {
-      try {
-        const result = await window.api.updates.quitAndInstall();
-        if (!result?.success) read.fail(result?.error);
-      } catch (error) { read.fail(error); }
-    })();
+    void restartToUpdate().catch((error: unknown) => read.fail(error));
   }, []);
 
   return { state, check, install };

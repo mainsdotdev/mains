@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Microphone capture for user-started native voice conversations -->
+    <!-- Microphone capture for user-started voice conversations and dictation -->
     <key>com.apple.security.device.audio-input</key>
     <true/>
     <!-- Electron/V8 JIT compilation -->
@@ -11,7 +11,7 @@
     <!-- Native modules: better-sqlite3, node-pty -->
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
-    <!-- Required for unsigned prebuilt binaries: @github/copilot-*, node-pty prebuilds -->
+    <!-- Required for unsigned prebuilt binaries: node-pty prebuilds -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
     <!-- Allow AppleScript / Apple events to other apps (Music, Mail, System Events, …) under Hardened Runtime -->

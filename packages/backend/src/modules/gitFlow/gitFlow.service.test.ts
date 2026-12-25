@@ -16,17 +16,16 @@ vi.mock("../workspace", () => ({
   workspaceService: {
     get: vi.fn(),
     deleteDiffs: vi.fn(),
-    deleteFindingsByWorkspace: vi.fn(),
     resyncDiff: vi.fn(),
   },
-  logWorkspaceActivity: vi.fn(),
-  emitFindingsChanged: vi.fn(),
   recordWorkspaceDiff: vi.fn(),
 }));
 
 vi.mock("../git", () => ({
   gitService: {
     getCurrentBranch: vi.fn(),
+    getStatus: vi.fn(),
+    captureDiffSnapshot: vi.fn().mockResolvedValue(null),
     getRemotes: vi.fn(),
     stageFiles: vi.fn(),
     getStagedDiff: vi.fn(),
@@ -81,14 +80,17 @@ vi.mock("../runs/run-session-registry", () => ({
 
 import { gitFlowService } from "./gitFlow.service";
 import { gitService } from "../git";
-import { workspaceService, logWorkspaceActivity } from "../workspace";
+import { projectsService } from "../projects";
+import { workspaceService } from "../workspace";
 
 describe("gitFlowService — live branch invariants", () => {
   const gitMock = vi.mocked(gitService);
   const workspaceMock = vi.mocked(workspaceService);
+  const getProject = vi.mocked(projectsService.get, { partial: true });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    getProject.mockResolvedValue({ defaultBranch: "main" });
     workspaceMock.get.mockResolvedValue({
       id: "ws-1",
       ownerBackendId: "local-backend",
@@ -172,6 +174,18 @@ describe("gitFlowService — live branch invariants", () => {
     expect(workspaceMock.get).not.toHaveBeenCalled();
   });
 
+  it("reads the signed-in profile with the login as a fallback display name", async () => {
+    execFileMock.mockImplementationOnce((_command, _args, _options, callback) =>
+      callback(null, { stdout: JSON.stringify({ login: "octocat", name: null, avatar_url: "https://avatars.githubusercontent.com/u/1" }), stderr: "" }),
+    );
+
+    await expect(gitFlowService.getGitHubCliStatus(true)).resolves.toEqual({
+      status: "ready",
+      login: "octocat",
+      profile: { displayName: "octocat", avatarUrl: "https://avatars.githubusercontent.com/u/1" },
+    });
+  });
+
   it("commits and pushes the branch captured at action start", async () => {
     gitMock.getStagedDiff.mockResolvedValue("diff");
     gitMock.commit.mockResolvedValue({
@@ -189,6 +203,55 @@ describe("gitFlowService — live branch invariants", () => {
     expect(gitMock.commit).toHaveBeenCalledWith("/repo", "test");
     expect(gitMock.push).toHaveBeenCalledWith("/repo", {
       branch: "feature/live",
+    });
+  });
+
+  describe("PR targets after checkout", () => {
+    beforeEach(async () => {
+      const workspace = await workspaceMock.get("ws-1");
+      workspaceMock.get.mockResolvedValue({ ...workspace!, baseBranch: "feat/playbook" });
+      gitMock.getCurrentBranch.mockResolvedValue("feat/playbook");
+      gitMock.getStatus.mockResolvedValue({
+        isClean: true, current: null, tracking: null, ahead: 0, behind: 0,
+        staged: [], modified: [], deleted: [], untracked: [], conflicted: [],
+      });
+    });
+
+    it("uses the project default on the parent and keeps the stored parent for its child", async () => {
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({
+        branch: "feat/playbook", baseBranch: "main", isDefaultBranch: false,
+      });
+      gitMock.getCurrentBranch.mockResolvedValue("feat/child");
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({
+        branch: "feat/child", baseBranch: "feat/playbook", isDefaultBranch: false,
+      });
+    });
+
+    it("checks the project default even when the workspace targets another branch", async () => {
+      getProject.mockResolvedValue({ defaultBranch: "develop" });
+      gitMock.getCurrentBranch.mockResolvedValue("develop");
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({ isDefaultBranch: true });
+      gitMock.getCurrentBranch.mockResolvedValue("main");
+      await expect(gitFlowService.getStatus("ws-1")).resolves.toMatchObject({ isDefaultBranch: false });
+    });
+
+    it("generates and opens the PR against the same fallback target", async () => {
+      gitMock.getBranchDiff.mockResolvedValue("playbook-diff");
+      gitMock.getBranchLog.mockResolvedValue([]);
+      generateTextMock.mockResolvedValue("Playbook\n\nDetails");
+      await gitFlowService.createPr({ workspaceId: "ws-1", providerId: "claude_code" });
+      expect(gitMock.getBranchDiff).toHaveBeenCalledWith("/repo", "origin/main");
+      expect(execFileMock.mock.calls[0][1]).toEqual([
+        "pr", "create", "--title", "Playbook", "--head", "feat/playbook",
+        "--base", "main", "--body-file", expect.any(String),
+      ]);
+    });
+
+    it("rejects an explicit self-target before pushing", async () => {
+      await expect(gitFlowService.createPr({
+        workspaceId: "ws-1", title: "Playbook", base: "feat/playbook",
+      })).rejects.toThrow('Cannot create a pull request from "feat/playbook" to itself');
+      expect(gitMock.push).not.toHaveBeenCalled();
     });
   });
 
@@ -335,7 +398,6 @@ describe("gitFlowService — live branch invariants", () => {
         else callback(Object.assign(new Error("exit 1"), { stdout: "https://github.com/acme/repo/pull/7\n", stderr: "One video could not be uploaded." }));
       });
       await expect(gitFlowService.createPr({ workspaceId: "ws-1", title: "Media", attachmentIds: [uploadId] })).resolves.toEqual({ url: "https://github.com/acme/repo/pull/7", warning: "One video could not be uploaded." });
-      expect(logWorkspaceActivity).toHaveBeenCalledWith(expect.objectContaining({ type: "pr", refId: "https://github.com/acme/repo/pull/7" }));
     });
 
     it("keeps a failure without a created URL as an error", async () => {
@@ -345,15 +407,13 @@ describe("gitFlowService — live branch invariants", () => {
         else callback(Object.assign(new Error("exit 1"), { stdout: "", stderr: "Authentication failed." }));
       });
       await expect(gitFlowService.createPr({ workspaceId: "ws-1", title: "Media", attachmentIds: [uploadId] })).rejects.toThrow("Authentication failed");
-      expect(logWorkspaceActivity).not.toHaveBeenCalled();
     });
   });
 
   describe("pull", () => {
-    const activityMock = vi.mocked(logWorkspaceActivity);
     const workspaceServiceMock = vi.mocked(workspaceService);
 
-    it("re-anchors the diff and logs the pull when commits arrive", async () => {
+    it("re-anchors the diff when commits arrive", async () => {
       gitMock.pullFastForward.mockResolvedValue({
         received: 2,
         head: "sha-new",
@@ -365,13 +425,6 @@ describe("gitFlowService — live branch invariants", () => {
       // HEAD moved: left alone, the recorded diff would show the pulled
       // commits as local work.
       expect(workspaceServiceMock.resyncDiff).toHaveBeenCalledWith("ws-1");
-      expect(activityMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          workspaceId: "ws-1",
-          type: "pull",
-          title: "You pulled 2 commits",
-        }),
-      );
     });
 
     it("touches nothing when the branch was already up to date", async () => {
@@ -384,7 +437,6 @@ describe("gitFlowService — live branch invariants", () => {
 
       expect(result).toEqual({ branch: "feature/live", received: 0 });
       expect(workspaceServiceMock.resyncDiff).not.toHaveBeenCalled();
-      expect(activityMock).not.toHaveBeenCalled();
     });
 
     it("refuses to pull onto a detached HEAD", async () => {

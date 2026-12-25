@@ -24,6 +24,7 @@ interface PulseWebhookReceipt {
   receivedAt: number;
   runId: string | null;
   error: string | null;
+  isTest?: boolean;
 }
 
 export type PulseWebhookDeliveryReceipt = PulseWebhookReceipt & { id: string };

@@ -2,15 +2,11 @@ import { assertOwnedRecord } from "../bridge";
 import { randomUUID } from "crypto";
 import { assertRecordAvailable, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { projectsRepo } from "./projects.repo";
-import { LINKABLE_KINDS, normalizeRemoteOrigin } from "./projects.utils";
+import { normalizeRemoteOrigin } from "./projects.utils";
 import { workspaceService } from "../workspace";
 import { gitService } from "../git";
-import { getIssuesByResourceIds } from "../entities";
 import type {
-  AvailableResource,
   CreateProjectPayload,
-  ProjectResource,
-  ProjectResourceWithDetails,
   ProjectResponse,
   UpdateProjectPayload,
 } from "./projects.dto";
@@ -193,91 +189,5 @@ export const projectsService = {
       throw new Error("Project not found");
     }
     return archived;
-  },
-
-  // ─────────────────────────────────────────────────────────────
-  // Project resources (formerly workspaceResources/)
-  // ─────────────────────────────────────────────────────────────
-  async listResources(
-    projectId: string,
-  ): Promise<{ resources: ProjectResourceWithDetails[] }> {
-    if (!projectId) {
-      throw new Error("projectId is required");
-    }
-    const resources = await projectsRepo.listResourcesByProject(projectId);
-    return { resources };
-  },
-
-  async listAvailableResources(
-    projectId: string,
-  ): Promise<{ resources: AvailableResource[] }> {
-    if (!projectId) {
-      throw new Error("projectId is required");
-    }
-    const resources = await projectsRepo.listAvailableResources(
-      projectId,
-      LINKABLE_KINDS,
-    );
-    return { resources };
-  },
-
-  async addResource(
-    projectId: string,
-    resourceId: string,
-  ): Promise<{ resource: ProjectResource }> {
-    assertOwnedRecord("projects", projectId);
-    if (!projectId || !resourceId) {
-      throw new Error("projectId and resourceId are required");
-    }
-
-    const linked = await projectsRepo.isResourceLinked(projectId, resourceId);
-    if (linked) {
-      throw new Error("Resource is already linked to this project");
-    }
-
-    const id = randomUUID();
-    const resource = await projectsRepo.addResource(id, projectId, resourceId);
-    return { resource };
-  },
-
-  async removeResource(projectId: string, resourceId: string): Promise<void> {
-    assertOwnedRecord("projects", projectId);
-    if (!projectId || !resourceId) {
-      throw new Error("projectId and resourceId are required");
-    }
-    await projectsRepo.removeResource(projectId, resourceId);
-  },
-
-  // Cross-aggregate query: stitch projects ⨯ entities at the service layer.
-  // The repo never touches the entities/issues schema — callers cross the
-  // seam via `getIssuesByResourceIds` on the entities barrel.
-  async listIssues(projectId: string): Promise<{ issues: unknown[] }> {
-    if (!projectId) {
-      throw new Error("projectId is required");
-    }
-    const resourceIds = await projectsRepo.listLinkedResourceIds(projectId);
-    if (resourceIds.length === 0) {
-      return { issues: [] };
-    }
-    const rows = await getIssuesByResourceIds(resourceIds);
-    const serialized = rows.map((item) => ({
-      issue: item.issue,
-      entity: {
-        ...item.entity,
-        occurredAt:
-          item.entity.occurredAt instanceof Date
-            ? item.entity.occurredAt.toISOString()
-            : item.entity.occurredAt,
-        createdAt:
-          item.entity.createdAt instanceof Date
-            ? item.entity.createdAt.toISOString()
-            : item.entity.createdAt,
-        updatedAt:
-          item.entity.updatedAt instanceof Date
-            ? item.entity.updatedAt.toISOString()
-            : item.entity.updatedAt,
-      },
-    }));
-    return { issues: serialized };
   },
 };

@@ -38,6 +38,7 @@ const OVERRIDES = {
   copilot: { source: { component: "CopilotStatic", fromSpace: false }, fillRule: "evenodd" },
   cursor: { viewBox: "0 0 24 24", pathLimit: 1, fillRule: "evenodd" },
   opencode: { viewBox: "0 0 300 300", pathTransform: "translate(30, 0)" },
+  pi: { preserveFill: true },
 };
 
 const read = (file) => readFileSync(file, "utf8");
@@ -101,8 +102,11 @@ function extractPaths(src, name) {
     const d = attr(attrs, "d");
     if (!d) throw new Error(`${name}: <path> without d`);
     const fill = attr(attrs, "fill") ?? style.fill;
-    if (fill && fill !== "currentColor") console.warn(`  ${name}: path fill "${fill}" will be tinted`);
     const p = { d: d.replace(/\s+/g, " ").trim() };
+    if (fill && fill !== "currentColor") {
+      if (OVERRIDES[name]?.preserveFill) p.fill = fill;
+      else console.warn(`  ${name}: path fill "${fill}" will be tinted`);
+    }
     const fillRule = attr(attrs, "fillRule") ?? style.fillRule;
     const clipRule = attr(attrs, "clipRule") ?? style.clipRule;
     if (fillRule) p.fillRule = fillRule;
@@ -150,6 +154,7 @@ function shapeSource(shape) {
   ];
   for (const p of shape.paths) {
     const fields = [`d: ${JSON.stringify(p.d)}`];
+    if (p.fill) fields.push(`fill: ${JSON.stringify(p.fill)}`);
     if (p.fillRule) fields.push(`fillRule: ${JSON.stringify(p.fillRule)}`);
     if (p.clipRule) fields.push(`clipRule: ${JSON.stringify(p.clipRule)}`);
     if (p.opacity !== undefined) fields.push(`opacity: ${JSON.stringify(p.opacity)}`);

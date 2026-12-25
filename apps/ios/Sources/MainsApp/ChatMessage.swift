@@ -1,8 +1,21 @@
 import SwiftUI
 
+struct OpenMateAssignmentAction {
+    let session: BackendSession
+    let runID: String
+    @Binding var task: MateAssignmentLink?
+    @Binding var profile: MateInfoProfile?
+
+    @MainActor func callAsFunction(_ link: MateAssignmentLink) {
+        guard link.runID == runID, session.viewingRunID == runID, session.isConnected,
+              task == nil, profile == nil else { return }
+        task = link
+    }
+}
+
 extension EnvironmentValues {
     @Entry var mateChatTint: Color? = nil
-    @Entry var openMateAssignment: ((MateAssignmentLink) -> Void)? = nil
+    @Entry var openMateAssignment: OpenMateAssignmentAction? = nil
     @Entry var solidChatNotices = false
 }
 
@@ -32,10 +45,13 @@ struct ChatMessage: View {
         VStack(alignment: row.kind == .prompt ? .trailing : .leading, spacing: row.kind == .response ? 4 : 10) {
             switch row.kind {
             case .prompt:
+                if let provider = row.promptProvider, let from = provider.handoffFrom {
+                    ContextHandoffNotice(from: from, to: provider.current)
+                }
                 if !row.pendingAttachments.isEmpty { PendingPromptAttachments(attachments: row.pendingAttachments) }
                 else if !row.media.isEmpty { ChatMediaGallery(session: session, media: row.media, prompt: true) }
                 if !row.text.isEmpty {
-                    PromptBubble(text: row.text, skills: row.contextSkills, fill: Provider.accent(providerID),
+                    PromptBubble(text: row.text, skills: row.contextSkills, fill: Provider.accent(row.promptProvider?.current.providerID ?? providerID),
                                  isHandoffDestination: row.id == promptHandoffRowID)
                         .accessibilityIdentifier(row.id)
                 }
@@ -75,6 +91,23 @@ struct ChatMessage: View {
                         }
                         .accessibilityIdentifier(row.live ? "liveMessage" : row.id)
                 }
+            case .contextCompacted:
+                TranscriptSeparator {
+                    HStack(spacing: 6) {
+                        RegistryIcon(token: "icon:compact", size: 16)
+                        Text(row.text)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("contextCompacted")
+            case .compactionActivity:
+                HStack(spacing: 8) {
+                    RegistryIcon(token: "icon:compact", size: 16)
+                    Text(row.text).modifier(ActivityShimmer(animated: row.live))
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("contextCompactionActivity")
             case .notice:
                 Label(row.text, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
             case .browserActivity:
@@ -97,9 +130,11 @@ struct ChatMessage: View {
         }
         .frame(maxWidth: .infinity, alignment: row.kind == .prompt ? .trailing : .leading)
         .contextMenu {
-            Button(row.live ? "Copy current text" : isPreview ? "Copy message preview" : "Copy message", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = fullText ?? row.text
-                actionToast?.show(isPreview && !row.live ? "Message preview copied" : "Message copied")
+            if !row.isCompaction {
+                Button(row.live ? "Copy current text" : isPreview ? "Copy message preview" : "Copy message", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = fullText ?? row.text
+                    actionToast?.show(isPreview && !row.live ? "Message preview copied" : "Message copied")
+                }
             }
         }
     }
@@ -273,6 +308,67 @@ struct ArchivedMateBadge: View {
     }
 }
 
+private struct TranscriptSeparator<Content: View>: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 8) {
+            rule
+            content().layoutPriority(1)
+            rule
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity).padding(.vertical, 5)
+    }
+
+    private var rule: some View {
+        Color.clear.frame(minWidth: 8, maxWidth: .infinity).frame(height: 1)
+            .overlay {
+                GeometryReader { geometry in
+                    Path { path in
+                        path.move(to: .zero)
+                        path.addLine(to: CGPoint(x: geometry.size.width, y: 0))
+                    }.stroke(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+            }
+    }
+}
+
+private struct ContextHandoffNotice: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let from: PromptProvider.Endpoint
+    let to: PromptProvider.Endpoint
+
+    var body: some View {
+        TranscriptSeparator {
+            ViewThatFits(in: .horizontal) {
+                endpoints(showModels: true, showTitle: true).fixedSize()
+                endpoints(showModels: false, showTitle: true).fixedSize()
+                endpoints(showModels: false, showTitle: false).fixedSize()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Context handoff from \(Provider.name(from.providerID)) \(from.label) to \(Provider.name(to.providerID)) \(to.label)")
+    }
+
+    private func endpoints(showModels: Bool, showTitle: Bool) -> some View {
+        HStack(spacing: 5) {
+            if showModels || !showTitle { RegistryIcon(token: "icon:handoff", size: 14) }
+            if showTitle { Text("Handoff") }
+            ProviderMark(id: from.providerID, size: 15)
+            if showModels { Text(from.label) }
+            Image(systemName: "arrow.right").font(.caption2)
+            ProviderMark(id: to.providerID, size: 15)
+            if showModels { Text(to.label) }
+        }
+    }
+}
+
 struct PromptBubble: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
@@ -282,20 +378,18 @@ struct PromptBubble: View {
     let fill: Color
     var isHandoffDestination = false
     @Environment(\.mateChatTint) private var mateTint
-    @Environment(\.colorScheme) private var colorScheme
+    static let ink: Color = .white
     static let horizontalPadding: CGFloat = 16
     static let verticalPadding: CGFloat = 12
     static let cornerRadius: CGFloat = 22
 
     var body: some View {
-        let dark = colorScheme == .dark
-        let ink = mateTint?.mix(with: dark ? .white : .black, by: dark ? 0.12 : 0.60, in: .device) ?? .white
-        let surface = mateTint?.mix(with: dark ? .black : .white, by: dark ? 0.78 : 0.84, in: .device) ?? fill
-        Self.label(text: text, skills: skills, ink: ink).textSelection(.enabled)
+        let surface = mateTint ?? fill
+        Self.label(text: text, skills: skills, ink: Self.ink).textSelection(.enabled)
             .background(surface, in: .rect(cornerRadius: Self.cornerRadius))
             .opacity(isHandoffDestination ? 0 : 1)
             .anchorPreference(key: PromptHandoffDestinationKey.self, value: .bounds) { bounds in
-                isHandoffDestination ? PromptHandoffDestination(bounds: bounds, text: text, skills: skills, ink: ink, fill: surface) : nil
+                isHandoffDestination ? PromptHandoffDestination(bounds: bounds, text: text, skills: skills, fill: surface) : nil
             }
             .padding(.leading, 56)
     }
@@ -342,7 +436,6 @@ private struct PromptHandoffDestination {
     let bounds: Anchor<CGRect>
     let text: String
     let skills: [ContextSkill]
-    let ink: Color
     let fill: Color
 }
 
@@ -403,7 +496,7 @@ private struct PromptHandoffFlight: View {
                                    width: from.width + (to.width - from.width) * progress,
                                    height: from.height + (to.height - from.height) * progress)
                 PromptBubble.label(text: destination.text, skills: destination.skills,
-                                   ink: Color.primary.mix(with: destination.ink, by: fill, in: .device))
+                                   ink: Color.primary.mix(with: PromptBubble.ink, by: fill, in: .device))
                     .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                     .clipped()
                     .background(destination.fill.opacity(fill), in: .rect(cornerRadius: PromptBubble.cornerRadius))

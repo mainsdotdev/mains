@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { ChatSection, ChatSectionChatsQuery } from "@mains/contracts/chat-sections";
-import { Button, DropdownMenu, DropdownMenuItem, Text } from "@/components/ui";
+import { ActionDropdown, Button, Text } from "@/components/ui";
 import { Edit, Option, Trash } from "@/components/ui/icons";
 import { useListChatSectionChatsInfiniteQuery, type RecentRun } from "@/lib/redux/api";
 import { SIDEBAR_PROJECT_ITEMS_CLASS } from "@/lib/sidebar-layout";
@@ -19,7 +19,7 @@ export function DeveloperChatSection({ section, query, recentById, workspaceIds,
   const nameMatchesSearch = !!query.search && section.name.toLocaleLowerCase().includes(query.search);
   const { currentData, isFetching, isError, hasNextPage, fetchNextPage, refetch } =
     useListChatSectionChatsInfiniteQuery(nameMatchesSearch
-      ? { accountId: query.accountId, providerId: query.providerId, sectionId: section.id }
+      ? { accountId: query.accountId, sectionId: section.id }
       : { ...query, sectionId: section.id }, { refetchOnMountOrArgChange: true });
   const chats = new Map<string, RecentRun>();
   for (const page of currentData?.pages ?? []) {
@@ -56,14 +56,10 @@ export function DeveloperChatSection({ section, query, recentById, workspaceIds,
         </Button>}
       </div>
     </SidebarGroupSection>
-    <DropdownMenu isOpen={menuPosition !== null} aria-label="Section actions" position={menuPosition ?? { x: 0, y: 0 }}
-      origin="top-left" onClose={() => setMenuPosition(null)}>
-      <DropdownMenuItem onClick={() => { setMenuPosition(null); onRename(); }}>
-        <Edit className="size-3.5" /><span>Rename section</span>
-      </DropdownMenuItem>
-      <DropdownMenuItem variant="danger" onClick={() => { setMenuPosition(null); onDelete(); }}>
-        <Trash className="size-3.5" /><span>Delete section</span>
-      </DropdownMenuItem>
-    </DropdownMenu>
+    {menuPosition && <ActionDropdown label="Section actions" position={menuPosition}
+      origin="top-left" aboveBrowser onClose={() => setMenuPosition(null)} items={[
+        { label: "Rename section", symbol: "pencil", icon: <Edit className="size-3.5" />, onSelect: onRename },
+        { label: "Delete section", symbol: "trash", icon: <Trash className="size-3.5" />, danger: true, onSelect: onDelete },
+      ]} />}
   </>;
 }

@@ -129,6 +129,12 @@ at a time; an ownership lock rejects concurrent access before SQLite opens.`);
 }
 
 async function runServeCommand(argv: string[]): Promise<void> {
+  // Loading the native SQLite binding can crash Node before it can throw.
+  if (Number(process.versions.napi ?? 0) < 10) {
+    throw new Error(
+      `Mains Server requires Node-API 10 for SQLite. Found Node.js ${process.version}. Use Node.js 22.14+ on the 22.x line or a newer LTS release.`,
+    );
+  }
   const options = parseServerCliOptions(argv);
   const { rotateToken, publicUrls, printPairing, ...serverOptions } = options;
   const packageRoot = findPackageRoot(__dirname);

@@ -78,12 +78,12 @@ describe("new conversation context selector", () => {
   it("shows project and branch on each row and selects the exact workspace", async () => {
     data.mode = "developer";
     const { user, trigger, onChange } = setup(undefined, data.workspaces[1]);
-    expect(trigger.textContent).toBe("mains / feature/new");
+    expect(trigger.textContent).toBe("mains/feature/new");
     await user.click(trigger);
-    expect(screen.getByRole("menuitemradio", { name: "mains / feature/new" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("menuitemradio", { name: "mains/feature/new" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByText("Archived")).toBeNull();
     expect((screen.getByRole("menuitemradio", { name: "missing" }) as HTMLButtonElement).disabled).toBe(true);
-    const choices = screen.getAllByRole("menuitemradio", { name: / \/ main$/ });
+    const choices = screen.getAllByRole("menuitemradio", { name: /\/main$/ });
     expect(choices).toHaveLength(2);
     await user.click(choices[1]);
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ workspaceId: "ws-3" });

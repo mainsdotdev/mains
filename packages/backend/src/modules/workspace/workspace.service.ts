@@ -15,7 +15,6 @@ import { withWorkspaceIntake, cancelWorkspaceClone } from "./workspace-intake-li
 import { projectsRepo } from "../projects/projects.repo";
 import { normalizeRemoteOrigin } from "../projects/projects.utils";
 import { gitService, type DiffSnapshot } from "../git";
-import { runTurnActivityService } from "../runs/run-turn-activity";
 import { appSettingsService } from "../appSettings/appSettings.service";
 import type { CreateProjectPayload, ProjectResponse } from "../projects/projects.dto";
 import type {
@@ -29,17 +28,9 @@ import type {
   WorkspaceGitState,
   WorkspaceStatus,
   ScriptCompleteEvent,
-  ActivityResponse,
-  CreateActivityPayload,
   WorkspaceDiffResponse,
   WorkspaceDiffSummaryResponse,
   CreateDiffPayload,
-  ReviewResponse,
-  CreateReviewPayload,
-  UpdateReviewPayload,
-  ReviewFindingResponse,
-  CreateReviewFindingPayload,
-  UpdateReviewFindingPayload,
 } from "./workspace.dto";
 
 const mobileWorkspaceAction = z.discriminatedUnion("action", [
@@ -145,26 +136,6 @@ function emitScriptComplete(event: ScriptCompleteEvent): void {
 // ─────────────────────────────────────────────────────────────
 // Cross-module writer surface
 // ─────────────────────────────────────────────────────────────
-
-/**
- * Fire-and-forget activity logger for cross-module writers (drivers,
- * run-session, guards, mains-tools). Never blocks or throws.
- */
-export function logWorkspaceActivity(payload: CreateActivityPayload): void {
-  workspaceService.createActivity(payload).catch((err) => {
-    console.error("[WorkspaceService] logWorkspaceActivity failed:", err);
-  });
-}
-
-/**
- * Notifies renderers that findings have changed for a workspace so RTK Query
- * caches (ReviewFindings, WorkspaceActivity) can invalidate. Safe to call from
- * any main-process context that mutates findings outside the IPC mutation path.
- */
-export function emitFindingsChanged(workspaceId: string | undefined): void {
-  if (!workspaceId) return;
-  emit(CHANNELS.workspace.findingsChanged, { workspaceId });
-}
 
 /**
  * Make `snapshot` the workspace's current diff row — the single writer for
@@ -643,11 +614,6 @@ export const workspaceService = {
     for (const workspaceId of gitStateWatchers.keys()) {
       removeGitStateWatcher(workspaceId);
     }
-  },
-
-  async deleteReviewsByWorkspace(workspaceId: string): Promise<void> {
-    assertOwnedRecord("workspaces", workspaceId);
-    await workspaceRepo.deleteReviewsByWorkspace(workspaceId);
   },
 
   async create(
@@ -1213,88 +1179,6 @@ export const workspaceService = {
   },
 
   // ─────────────────────────────────────────────────────────────
-  // ── Activity ──
-  // ─────────────────────────────────────────────────────────────
-
-  async listActivity(
-    workspaceId: string,
-    limit?: number,
-  ): Promise<ActivityResponse[]> {
-    const count = limit ?? 50;
-    if (count <= 0) return [];
-
-    // Keep the existing timeline events, but project file edits from the same
-    // run_turn_changes rows that power the transcript cards. Older run-end diff
-    // events remain visible only when that run has no turn-change records.
-    const turnChanges = await runTurnActivityService.listByWorkspace(workspaceId, count);
-    const oldestTurnAt = turnChanges.length === count
-      ? Math.min(...turnChanges.map((change) => change.createdAt.getTime()))
-      : null;
-    const activityRows: ActivityResponse[] = [];
-    let offset = 0;
-    while (activityRows.length < count) {
-      const page = await workspaceRepo.findActivityByWorkspace(workspaceId, count, offset);
-      if (page.length === 0) break;
-      const legacyRunIds = page
-        .filter((activity) => activity.type === "diff" && activity.refId)
-        .map((activity) => activity.refId!);
-      const superseded = await runTurnActivityService.runsWithChanges(legacyRunIds);
-      activityRows.push(
-        ...page.filter(
-          (activity) =>
-            activity.type !== "diff" || !activity.refId || !superseded.has(activity.refId),
-        ),
-      );
-      offset += page.length;
-      if (page.length < count) break;
-      // Once we have a full page of newer turn entries, older activity rows
-      // cannot enter the requested window.
-      if (oldestTurnAt !== null && page[page.length - 1].createdAt.getTime() < oldestTurnAt) break;
-    }
-
-    const fileActivities: ActivityResponse[] = turnChanges.map((change) => {
-      const fileNames = change.files.map((file) => file.path);
-      const fileCount = fileNames.length;
-      return {
-        id: `turn-change:${change.id}`,
-        workspaceId,
-        type: "diff",
-        title: `${fileCount} file${fileCount === 1 ? "" : "s"} changed`,
-        summary: fileNames.join("\n"),
-        metadata: {
-          files: fileCount,
-          fileNames,
-          turnId: change.turnId,
-          undoneAt: change.undoneAt?.getTime() ?? null,
-        },
-        refId: change.runId,
-        createdAt: change.createdAt,
-      };
-    });
-
-    return [...activityRows, ...fileActivities]
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
-      .slice(0, count);
-  },
-
-  async createActivity(payload: CreateActivityPayload): Promise<string> {
-    assertOwnedRecord("workspaces", payload.workspaceId);
-    return workspaceRepo.insertActivity(payload);
-  },
-
-  async createManyActivity(
-    payloads: CreateActivityPayload[],
-  ): Promise<string[]> {
-    for (const payload of payloads) assertOwnedRecord("workspaces", payload.workspaceId);
-    return workspaceRepo.insertManyActivity(payloads);
-  },
-
-  async deleteActivity(id: string): Promise<void> {
-    assertOwnedRecord("workspace_activity", id);
-    await workspaceRepo.deleteActivity(id);
-  },
-
-  // ─────────────────────────────────────────────────────────────
   // ── Diffs ──
   // ─────────────────────────────────────────────────────────────
 
@@ -1369,120 +1253,5 @@ export const workspaceService = {
       }, workspace.rootPath);
       return workspaceRepo.findLatestDiffSummaryByWorkspace(workspaceId);
     });
-  },
-
-  // ─────────────────────────────────────────────────────────────
-  // ── Reviews ──
-  // ─────────────────────────────────────────────────────────────
-
-  async listReviews(
-    workspaceId: string,
-    limit?: number,
-  ): Promise<ReviewResponse[]> {
-    return workspaceRepo.findReviewsByWorkspace(workspaceId, limit);
-  },
-
-  async getReview(id: string): Promise<ReviewResponse | null> {
-    return workspaceRepo.findReviewById(id);
-  },
-
-  async createReview(payload: CreateReviewPayload): Promise<string> {
-    if (payload.workspaceId) assertOwnedRecord("workspaces", payload.workspaceId);
-    if (payload.runId) assertOwnedRecord("runs", payload.runId);
-    return workspaceRepo.insertReview(payload);
-  },
-
-  async updateReview(
-    id: string,
-    payload: UpdateReviewPayload,
-  ): Promise<ReviewResponse> {
-    assertOwnedRecord("reviews", id);
-    const updated = await workspaceRepo.updateReview(id, payload);
-    if (!updated) throw new Error("Review not found");
-    return updated;
-  },
-
-  async deleteReview(id: string): Promise<void> {
-    assertOwnedRecord("reviews", id);
-    await workspaceRepo.deleteReview(id);
-  },
-
-  // ─────────────────────────────────────────────────────────────
-  // ── Findings ──
-  // ─────────────────────────────────────────────────────────────
-
-  async listFindings(
-    reviewId: string,
-    limit?: number,
-  ): Promise<ReviewFindingResponse[]> {
-    return workspaceRepo.findFindingsByReview(reviewId, limit);
-  },
-
-  /**
-   * Returns findings for a workspace, deduped per file to only the most
-   * recent review's findings. Filtering happens in JS for simplicity; revisit
-   * if data volume grows.
-   */
-  async listFindingsByWorkspace(
-    workspaceId: string,
-  ): Promise<ReviewFindingResponse[]> {
-    const allFindings =
-    await workspaceRepo.findFindingsByWorkspace(workspaceId);
-
-    const latestReviewByFile = new Map<string, string>();
-    const latestTimeByFile = new Map<string, number>();
-
-    for (const f of allFindings) {
-      const ts =
-        (f.reviewCreatedAt as unknown) instanceof Date
-          ? f.reviewCreatedAt.getTime()
-          : Number(f.reviewCreatedAt) * 1000;
-      const existing = latestTimeByFile.get(f.file);
-      if (existing === undefined || ts > existing) {
-        latestTimeByFile.set(f.file, ts);
-        latestReviewByFile.set(f.file, f.reviewId);
-      }
-    }
-
-    return allFindings
-      .filter((f) => latestReviewByFile.get(f.file) === f.reviewId)
-      .map(({ reviewCreatedAt: _omit, ...rest }) => rest);
-  },
-
-  async getFinding(id: string): Promise<ReviewFindingResponse | null> {
-    return workspaceRepo.findFindingById(id);
-  },
-
-  async createFinding(payload: CreateReviewFindingPayload): Promise<string> {
-    assertOwnedRecord("reviews", payload.reviewId);
-    return workspaceRepo.insertFinding(payload);
-  },
-
-  async createManyFindings(
-    payloads: CreateReviewFindingPayload[],
-  ): Promise<string[]> {
-    for (const payload of payloads) assertOwnedRecord("reviews", payload.reviewId);
-    return workspaceRepo.insertManyFindings(payloads);
-  },
-
-  async updateFinding(
-    id: string,
-    payload: UpdateReviewFindingPayload,
-  ): Promise<ReviewFindingResponse> {
-    assertOwnedRecord("review_findings", id);
-    const updated = await workspaceRepo.updateFinding(id, payload);
-    if (!updated) throw new Error("Review finding not found");
-    return updated;
-  },
-
-  async deleteFinding(id: string): Promise<void> {
-    assertOwnedRecord("review_findings", id);
-    await workspaceRepo.deleteFinding(id);
-  },
-
-  /** Drop every finding of a workspace (committed code is accepted). */
-  async deleteFindingsByWorkspace(workspaceId: string): Promise<void> {
-    assertOwnedRecord("workspaces", workspaceId);
-    await workspaceRepo.deleteFindingsByWorkspace(workspaceId);
   },
 };

@@ -76,6 +76,17 @@ it("keeps one terminal notification when a duplicate push arrives during error d
   } finally { h.dispose(); }
 });
 
+it("finalizes a canceled run without showing a toast", async () => {
+  const canceled: Run = { id: "run", status: "canceled", goal: "Work", providerId: "codex" };
+  const h = syncView(vi.fn().mockResolvedValue(ok(canceled)));
+  try {
+    await act(async () => { h.emit("canceled"); });
+    expect(h.onRunUpdated).toHaveBeenCalledExactlyOnceWith(canceled);
+    expect(h.cache.isFinalized(canceled.id)).toBe(true);
+    expect(toast.error).not.toHaveBeenCalled();
+  } finally { h.dispose(); }
+});
+
 it("retires a late error diagnosis when a new execution has already failed", async () => {
   let finish!: (value: ReturnType<typeof ok>) => void;
   const history = new Promise<ReturnType<typeof ok>>((resolve) => { finish = resolve; });
@@ -301,6 +312,7 @@ describe("workspace diff updates after turn undo", () => {
           return ok(summary);
         }
         if (channel === CHANNELS.workspace.getLatestDiff) return ok(diff());
+        if (channel === CHANNELS.gitFlow.getGitHubCliStatus) return ok({ status: "ready", login: "octocat" });
         if (channel === CHANNELS.gitFlow.getStatus) return ok({
           branch: "feature",
           hasUpstream: true,

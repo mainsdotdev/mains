@@ -6,6 +6,7 @@ import Animated, { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, 
 
 import { Card, Row, Toggle, ThemedText } from "@/components/ui";
 import {
+  effortChoiceLabel,
   effortControlFor,
   effortStopIndex,
   formatEffortLevel,
@@ -282,7 +283,7 @@ function ControlBody({
           <Row
             first
             title="Effort"
-            value={formatEffortLevel(effortLevel)}
+            value={effortChoiceLabel(control, effortLevel) ?? undefined}
             chevron={open ? "chevron.down" : "chevron.right"}
             disabled={disabled}
             onPress={onToggleOpen}

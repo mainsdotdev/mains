@@ -89,7 +89,7 @@ public struct TranscriptSection: Identifiable, Equatable, Sendable {
             turn = []
         }
         for row in rows {
-            if row.kind == .prompt {
+            if row.isSectionBoundary {
                 flush(); result.append(Self(id: row.id, rows: [row], previous: [], breakout: [], last: [row]))
             } else { turn.append(row) }
         }

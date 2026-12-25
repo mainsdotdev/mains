@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { OperationsError, sha256, sameTarget, type BackupFile, type OperationsTarget } from "./operations-lib";
-import type { HubSnapshot, HubPage } from "../src/hub-backup";
+import { createHubBackup, type HubSnapshot } from "../src/hub-backup";
+import type { HubExport, HubPoint } from "./hub-export";
 import { backupPublicKey, backupRoot, isBackupEnvelope, seal, unseal } from "./backup-encryption";
 export { backupKeyPair, backupPublicKey, backupRoot, seal, unseal } from "./backup-encryption";
 
 const day = 86_400_000;
-const accountRetryDelays = [15_000, 45_000];
 const r2RetryDelays = [500, 1_500];
 export const RETENTION_DAYS = 35;
 export interface SealedFile extends BackupFile { key: string }
@@ -46,15 +46,16 @@ export function backupErrorDetails(error: unknown): { reason: string; retryable:
   return { reason: "unexpected error", retryable: false };
 }
 
-// A failed mutation may already have reached R2. Repeat only reads.
-export async function r2Request<T>(operation: string, request: () => Promise<T>, readOnly = false): Promise<T> {
+// A failed mutation may already have reached R2. Repeat only reads and deletes
+// of unreferenced keys, where a second delivery changes nothing.
+export async function r2Request<T>(operation: string, request: () => Promise<T>, repeatable = false): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try { return await request(); }
     catch (error) {
       if (error instanceof OperationsError) throw error;
       const { reason, retryable } = backupErrorDetails(error);
       const delay = r2RetryDelays[attempt];
-      if (!readOnly || !retryable || delay === undefined) throw new OperationsError(`${operation} failed (${reason}, attempts=${attempt + 1})`);
+      if (!repeatable || !retryable || delay === undefined) throw new OperationsError(`${operation} failed (${reason}, attempts=${attempt + 1})`);
       console.warn(`${operation} failed (${reason}). Retrying in ${delay}ms.`);
       await wait(delay);
     }
@@ -148,65 +149,45 @@ export async function storeSealed(bucket: any, root: string, id: string, publicK
   return sealed;
 }
 
-async function hubBookmark(ops: any, accountId: string): Promise<string> {
-  const point = await ops.checkpoint(accountId);
-  if (typeof point?.bookmark !== "string" || !/^[A-Za-z0-9-]{1,128}$/.test(point.bookmark)) throw new OperationsError("Invalid Durable Object backup checkpoint");
-  return point.bookmark;
-}
-
-export async function captureAccount(ops: any, accountId: string, write: (path: string, bytes: string, table?: string) => Promise<void>, prefix: string,
-  waitBeforeRetry: (milliseconds: number) => Promise<void> = wait) {
-  // Cloudflare's durable commit bookmark survives a read-only hibernation;
-  // total_changes + the instance nonce deliberately do not. Local workerd has
-  // no PITR log and retains the stricter session-only fence. A failed native
-  // checkpoint must never silently downgrade to that local path.
-  const durable = typeof ops.checkpoint === "function";
-  let storageChanges = 0, sessionChanges = 0;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const previousStorageChanges = storageChanges;
-    const bookmark = durable ? await hubBookmark(ops, accountId) : undefined;
-    const snapshot: HubSnapshot = await ops.snapshotBegin(accountId), pages: { table: string; path: string }[] = [];
-    if (snapshot.version !== 1 || !Array.isArray(snapshot.tables) || snapshot.tables.length > 64) throw new OperationsError("Unsupported hub snapshot");
-    const schema = JSON.stringify([snapshot.tables, snapshot.schema]);
-    let changed = false, token = snapshot.token;
+/** Copy one committed state of the hub. Its bookmark is taken from the live
+ * object once; every row then comes from Cloudflare's export at that bookmark,
+ * so later writes belong to the next backup instead of invalidating this one. */
+export async function captureAccount(ops: any, exportHub: HubExport, accountId: string,
+  write: (path: string, bytes: string, table?: string) => Promise<void>, prefix: string, workspace: string) {
+  const point: HubPoint = await ops.checkpoint(accountId);
+  if (typeof point?.bookmark !== "string" || !/^[A-Za-z0-9-]{1,128}$/.test(point.bookmark) || !/^[0-9a-f]{64}$/.test(point.objectId) ||
+    !Number.isFinite(Date.parse(point.capturedAt))) throw new OperationsError("Invalid Durable Object backup checkpoint");
+  const database = await exportHub(point, workspace);
+  try {
+    // The Worker's own exporter reads the file: same allowlist and same page
+    // bytes, so unchanged pages reuse the objects of older backups. The file
+    // exposes application KV as a `_cf_KV` table, which that allowlist refuses.
+    const exporter = createHubBackup({ kv: { list: () => new Map() }, sql: { exec: (query: string, ...values: (string | number)[]) => {
+      const rows = database.prepare(query).all(...values);
+      return { toArray: () => rows, one: () => rows[0], [Symbol.iterator]: () => rows.values() };
+    } } });
+    const snapshot: HubSnapshot = { ...exporter.begin(), capturedAt: point.capturedAt, sourceBookmark: point.bookmark }, pages: { table: string; path: string }[] = [];
     for (const table of snapshot.tables) {
-      let after = 0, resumes = 0;
-      for (;;) {
-        const page: HubPage = await ops.snapshotPage(accountId, token, table, after);
-        if (page.changed) {
-          if (!durable) { changed = true; sessionChanges++; break; }
-          if (await hubBookmark(ops, accountId) !== bookmark) { changed = true; storageChanges++; break; }
-          // Resume only the unread page. Bound restart loops that make no
-          // progress; successful pages reset the budget. The final bookmark
-          // check also catches writes racing this check and snapshotBegin.
-          if (++resumes > 3) { changed = true; sessionChanges++; break; }
-          const resumed: HubSnapshot = await ops.snapshotBegin(accountId);
-          if (resumed.version !== snapshot.version || JSON.stringify([resumed.tables, resumed.schema]) !== schema) throw new OperationsError("Hub schema changed during backup");
-          token = resumed.token;
-          continue;
-        }
-        resumes = 0;
-        if (!Array.isArray(page.rows) || (!page.done && (!Number.isSafeInteger(page.next) || page.next <= after))) throw new OperationsError("Invalid hub snapshot page");
-        const path = `${prefix}/${attempt}/${pages.length}.json`;
-        await write(path, JSON.stringify(page), table); pages.push({ table, path }); after = page.next;
+      for (let after = 0; ;) {
+        const page = exporter.page(snapshot.token, table, after);
+        if (page.changed || (!page.done && page.next <= after)) throw new OperationsError("Invalid hub snapshot page");
+        const path = `${prefix}/${pages.length}.json`;
+        await write(path, JSON.stringify(page), table); pages.push({ table, path });
         if (page.done) break;
+        after = page.next;
       }
-      if (changed) break;
     }
-    if (!changed) {
-      const valid = durable ? await hubBookmark(ops, accountId) === bookmark : await ops.snapshotValid(accountId, token);
-      if (valid) {
-        const path = `${prefix}/${attempt}/snapshot.json`;
-        await write(path, JSON.stringify({ ...snapshot, ...(bookmark ? { sourceBookmark: bookmark } : {}) }));
-        return { accountId, snapshot: path, pages };
-      }
-      if (durable) storageChanges++; else sessionChanges++;
-    }
-    // Give a burst of writes time to settle before reading a new bookmark.
-    const retryDelay = accountRetryDelays[attempt];
-    if (retryDelay !== undefined && storageChanges > previousStorageChanges) await waitBeforeRetry(retryDelay);
+    const path = `${prefix}/snapshot.json`;
+    await write(path, JSON.stringify(snapshot));
+    return { accountId, snapshot: path, pages };
+  } catch (error) {
+    // Exporter refusals name tables and counts only, never row contents.
+    if (error instanceof Error && error.message.startsWith("Unsupported backup")) throw new OperationsError(error.message);
+    throw error;
+  } finally {
+    database.close();
+    await rm(workspace, { recursive: true, force: true });
   }
-  throw new OperationsError(`Account invalidated during all three backup attempts (storage changes: ${storageChanges}; session churn: ${sessionChanges}); no completed backup was published. Retry when activity settles`);
 }
 
 /** Caller serializes runs per environment (the workflow has a concurrency
@@ -281,7 +262,7 @@ export async function pruneSnapshots(bucket: any, root: string, now = Date.now()
   for (const [operation, keys] of [["BACKUPS expired snapshot DELETE", expired], ["BACKUPS orphan DELETE", orphans]] as const) {
     for (let start = 0; start < keys.length; start += 1000) {
       guard?.();
-      await r2Request(operation, async () => bucket.delete(keys.slice(start, start + 1000)));
+      await r2Request(operation, async () => bucket.delete(keys.slice(start, start + 1000)), true);
     }
   }
   return { retainedSnapshots: keep.length, deletedObjects: orphans.length };

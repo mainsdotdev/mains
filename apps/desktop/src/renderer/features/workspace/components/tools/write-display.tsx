@@ -4,7 +4,7 @@ import { Write } from "@/components/ui/icons";
 import { normalizePatchForPatchDiff } from "../../lib/patch-utils";
 import { useOpenFileInEditor } from "../../hooks/use-open-file-in-editor";
 import { FileIconComponent } from "@/components/ui/icons";
-import { TOOL_ROW_TEXT, ToolCollapse, ToolDiffBody, ToolDiffStats, ToolHeader } from "./_shared";
+import { TOOL_ROW_TEXT, ToolCollapse, ToolDiffBody, ToolDiffStats, ToolHeader, ToolOutputBody } from "./_shared";
 
 export interface WriteParams {
   file_path?: string;
@@ -131,9 +131,11 @@ function countStructuredPatchChanges(hunks: StructuredHunk[]): {
 export function WriteDisplay({
   params,
   output,
+  canOverwrite = false,
 }: {
   params: WriteParams;
   output?: unknown;
+  canOverwrite?: boolean;
 }) {
   const [isExpanded, setIsExpanded] = useToolExpansion(false);
   const openFile = useOpenFileInEditor();
@@ -146,6 +148,7 @@ export function WriteDisplay({
   const filePath =
     params.file_path ?? params.path ?? parsedPatch?.outputFilePath ?? "";
   const content = params.content ?? params.file_text ?? extractDetailedContent(output) ?? "";
+  const showContent = canOverwrite && !parsedPatch && !!content;
   const fileName = filePath.split("/").pop() || filePath || "file";
   const fileExt = (() => {
     const dotIdx = fileName.lastIndexOf(".");
@@ -170,7 +173,7 @@ export function WriteDisplay({
         hasDiff: true,
       };
     }
-    if (!content) {
+    if (!content || showContent) {
       return {
         unifiedDiff: "",
         added: 0,
@@ -196,14 +199,14 @@ export function WriteDisplay({
       removed: 0,
       hasDiff: true,
     };
-  }, [parsedPatch, content, fileName, filePath]);
+  }, [parsedPatch, content, showContent, fileName, filePath]);
 
   return (
     <div>
       <ToolHeader
         icon={<Write className="size-4" />}
         verb="Wrote"
-        hasDetails={hasDiff}
+        hasDetails={hasDiff || showContent}
         isExpanded={isExpanded}
         onToggle={() => setIsExpanded((v) => !v)}
         afterChevron={<ToolDiffStats added={added} removed={removed} />}
@@ -229,12 +232,13 @@ export function WriteDisplay({
         </span>
       </ToolHeader>
 
-      {unifiedDiff && (
+      {(unifiedDiff || showContent) && (
         <ToolCollapse
           isExpanded={isExpanded}
           className="rounded-md border border-primary-200/50 dark:border-primary-700/30"
         >
-          <ToolDiffBody patch={unifiedDiff} />
+          {showContent ? <ToolOutputBody className="whitespace-pre-wrap font-mono">{content}</ToolOutputBody>
+            : <ToolDiffBody patch={unifiedDiff} />}
         </ToolCollapse>
       )}
     </div>

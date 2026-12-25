@@ -5,10 +5,17 @@ import { Github, Refresh } from "@/components/ui/icons";
 const LOGIN_COMMAND = "gh auth login";
 
 const HEADINGS = {
-  ready: "GitHub CLI is ready",
-  missing: "GitHub CLI not found",
-  "signed-out": "Sign in to GitHub CLI",
-  unavailable: "Couldn’t verify GitHub CLI",
+  checking: "Checking connection…",
+  ready: "Connected",
+  missing: "Installation required",
+  "signed-out": "Sign in to GitHub",
+  unavailable: "Couldn’t verify the connection",
+};
+
+const INSTRUCTIONS = {
+  missing: "Install the CLI, then run this command in your terminal.",
+  "signed-out": "Run this command in your terminal, then recheck here.",
+  unavailable: "Check your connection and run gh auth status in your terminal, then recheck here.",
 };
 
 export function GitHubCliStep({
@@ -20,48 +27,51 @@ export function GitHubCliStep({
   isChecking: boolean;
   onRecheck: () => void;
 }) {
-  const needsInstall = status?.status === "missing";
-  const needsLogin = needsInstall || status?.status === "signed-out";
+  const state = status?.status ?? "checking";
+  const needsInstall = state === "missing";
+  const needsLogin = needsInstall || state === "signed-out";
+  const instructions = state === "ready" || state === "checking" ? null : INSTRUCTIONS[state];
 
   return (
-    <section className="onboarding-install" aria-label="GitHub CLI setup">
-      <Github className="onboarding-install-icon" aria-hidden="true" />
-      <h2>{status ? HEADINGS[status.status] : "GitHub CLI"}</h2>
-      <p role="status">
-        {isChecking || !status
-          ? "Checking GitHub CLI…"
-          : status.status === "ready"
-            ? `Signed in as @${status.login}.`
-            : status.status === "missing"
-              ? "Install GitHub CLI, then run this command in your terminal."
-              : status.status === "signed-out"
-                ? "Run this command in your terminal, then recheck here."
-                : "Try again or run gh auth status in your terminal for details."}
-      </p>
-      {needsLogin && (
-        <div className="onboarding-command glass-outline">
-          <code>{LOGIN_COMMAND}</code>
-          <CopyButton variant="icon" tooltip="Copy sign-in command" text={LOGIN_COMMAND} />
+    <section className="onboarding-github" aria-label="GitHub connection">
+      <div className="onboarding-github-header">
+        <span className="onboarding-github-mark" aria-hidden="true">
+          <Github className="size-6" />
+        </span>
+        <div className="onboarding-github-status" role="status">
+          <h2>{HEADINGS[state]}</h2>
+          {status?.status === "ready" && <p>Signed in as @{status.login}.</p>}
         </div>
-      )}
-      <div className="onboarding-install-actions">
-        {needsInstall && (
-          <Button
-            variant="subtle"
-            className="onboarding-text-button"
-            onClick={() => void window.api.shell.openExternal("https://cli.github.com/")}
-          >
-            Install GitHub CLI
-          </Button>
-        )}
         <Button
-          className="onboarding-recheck ml-auto"
+          variant="secondary"
+          className="onboarding-recheck"
+          aria-label="Recheck"
           onClick={onRecheck}
-          isLoading={isChecking || !status}
+          isLoading={isChecking || state === "checking"}
         >
           <Refresh className="size-3.5" /> Recheck
         </Button>
       </div>
+      {instructions && (
+        <div className="onboarding-github-setup">
+          <p>{instructions}</p>
+          {needsInstall && (
+            <Button
+              variant="secondary"
+              className="onboarding-github-install"
+              onClick={() => void window.api.shell.openExternal("https://cli.github.com/")}
+            >
+              Install CLI
+            </Button>
+          )}
+          {needsLogin && (
+            <div className="onboarding-command glass-outline">
+              <code>{LOGIN_COMMAND}</code>
+              <CopyButton variant="icon" tooltip="Copy command" text={LOGIN_COMMAND} />
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

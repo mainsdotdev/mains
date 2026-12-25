@@ -33,7 +33,6 @@ export type {
   WorkRunResult,
   WorkRunEventHandler,
   WorkRunAdapter,
-  CopilotAdapterConfig,
   ClaudeCodeAdapterConfig,
   SupportedWorkProvider,
 } from "./adapters";

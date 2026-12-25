@@ -49,6 +49,20 @@ describe("editor save view binding", () => {
     await act(async () => { await second.result.current.retry(); });
     expect(f.store.getState().workspace.selectedFileContent?.content).toBe("keep me");
   });
+
+  it("keeps the pane open when its pending edit cannot be saved", async () => {
+    const invoke = vi.fn().mockResolvedValueOnce({ success: false, error: "File changed on disk" })
+      .mockResolvedValue({ success: true, data: { size: 5, mtimeMs: 2 } });
+    const f = fixture("pane-close", invoke);
+    const hook = renderHook(() => useEditorSave(f.options), { wrapper: f.wrapper });
+    await act(async () => {
+      hook.result.current.edit("draft");
+      expect(await hook.result.current.prepareClose()).toBe(false);
+    });
+    expect(hook.result.current.draft).toBe("draft");
+    await act(async () => { await hook.result.current.overwrite(); });
+    expect(await hook.result.current.prepareClose()).toBe(true);
+  });
   it("permanently retires the old save view across an A to B to A transport switch", async () => {
     let finish!: (value: unknown) => void;
     const f = fixture("transport-retirement", vi.fn(() => new Promise((resolve) => { finish = resolve; })));

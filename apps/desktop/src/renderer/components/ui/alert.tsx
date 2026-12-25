@@ -20,6 +20,8 @@ export interface AlertProps {
   secondaryButtonText: string;
   onPrimary: () => void;
   onSecondary: () => void;
+  /** Escape and the backdrop. Defaults to `onSecondary`; set it when the second button is an action, not a cancel. */
+  onDismiss?: () => void;
   isPrimaryLoading?: boolean;
   primaryButtonVariant?: "primary" | "danger";
   returnFocusRef?: RefObject<HTMLElement | null>;
@@ -57,6 +59,7 @@ export default function Alert({
   secondaryButtonText,
   onPrimary,
   onSecondary,
+  onDismiss,
   isPrimaryLoading = false,
   primaryButtonVariant = "primary",
   returnFocusRef,
@@ -73,7 +76,7 @@ export default function Alert({
   const handleKeyDown = useDialogFocus({
     isOpen: visible,
     dialogRef,
-    onClose: onSecondary,
+    onClose: onDismiss ?? onSecondary,
     initialFocusRef:
       primaryButtonVariant === "danger"
         ? secondaryButtonRef
@@ -109,7 +112,7 @@ export default function Alert({
     <div
       className="fixed inset-0 z-(--z-modal-critical) flex items-center justify-center bg-primary-950/50 "
       role="presentation"
-      onClick={isPrimaryLoading ? undefined : onSecondary}
+      onClick={isPrimaryLoading ? undefined : onDismiss ?? onSecondary}
     >
       <div
         ref={dialogRef}
@@ -153,7 +156,7 @@ export default function Alert({
           >
             <span className="flex items-center justify-center gap-1">
               {secondaryButtonText}
-              <EscHint />
+              {!onDismiss && <EscHint />}
             </span>
           </Button>
         </div>

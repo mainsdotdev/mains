@@ -3,6 +3,7 @@ import { readCodexPermissions } from "./codex-permissions";
 import { listCodexHooks, setCodexHookEnabled } from "./codex-hooks";
 import { createCodexVoicePreferences } from "./codex-voice-preferences";
 import type { SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
+import { readSpendControlLimit, type RateLimitReadMode } from "@mains/contracts/provider-usage";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
@@ -32,9 +33,11 @@ import {
 } from "../adapter.shared";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { CodexAppServerResult } from "./codex-app-server-protocol/rpc";
+import type { McpServerOauthLoginCompletedNotification } from "./codex-app-server-protocol/generated/v2/McpServerOauthLoginCompletedNotification";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
-import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource } from "./codex-mcp-apps";
+import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource, type McpAppLaunchTarget } from "./codex-mcp-apps";
+import { createCodexMcpInventory, type McpInventoryFilter } from "./codex-mcp-inventory";
 import { connectedHomeCardTargets, isAtlassianHomeCardPlugin } from "./codex-home-cards";
 import { HOME_CARD_SUPPORTED_PLUGINS } from "@mains/contracts/mobile-home-cards";
 
@@ -64,14 +67,25 @@ interface RemotePluginReference {
   marketplaceName: string;
 }
 
+interface ConnectorOAuthAttempt {
+  server: CodexAppServer;
+  name: string;
+  response?: CodexAppServerResult<"mcpServer/oauth/login">;
+  early: Set<string | undefined>;
+}
+
 const PLUGIN_CATALOG_TTL_MS = 15 * 60 * 1000;
 const INSTALLED_PLUGINS_TTL_MS = 5 * 60 * 1000;
-// Cold discovery can wait for remote MCP servers to initialize.
-const MCP_DISCOVERY_TIMEOUT_MS = 60_000;
 
 function isUnsupportedRpc(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /method not found|unknown method|not supported|unsupported method|experimental api/i.test(message);
+}
+
+function rejectsRateLimitParams(error: unknown): boolean {
+  if (!(error instanceof Error) || !("code" in error)) return false;
+  return error.code === -32602 || (error.code === -32600 &&
+    /unknown (field|parameter).*excludeResetCreditDetails|invalid type: map, expected unit/i.test(error.message));
 }
 
 let appDirectoryMemo: {
@@ -83,15 +97,13 @@ let appDirectoryMemo: {
 export function mapRateLimitSnapshot(
   rateLimit: Record<string, unknown> | undefined,
 ): RateLimitInfo | null {
-  if (!rateLimit) return null;
+  if (!rateLimit || typeof rateLimit !== "object") return null;
   const primary = rateLimit.primary as Record<string, unknown> | undefined;
   const secondary = rateLimit.secondary as
     | Record<string, unknown>
     | undefined;
   const credits = rateLimit.credits as Record<string, unknown> | undefined;
-  const individualLimit = rateLimit.individualLimit as
-    | Record<string, unknown>
-    | undefined;
+  const individualLimit = readSpendControlLimit(rateLimit.individualLimit);
 
   return {
     ...(typeof rateLimit.limitId === "string"
@@ -143,17 +155,9 @@ export function mapRateLimitSnapshot(
           unlimited: credits.unlimited as boolean,
         }
       : undefined,
-    ...(individualLimit
-      ? {
-          individualLimit: {
-            limit: individualLimit.limit as string,
-            used: individualLimit.used as string,
-            remainingPercent: individualLimit.remainingPercent as number,
-            resetsAt: individualLimit.resetsAt as number,
-          },
-        }
-      : {}),
-    ...(typeof rateLimit.spendControlReached === "boolean"
+    // Explicit null clears a previous cap or warning in a live update.
+    ...("individualLimit" in rateLimit ? { individualLimit: individualLimit ?? null } : {}),
+    ...(typeof rateLimit.spendControlReached === "boolean" || rateLimit.spendControlReached === null
       ? { spendControlReached: rateLimit.spendControlReached }
       : {}),
     ...(typeof rateLimit.rateLimitReachedType === "string"
@@ -214,6 +218,7 @@ export function mapRateLimitResponse(
 
   return {
     ...rateLimits,
+    ...(typeof response.accountId === "string" ? { accountId: response.accountId } : {}),
     ...(typeof response.ordinaryUsageAllowed === "boolean" ||
     response.ordinaryUsageAllowed === null
       ? {
@@ -308,12 +313,17 @@ function loadAppDirectory(): Map<string, AppDirectoryEntry> {
   }
 }
 
+function hasPluginAssetScheme(candidate: string): boolean {
+  // V8 can retain the last regex input. Match only the scheme prefix of a data URL.
+  return /^(https?:|data:)/i.test(candidate.slice(0, 6));
+}
+
 function pluginAssetUrl(
   ...candidates: Array<string | undefined | null>
 ): string | undefined {
   for (const candidate of candidates) {
     if (!candidate) continue;
-    if (/^(https?:|data:)/i.test(candidate)) return candidate;
+    if (hasPluginAssetScheme(candidate)) return candidate;
     const dataUrl = fileToDataUrl(candidate);
     if (dataUrl) return dataUrl;
   }
@@ -327,7 +337,7 @@ async function mapPluginCatalog(result: Record<string, unknown>, signal?: AbortS
     for (const candidate of candidates) {
       signal?.throwIfAborted();
       if (!candidate) continue;
-      if (/^(https?:|data:)/i.test(candidate)) return candidate;
+      if (hasPluginAssetScheme(candidate)) return candidate;
       let read = assets.get(candidate);
       if (!read) {
         read = fs.promises.readFile(candidate, { signal }).then((data) => {
@@ -662,6 +672,8 @@ export function createCodexCapabilities(
   const logger =
     options.logger ?? createLogger("[CodexCapabilities]");
   const voicePreferences = createCodexVoicePreferences(options.ensureServer);
+  const summaryReaders = new WeakSet<CodexAppServer>();
+  const oauthAttempts = new Set<ConnectorOAuthAttempt>();
   let catalogRevision = 0;
   let discoveryScope = new AbortController();
 
@@ -710,6 +722,7 @@ export function createCodexCapabilities(
     },
   });
   const rawCatalog = createAsyncResourceLifecycle<Record<string, unknown>>({
+    inFlightOnly: true,
     async load(_key, context) {
       const server = await awaitResourceResult(options.ensureServer(), context.signal); context.assertCurrent();
       await pluginFeature.read("", { signal: context.signal }); context.assertCurrent();
@@ -719,17 +732,18 @@ export function createCodexCapabilities(
       return server.sendRequest("plugin/list", {}, 30000) as unknown as Promise<Record<string, unknown>>;
     },
   });
-  const pluginCatalog = createAsyncResourceLifecycle<{ response: PluginListResponse; raw: Record<string, unknown> }>({
+  const pluginCatalog = createAsyncResourceLifecycle<PluginListResponse>({
     ttlMs: PLUGIN_CATALOG_TTL_MS,
     async load(_key, context) {
       const { value: raw } = await rawCatalog.read("", { signal: context.signal }); context.assertCurrent();
       const response = await mapPluginCatalog(raw, context.signal); context.assertCurrent();
-      return { response, raw };
+      indexPluginReferences(raw);
+      return response;
     },
-    publish(_key, snapshot) { indexPluginReferences(snapshot.value.raw); },
   });
   const installedPlugins = createAsyncResourceLifecycle<PluginListResponse>({
     ttlMs: INSTALLED_PLUGINS_TTL_MS,
+    evictOnExpiry: true,
     load: (workspacePath, context) => fetchPluginList("plugin/installed", workspacePath || undefined, context),
   });
   const mcpAppPluginSources = createAsyncResourceLifecycle<Pick<McpAppPluginSource, "connectorIds" | "mcpServers"> & { skills: PluginDetail["skills"] }>({
@@ -740,7 +754,8 @@ export function createCodexCapabilities(
       return { connectorIds: detail.apps.map((app) => app.id), mcpServers: detail.mcpServers, skills: detail.skills };
     },
   });
-  const mcpInventory = createAsyncResourceLifecycle<McpServerStatus[]>({ load: loadMcpInventory });
+  const mcpInventory = createCodexMcpInventory();
+  const appLaunchTargets = new Map<string, McpAppLaunchTarget>();
 
   // ── Session install overlay ──────────────────────────────────
   // `plugin/installed` is answered from an install registry the app-server
@@ -758,7 +773,7 @@ export function createCodexCapabilities(
   const sessionUninstalls = new Set<string>();
 
   function findCatalogPlugin(pluginId: string): PluginInfo | undefined {
-    for (const marketplace of pluginCatalog.peek()?.value.response.marketplaces ?? []) {
+    for (const marketplace of pluginCatalog.peek()?.value.marketplaces ?? []) {
       const plugin = marketplace.plugins.find(
         (candidate) => candidate.id === pluginId,
       );
@@ -779,7 +794,7 @@ export function createCodexCapabilities(
     marketplaceName: string;
     plugin: PluginInfo;
   } {
-    for (const marketplace of pluginCatalog.peek()?.value.response.marketplaces ?? []) {
+    for (const marketplace of pluginCatalog.peek()?.value.marketplaces ?? []) {
       const plugin = marketplace.plugins.find(
         (candidate) => candidate.id === pluginId,
       );
@@ -926,7 +941,7 @@ export function createCodexCapabilities(
   function invalidatePluginCaches(): void {
     catalogRevision++;
     pluginCatalog.invalidate(); rawCatalog.invalidate(); installedPlugins.invalidate();
-    mcpAppPluginSources.invalidate(); mcpInventory.invalidate();
+    mcpAppPluginSources.invalidate(); mcpInventory.invalidate(); appLaunchTargets.clear();
   }
 
   async function listModels(): Promise<ModelInfo[]> {
@@ -997,7 +1012,7 @@ export function createCodexCapabilities(
             serviceTiers,
           };
         });
-      return filterCodexModelsForUsage(models, await getRateLimits());
+      return filterCodexModelsForUsage(models, await getRateLimits("summary"));
     } catch (error) {
       const message =
         error instanceof Error ? error.message : String(error);
@@ -1023,17 +1038,24 @@ export function createCodexCapabilities(
     }
   }
 
-  async function getRateLimits(): Promise<RateLimitInfo | null> {
+  async function getRateLimits(mode: RateLimitReadMode = "details", wakeFromIdle = false): Promise<RateLimitInfo | null> {
     try {
-      const server = options.getRunningServer();
+      const server = options.getRunningServer() ?? (wakeFromIdle ? await options.ensureServer() : null);
       if (!server) return null;
-      const result = await server.sendRequest(
-        "account/rateLimits/read",
-        undefined,
-      );
-      return mapRateLimitResponse(
-        result as unknown as Record<string, unknown>,
-      );
+      if (mode === "summary" && summaryReaders.has(server)) {
+        try {
+          const result = await server.sendRequest("account/rateLimits/read", { excludeResetCreditDetails: true });
+          const usage = mapRateLimitResponse(result);
+          const credits = usage?.rateLimitResetCredits;
+          if (credits && !credits.credits && credits.availableCount > 0) credits.detailsSkipped = true;
+          return usage;
+        } catch (error) {
+          // Retry only parameter rejections. Remember the older contract on this process.
+          if (!rejectsRateLimitParams(error)) throw error;
+          summaryReaders.delete(server);
+        }
+      }
+      return mapRateLimitResponse(await server.sendRequest("account/rateLimits/read", undefined));
     } catch (error) {
       logger.error("Failed to get rate limits:", error);
       return null;
@@ -1179,8 +1201,8 @@ export function createCodexCapabilities(
   async function listPlugins(signal?: AbortSignal): Promise<PluginListResponse> {
     signal?.throwIfAborted();
     const revision = catalogRevision;
-    const stale = pluginCatalog.peek()?.value.response;
-    try { return (await readCurrentDiscovery(() => pluginCatalog.read("", { signal }), signal)).value.response; }
+    const stale = pluginCatalog.peek()?.value;
+    try { return (await readCurrentDiscovery(() => pluginCatalog.read("", { signal }), signal)).value; }
     catch (error) { signal?.throwIfAborted(); return pluginListFailure(error, "plugin/list", revision === catalogRevision ? stale : undefined); }
   }
 
@@ -1249,7 +1271,14 @@ export function createCodexCapabilities(
         NonNullable<PluginDetail["mcpServerStatuses"]>[number]
       >();
       try {
-        for (const status of await readMcpInventory()) {
+        // A native server can own tools unrelated to the plugin's hosted apps.
+        // Only codex_apps can be narrowed by a single hosted connector here.
+        const [serverName] = wantedNames;
+        const filter = wantedNames.size === 1 ? {
+          serverName,
+          ...(serverName === "codex_apps" && detail.apps.length === 1 ? { connectorId: detail.apps[0].id } : {}),
+        } : undefined;
+        for (const status of await readMcpInventory(filter)) {
           if (!wantedNames.has(status.name)) continue;
           runtimeByName.set(status.name, {
             name: status.name,
@@ -1603,13 +1632,38 @@ export function createCodexCapabilities(
 
   async function startConnectorOAuth(serverName: string) {
     const server = await options.ensureServer();
-    return server.sendRequest("mcpServer/oauth/login", {
-      name: serverName,
-    });
+    const attempt: ConnectorOAuthAttempt = { server, name: serverName, early: new Set() };
+    oauthAttempts.add(attempt);
+    try {
+      const response = await server.sendRequest("mcpServer/oauth/login", { name: serverName });
+      attempt.response = response;
+      if (response.loginId ? attempt.early.has(response.loginId) : attempt.early.size > 0) oauthAttempts.delete(attempt);
+      attempt.early.clear();
+      return response;
+    } catch (error) {
+      oauthAttempts.delete(attempt);
+      throw error;
+    }
   }
 
-  function readMcpInventory(): Promise<McpServerStatus[]> {
-    return readCurrentDiscovery(() => mcpInventory.read()).then((snapshot) => snapshot.value);
+  function connectorOAuthCompleted(server: CodexAppServer, event: McpServerOauthLoginCompletedNotification) {
+    for (const attempt of oauthAttempts) {
+      if (attempt.server !== server || attempt.name !== event.name) continue;
+      if (!attempt.response) attempt.early.add(event.loginId ?? undefined);
+      else if (!attempt.response.loginId || attempt.response.loginId === event.loginId) oauthAttempts.delete(attempt);
+    }
+  }
+
+  async function loadMcpInventory(filter?: McpInventoryFilter, owner?: CodexAppServer) {
+    const scope = discoveryScope.signal;
+    const server = owner ?? await options.ensureServer();
+    scope.throwIfAborted();
+    if (owner && owner !== options.getRunningServer()) throw new Error("The Codex app connection closed");
+    return mcpInventory.read(server, filter);
+  }
+
+  function readMcpInventory(filter?: McpInventoryFilter) {
+    return readCurrentDiscovery(() => loadMcpInventory(filter));
   }
 
   async function listMatePluginSources(ids?: ReadonlySet<string>) {
@@ -1632,24 +1686,24 @@ export function createCodexCapabilities(
     });
   }
 
-  async function loadMcpInventory(_key: string, context: ResourceReadContext): Promise<McpServerStatus[]> {
-    const server = await options.ensureServer(); context.assertCurrent();
-    const inventory: McpServerStatus[] = [];
-    const cursors = new Set<string>(); let cursor: string | null = null;
-    do {
-      context.assertCurrent();
-      const page: CodexAppServerResult<"mcpServerStatus/list"> = await server.sendRequest("mcpServerStatus/list", {
-        cursor, limit: 100, detail: "toolsAndAuthOnly",
-      }, MCP_DISCOVERY_TIMEOUT_MS);
-      context.assertCurrent(); inventory.push(...page.data); cursor = page.nextCursor;
-      if (cursor && cursors.has(cursor)) throw new Error("Codex returned a repeated MCP inventory cursor.");
-      if (cursor) cursors.add(cursor);
-    } while (cursor);
-    return inventory;
+  function readMcpAppCatalog(owner?: CodexAppServer, filter?: McpInventoryFilter) {
+    // A plugin/account change during ownership validation retires the tools too.
+    return readCurrentDiscovery(async () => {
+      const inventory = await loadMcpInventory(filter, owner);
+      const entries = await loadMcpAppEntrypoints(inventory);
+      return { inventory, entries };
+    });
   }
 
-  async function listMcpAppEntrypoints(inventory?: McpServerStatus[]) {
-    return readCurrentDiscovery(() => loadMcpAppEntrypoints(inventory));
+  async function listMcpAppEntrypoints() {
+    const { entries } = await readMcpAppCatalog();
+    // Only the complete rail discovery supplies hints. A launch always rechecks
+    // ownership and tool visibility against a single fresh inventory.
+    appLaunchTargets.clear();
+    for (const { id, server, connectorId, environmentId } of entries) {
+      appLaunchTargets.set(id, { serverName: server, connectorId, environmentId });
+    }
+    return entries;
   }
 
   async function readHomeCardTargets() {
@@ -1677,8 +1731,8 @@ export function createCodexCapabilities(
     });
   }
 
-  async function loadMcpAppEntrypoints(inventory?: McpServerStatus[]) {
-    const entries = discoverMcpAppEntrypoints(inventory ?? await readMcpInventory());
+  async function loadMcpAppEntrypoints(inventory: McpServerStatus[]) {
+    const entries = discoverMcpAppEntrypoints(inventory);
     if (!entries.length) return [];
     const installed = await listInstalledPlugins(true);
     if (installed.remoteSyncError) throw new Error(installed.remoteSyncError);
@@ -1720,6 +1774,7 @@ export function createCodexCapabilities(
     usesAccountVoicePreferences: voicePreferences.usesAccountPreferences,
     getAccountInfo,
     getRateLimits,
+    enableRateLimitSummary(server: CodexAppServer) { summaryReaders.add(server); },
     getCodexPermissions: async (cwd?: string) => readCodexPermissions(await options.ensureServer(cwd), cwd),
     listCodexHooks: async (cwd?: string) => listCodexHooks(await options.ensureServer(), cwd),
     setCodexHookEnabled: async (input: SetCodexHookEnabledInput, cwd?: string) =>
@@ -1737,20 +1792,29 @@ export function createCodexCapabilities(
     setPluginEnabled,
     listConnectors,
     startConnectorOAuth,
+    connectorOAuthCompleted,
+    get hasPendingOAuth() { return oauthAttempts.size > 0; },
+    enableMcpFilters: mcpInventory.enable,
+    getMcpAppLaunchTarget(server: CodexAppServer, entrypointId: string) {
+      return mcpInventory.supportsNamedReads(server) ? appLaunchTargets.get(entrypointId) : undefined;
+    },
     readMcpInventory,
+    readMcpAppCatalog,
     listMatePluginSources,
     listMcpAppEntrypoints,
     readHomeCardTargets,
     onServerClosed(): void {
+      oauthAttempts.clear();
       discoveryScope.abort(new DOMException("The Codex discovery server was retired.", "AbortError"));
       discoveryScope = new AbortController();
       pluginFeature.invalidate();
       invalidatePluginCaches();
     },
     shutdown(): void {
+      oauthAttempts.clear();
       discoveryScope.abort(new DOMException("Codex discovery was shut down.", "AbortError"));
       pluginFeature.dispose(); pluginCatalog.dispose(); rawCatalog.dispose(); installedPlugins.dispose();
-      mcpAppPluginSources.dispose(); mcpInventory.dispose();
+      mcpAppPluginSources.dispose(); mcpInventory.dispose(); appLaunchTargets.clear();
       marketplacePathCache.clear();
       remotePluginRefCache.clear();
     },

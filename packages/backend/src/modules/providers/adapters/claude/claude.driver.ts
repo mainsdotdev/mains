@@ -14,7 +14,7 @@ import { pickRunSettingConfig } from "@mains/contracts/run-settings";
 // spawns the Claude Code CLI subprocess and exposes an AsyncGenerator
 // (SDKQuery) that streams messages.
 //
-// Differences from cursor/copilot drivers (worth noting because they shape
+// Differences from the Cursor driver (worth noting because they shape
 // the Driver interface usage):
 //
 //   - SessionId is assigned by the driver, not read out of the stream: a new
@@ -74,6 +74,7 @@ import type {
 } from "../../../../../shared/adapter.types";
 import {
   claudeAuthLoginCommand,
+  compareVersionsDesc,
   resolveClaudeRuntime,
   type ClaudeRuntime,
 } from "../../providers.utils";
@@ -85,6 +86,8 @@ import {
 } from "@mains/contracts/claude-permission-modes";
 import {
   cancelPendingRequest,
+  handleToolApprovalResponse,
+  listPendingApprovals,
   requestToolApproval,
 } from "../../../runs/user-input-broker";
 import type { ToolApprovalRequest, ToolApprovalResponse } from "../../../runs/runs.dto";
@@ -103,11 +106,24 @@ import {
   resolveCatalogDefaultId,
 } from "../adapter.shared";
 import { createClaudeTurnInput, isClaudeUserInput } from "./claude-turn-input";
+import { resolveClaudeForkUuid, type ClaudeForkSDK } from "./claude-fork";
 import { selectableMateMcpServer, selectMateMcpServers } from "../mate-mcp";
 import type { MainsToolContext } from "../mains-tools.core";
 import { toClaudeTools } from "../mains-tools.registry";
 
 const CLAUDE_FABLE_CONTEXT_WINDOW = 1_000_000;
+const CLAUDE_PICKER_OPTIONS = [
+  { model: "claude-opus-5-6", label: "Opus 5.6" },
+  { model: "claude-opus-5-5", label: "Opus 5.5" },
+  { model: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+  { model: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+  { model: "claude-fable-5-2", label: "Fable 5.2" },
+  { model: "claude-haiku-5-5", label: "Haiku 5.5" },
+  { model: "claude-fable-5-1", label: "Fable 5.1" },
+  { model: "claude-haiku-4-5-20251001", label: "Haiku 4.5" },
+  { model: "claude-sonnet-5", label: "Sonnet 5" },
+];
+const CLAUDE_PICKER_ORDER = new Map(CLAUDE_PICKER_OPTIONS.map(({ model }, index) => [model, index]));
 
 // ─────────────────────────────────────────────────────────────
 // SDK type sketches (the SDK is loaded via dynamic import to keep the
@@ -206,6 +222,8 @@ interface SDKOptions {
   strictMcpConfig?: boolean;
   /** How stdio, HTTP and SSE `mcpServers` reach the CLI: stdin or `--mcp-config`. */
   mcpServersDelivery?: "initialize" | "argv";
+  settingsDelivery?: "initialize" | "argv";
+  askWhenAutoModeCannotCheck?: boolean;
   thinking?:
     | { type: "adaptive" }
     | { type: "enabled"; budgetTokens?: number }
@@ -324,6 +342,7 @@ interface SDKCanUseToolOptions {
   description?: string;
   defaultToNo?: boolean;
   suppressAlwaysAllowRule?: boolean;
+  autoModeUnchecked?: true;
   toolUseID: string;
   agentID?: string;
   requestId: string;
@@ -453,7 +472,8 @@ interface SDKUserMessage {
   agent_id?: string;
   tool_result_meta?: Array<{
     id: string;
-    non_execution_kind: string;
+    non_execution_kind?: string;
+    refused_by?: string;
     user_feedback?: string;
   }>;
   /**
@@ -480,6 +500,8 @@ interface SDKPermissionDenial {
   tool_name: string;
   tool_use_id: string;
   tool_input: Record<string, unknown>;
+  /** Claude Code 2.1.337+. Absent after a retry ran or received a verdict. */
+  auto_mode_unchecked?: "no_check_in_session" | "no_verdict" | "nobody_to_ask";
 }
 
 type FastModeState = "off" | "cooldown" | "on";
@@ -516,6 +538,8 @@ interface SDKResultBase {
 interface SDKResultSuccess extends SDKResultBase {
   subtype: "success";
   result: string;
+  terminal_reason?: string;
+  errors?: string[];
   structured_output?: unknown;
 }
 
@@ -531,7 +555,48 @@ interface SDKResultError extends SDKResultBase {
 
 type SDKResultMessage = SDKResultSuccess | SDKResultError;
 
-function describeClaudeResultError(result: SDKResultError, fallback = "Claude could not complete this request."): string {
+// A question and its later sibling calls can arrive in separate SDK frames.
+// Only those calls share this reference, even if their results arrive later.
+type ClaudeQuestion = { answered: boolean };
+type ClaudeToolCall = { toolName: string; input?: unknown; startedAt?: number; question?: ClaudeQuestion };
+type LegacyUncheckedTools = Map<string, ClaudeToolCall | undefined>;
+
+function uncheckedActionCause(reasons: Set<string>): string {
+  if (reasons.size === 1) {
+    if (reasons.has("no_check_in_session")) return "the Auto mode check is unavailable in this session.";
+    if (reasons.has("no_verdict")) return "Auto mode could not reach a decision. Try again in a moment.";
+    if (reasons.has("nobody_to_ask")) return "it could not ask anyone for approval.";
+  }
+  // The SDK can add new reasons, including ones outside Auto mode.
+  return "the required checks or approvals could not be completed.";
+}
+
+function claudeResultFailure(
+  result: SDKResultMessage,
+  { fallback = "Claude could not complete this request.", legacyUncheckedTools }: {
+    fallback?: string;
+    legacyUncheckedTools?: LegacyUncheckedTools;
+  } = {},
+): { message: string; metadata?: Record<string, unknown> } | undefined {
+  // On a failed "success" frame, result holds the API error text unless
+  // an action went unchecked. In that case it holds Claude's reply.
+  if (result.subtype === "success") {
+    if (!result.is_error && !legacyUncheckedTools?.size) return;
+    const denials = (result.permission_denials ?? []).flatMap(denial => {
+      const reason = denial.auto_mode_unchecked ??
+        (legacyUncheckedTools?.has(denial.tool_use_id) ? "no_verdict" : undefined);
+      return reason ? [{ toolName: denial.tool_name || "a tool", toolUseId: denial.tool_use_id, reason }] : [];
+    });
+    if (denials.length && result.terminal_reason !== "api_error") {
+      const names = [...new Set(denials.map(denial => denial.toolName))];
+      const tools = names.join(names.length === 2 ? " and " : ", ");
+      const cause = uncheckedActionCause(new Set(denials.map(denial => denial.reason)));
+      return { message: `Claude skipped ${tools} because ${cause}`, metadata: { source: "auto_mode_unchecked", denials } };
+    }
+    if (!result.is_error) return;
+    return { message: result.result?.trim() || result.errors?.join(" ").trim() || fallback, metadata: { source: "api_error" } };
+  }
+
   const reasons: Record<string, string> = {
     config_file_invalid: "Claude could not start because a configuration file contains invalid JSON. Fix the file named below and try again.",
     initialize_not_first: "Claude could not initialize its session. Restart the Claude runtime and try again.",
@@ -542,12 +607,17 @@ function describeClaudeResultError(result: SDKResultError, fallback = "Claude co
     consumer_terms_accept_on_web: "Claude needs you to accept Anthropic's updated Consumer Terms before it can start. Accept them on claude.ai at the link below, then try again.",
   };
   const reason = result.startup_failure_reason;
-  return [reason ? reasons[reason] ?? `Claude could not start (${reason}).` : undefined,
-    ...result.errors].filter(Boolean).join(" ") || fallback;
+  const message = [reason ? reasons[reason] ?? `Claude could not start (${reason}).` : undefined,
+    ...(result.errors ?? [])].filter(Boolean).join(" ") || fallback;
+  return { message, ...(reason ? { metadata: { source: "startup_failure", reason } } : {}) };
 }
 
-/** First Claude Code release that reads stdio, HTTP and SSE servers from the initialize request. */
-const INITIALIZE_MCP_SERVERS_MIN_VERSION = [2, 1, 326];
+/** The bundled CLI matches the SDK. A custom binary must advertise a compatible version. */
+function claudeSupports(source: ClaudeRuntime["source"], configuredVersion: string | null | undefined, minimum: string): boolean {
+  if (source === "bundled") return true;
+  const version = configuredVersion?.match(/^\d+\.\d+\.\d+/)?.[0];
+  return !!version && compareVersionsDesc(version, minimum) <= 0;
+}
 
 /**
  * How launch-time MCP servers reach the CLI. The initialize request keeps their
@@ -560,13 +630,7 @@ export function claudeMcpServersDelivery(
   source: ClaudeRuntime["source"],
   configuredVersion: string | null | undefined,
 ): "initialize" | "argv" {
-  if (source === "bundled") return "initialize";
-  const parts = configuredVersion?.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
-  if (!parts) return "argv";
-  for (const [index, minimum] of INITIALIZE_MCP_SERVERS_MIN_VERSION.entries()) {
-    if (parts[index] !== minimum) return parts[index] > minimum ? "initialize" : "argv";
-  }
-  return "initialize";
+  return claudeSupports(source, configuredVersion, "2.1.326") ? "initialize" : "argv";
 }
 
 interface ClaudeTurnModelMessage {
@@ -692,8 +756,11 @@ export interface SDKSystemMessage {
   max_retries?: number;
   retry_delay_ms?: number;
   error_status?: number | null;
-  // subtype: "plugin_install"
-  status?: "started" | "installed" | "failed" | "completed" | "stopped";
+  // subtypes: "plugin_install" | "status"
+  status?: "started" | "installed" | "failed" | "completed" | "stopped" | "compacting" | "requesting" | null;
+  // subtype: "status" — set when a compaction ends
+  compact_result?: "success" | "failed";
+  compact_error?: string;
   name?: string;
   /**
    * Two shapes behind one field name: free-form prose on "plugin_install", and
@@ -771,6 +838,7 @@ interface SDKRateLimitInfo {
 interface SDKUsageWindow {
   /** The /usage response uses 0-100, unlike rate_limit_event's 0-1 share. */
   utilization?: number | null;
+  utilization_precise?: number | null;
   resets_at?: string | null;
 }
 
@@ -837,6 +905,14 @@ interface SDKModelInfo {
   supportedEffortLevels?: ("low" | "medium" | "high" | "xhigh" | "max")[];
   supportsAutoMode?: boolean;
   supportsAdaptiveThinking?: boolean;
+}
+
+function claudePickerRank(model: SDKModelInfo): number {
+  // Keep the SDK's rolling IDs for saved selections. Use their resolved
+  // version for ordering, without grouping custom IDs or [1m] variants.
+  const id = /^(opus|sonnet|fable|haiku)$/.test(model.value)
+    ? model.resolvedModel ?? model.value : model.value;
+  return CLAUDE_PICKER_ORDER.get(id) ?? CLAUDE_PICKER_ORDER.size;
 }
 
 interface SDKSlashCommand {
@@ -969,17 +1045,22 @@ interface ClaudeSession {
     lastStopReason?: string | null;
     lastUsage?: WorkRunUsage;
     terminalToolNonExecutionKind?: string;
+    terminalQuestionSkip?: boolean;
     hasAssistantContent: boolean;
-    lastAssistantMessage?: { id: string; hasText: boolean; hasTools: boolean };
+    lastAssistantMessage?: { id: string; hasText: boolean; hasTools: boolean; question?: ClaudeQuestion };
     lastFastModeState?: FastModeState;
     lastAssistantError?: string;
     lastResultError?: string;
+    /** Present only for CLI versions predating auto_mode_unchecked. */
+    legacyUncheckedTools?: LegacyUncheckedTools;
     sawRateLimitNotice?: boolean;
     /** `system/init`'s protocol capabilities, for features checked mid-turn. */
     capabilities?: string[];
+    /** Transcript row id of the compaction in progress, from its start to its boundary. */
+    compactionId?: string;
   };
   /** Per-run tool-call correlation index (toolCallId → toolName/input). */
-  toolCallIndex: Map<string, { toolName: string; input?: unknown; startedAt?: number }>;
+  toolCallIndex: Map<string, ClaudeToolCall>;
   /**
    * Per-run task correlation index (taskId → spawning tool_use_id).
    *
@@ -1078,6 +1159,7 @@ export function buildSubagentCompletionEvent(args: {
   input?: unknown;
   output?: unknown;
   error?: string;
+  skippedAfterQuestion?: boolean;
   toolUseId?: string;
   agentId?: string;
   providerRunId?: string;
@@ -1086,6 +1168,11 @@ export function buildSubagentCompletionEvent(args: {
   const { input, output, error, toolUseId, ts } = args;
   const taskInput = input as Record<string, unknown> | undefined;
   const subagentType = (taskInput?.subagent_type as string) || "general-purpose";
+  // Close the invocation even for a background agent that was never launched.
+  // Otherwise the turn's cleanup would report this agent as completed.
+  if (args.skippedAfterQuestion) {
+    return { type: "subagent", phase: "stopped", agentType: subagentType, parentToolUseId: toolUseId, ts };
+  }
   const { text, agentId: parsedAgentId } = normalizeSubagentOutput(output);
   const agentId = args.agentId ?? parsedAgentId;
 
@@ -1132,6 +1219,8 @@ type ApprovalRequester = (request: ToolApprovalRequest) => Promise<ToolApprovalR
 interface ClaudePermissionBridgeOptions {
   runId: string;
   allowedTools: Set<string>;
+  /** Only an interactive query may hand an unchecked call to the user. */
+  askWhenAutoModeCannotCheck?: boolean;
   /** Read on every decision — see ClaudePermissionModeRef. */
   permissionMode: ClaudePermissionModeRef;
   /**
@@ -1154,8 +1243,23 @@ interface ClaudePermissionBridgeOptions {
 /** Advertised in `system/init` by a CLI that takes `annotations[question].unanswered`. */
 const ASK_USER_UNANSWERED_CAPABILITY = "ask_user_question_unanswered_v1";
 
-/** What the model reads for a question the user closed without answering. */
-const DISMISSED_QUESTION_ANSWER = "The user dismissed this question without answering.";
+/**
+ * The broker answer, with `approved: false`, that closes an AskUserQuestion
+ * card because the user sent a chat message while it was open.
+ */
+const QUESTION_REPLIED_IN_CHAT = "replied_in_chat";
+
+type UnansweredQuestion = "dismissed" | "replied_in_chat";
+
+/**
+ * What the model reads for a question left unanswered. With `replied_in_chat`
+ * a current CLI also tells Claude to go by the user's next message; an older
+ * one only shows this text.
+ */
+const UNANSWERED_QUESTION_ANSWERS: Record<UnansweredQuestion, string> = {
+  dismissed: "The user dismissed this question without answering.",
+  replied_in_chat: "The user replied in the chat instead of answering this question. Go by their next message.",
+};
 
 interface AskedQuestion {
   question?: string;
@@ -1165,24 +1269,43 @@ interface AskedQuestion {
 }
 
 /**
- * AskUserQuestion's answer when the user closes the card. Questions answered
- * before it keep their answers. The model only reads `answers`;
- * `annotations[question].unanswered` records how the rest ended for the
- * transcript.
+ * AskUserQuestion's answer when the user closes the card or replies in the
+ * chat instead. Questions answered before it keep their answers.
+ * `annotations[question].unanswered` tells the CLI how the rest ended.
  */
-function dismissedQuestionsInput(
+function unansweredQuestionsInput(
   toolInput: Record<string, unknown>,
   answered: Record<string, string>,
+  how: UnansweredQuestion,
 ): Record<string, unknown> {
   const questions = (toolInput.questions ?? []) as AskedQuestion[];
   const answers = { ...answered };
-  const annotations: Record<string, { unanswered: "dismissed" }> = {};
+  const annotations: Record<string, { unanswered: UnansweredQuestion }> = {};
   for (const { question } of questions) {
     if (!question || Object.prototype.hasOwnProperty.call(answered, question)) continue;
-    answers[question] = DISMISSED_QUESTION_ANSWER;
-    annotations[question] = { unanswered: "dismissed" };
+    answers[question] = UNANSWERED_QUESTION_ANSWERS[how];
+    annotations[question] = { unanswered: how };
   }
   return { ...toolInput, answers, annotations };
+}
+
+/**
+ * Close the run's open AskUserQuestion cards because the user sent a chat
+ * message. Claude does not take that message while it waits on a card, so
+ * this runs as soon as the message is queued.
+ */
+function replyToQuestionsInChat(runId: string): void {
+  for (const request of listPendingApprovals(runId)) {
+    if (request.kind !== "ask_user" || request.toolName !== "AskUserQuestion") continue;
+    try {
+      handleToolApprovalResponse({
+        requestId: request.requestId, approvalToken: request.approvalToken,
+        approved: false, answer: QUESTION_REPLIED_IN_CHAT,
+      });
+    } catch (error) {
+      logWarn("Could not close a question answered in the chat:", error instanceof Error ? error.message : String(error));
+    }
+  }
 }
 
 interface PermissionDecision {
@@ -1202,6 +1325,7 @@ interface PermissionDecision {
 export function createClaudePermissionBridge({
   runId,
   allowedTools,
+  askWhenAutoModeCannotCheck = false,
   permissionMode,
   restrictedToolset = false,
   requestApproval = requestToolApproval,
@@ -1215,6 +1339,10 @@ export function createClaudePermissionBridge({
     toolInput: Record<string, unknown>,
     context: SDKCanUseToolOptions,
   ): Promise<PermissionDecision> {
+    const unchecked = context.autoModeUnchecked === true;
+    if (unchecked && !askWhenAutoModeCannotCheck) {
+      return { allowed: false, reason: "Auto mode could not check this action and no person is available to approve it." };
+    }
     const isAskUser = toolName === "AskUserQuestion";
     const isPlanReview = toolName === "ExitPlanMode";
     const mode = permissionMode.current;
@@ -1224,8 +1352,7 @@ export function createClaudePermissionBridge({
     // renderer even in bypass mode.
     // The `mcp__` shortcut is the pre-approval an MCP server earns by being
     // configured at all — but only while the run is on the default toolset.
-    // Under a replacement allowlist it falls through to the approval dialog,
-    // matching the copilot driver's pre-tool hook.
+    // Under a replacement allowlist it falls through to the approval dialog.
     // While the session plans, nothing waves a file change through: the SDK
     // (>= 0.3.269) asks here about plan-mode writes even under
     // allowDangerouslySkipPermissions, and the plan is not approved yet.
@@ -1234,7 +1361,7 @@ export function createClaudePermissionBridge({
     const planGated = mode === "plan" && couldModifyFiles(toolName);
     // A provider's guarded prompt or an explicit ask rule still needs the
     // user's decision, including managed connectors in a bypass run.
-    const requiresUserApproval = context.defaultToNo === true ||
+    const requiresUserApproval = unchecked || context.defaultToNo === true ||
       context.suppressAlwaysAllowRule === true || !!context.matchedAskRule;
     if (!planGated && !requiresUserApproval && (bypass || allowedTools.has(toolName) || mcpTrusted)) {
       return { allowed: true, updatedInput: toolInput };
@@ -1251,20 +1378,23 @@ export function createClaudePermissionBridge({
       runId,
       toolName,
       toolInput,
-      kind: isAskUser ? "ask_user" : "tool_approval",
-      header: context.displayName,
-      question: context.title,
-      description: context.description ?? context.decisionReason,
-      defaultToNo: context.defaultToNo,
-      suppressAlwaysAllowRule: context.suppressAlwaysAllowRule,
+      kind: isAskUser && !unchecked ? "ask_user" : "tool_approval",
+      header: unchecked ? toolName : context.displayName,
+      question: unchecked ? "Auto mode couldn’t check this action. Allow it once?" : context.title,
+      description: context.description ?? (unchecked ? context.title : undefined) ?? context.decisionReason,
+      ...(unchecked && { autoModeUnchecked: true }),
+      defaultToNo: unchecked || context.defaultToNo,
+      suppressAlwaysAllowRule: unchecked || context.suppressAlwaysAllowRule,
       timestamp: Date.now(),
     };
 
-    if (isAskUser) return askQuestions(req, toolInput, context.signal);
+    if (isAskUser && !unchecked) return askQuestions(req, toolInput, context.signal);
 
     const response = await waitForUser(req, context.signal);
-    if (!response) return { allowed: false, reason: "Permission request aborted" };
+    if (!response || context.signal.aborted) return { allowed: false, reason: "Permission request aborted" };
     if (!response.approved) return { allowed: false, reason: "User denied permission" };
+    // No session rules or mode changes may accompany this grant.
+    if (unchecked) return { allowed: true, updatedInput: toolInput };
 
     if (isPlanReview) {
       // Updating the persisted provider config only affects future queries.
@@ -1341,7 +1471,8 @@ export function createClaudePermissionBridge({
         // Dismissing a question is not a refusal. A CLI that takes it gets the
         // rest back unanswered, instead of a tool failing as denied.
         if (acceptsUnansweredQuestions()) {
-          return { allowed: true, updatedInput: dismissedQuestionsInput(toolInput, answers) };
+          const how = response.answer === QUESTION_REPLIED_IN_CHAT ? "replied_in_chat" : "dismissed";
+          return { allowed: true, updatedInput: unansweredQuestionsInput(toolInput, answers, how) };
         }
         return { allowed: false, reason: "User denied permission" };
       }
@@ -1712,6 +1843,14 @@ export function mapClaudeSessionTotals(response: unknown): ClaudeSessionTotals |
   return { costUsd: session.total_cost_usd, modelUsage };
 }
 
+function claudeUsagePercent({ utilization, utilization_precise: precise }: SDKUsageWindow): number | undefined {
+  const reported = typeof utilization === "number" && Number.isFinite(utilization) ? utilization : undefined;
+  // The display estimate can still be below 100 on a blocked account.
+  if (reported !== undefined && reported >= 100) return 100;
+  if (typeof precise === "number" && precise >= 0 && precise <= 100) return Math.round(precise * 10) / 10;
+  return reported === undefined ? undefined : Math.max(0, Math.round(reported));
+}
+
 /** Map account allowances separately from the /usage response's session totals. */
 export function mapClaudeRateLimits(response: unknown): RateLimitInfo | null {
   const usage = response as SDKUsageResponse | null | undefined;
@@ -1725,16 +1864,16 @@ export function mapClaudeRateLimits(response: unknown): RateLimitInfo | null {
     window: SDKUsageWindow | null | undefined,
     windowDurationMins?: number,
   ): void {
-    const percent = window?.utilization;
-    // Null means unknown, including on a plan that does not include this meter.
-    if (typeof percent !== "number" || !Number.isFinite(percent)) return;
-    const resetMs = typeof window?.resets_at === "string" ? Date.parse(window.resets_at) : NaN;
+    if (!window) return;
+    const usedPercent = claudeUsagePercent(window);
+    if (usedPercent === undefined) return;
+    const resetMs = typeof window.resets_at === "string" ? Date.parse(window.resets_at) : NaN;
     buckets[limitId] = {
       limitId,
       limitName: label,
       primary: {
         label,
-        usedPercent: Math.max(0, Math.min(100, Math.round(percent))),
+        usedPercent,
         ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),
         ...(Number.isFinite(resetMs) ? { resetsAt: Math.floor(resetMs / 1000) } : {}),
       },
@@ -2243,6 +2382,25 @@ function askUserQuestionResult(value: unknown): Record<string, unknown> | undefi
 // subagent event sequence testable.
 // ─────────────────────────────────────────────────────────────
 
+/** The CLI hands the model its compaction summary as a user message. */
+const CLAUDE_COMPACT_SUMMARY = /^\s*This session is being continued from a previous conversation/;
+
+/** A compaction row shaped like Codex's: a start the boundary later completes. */
+function contextCompactionEvent(
+  itemId: string,
+  phase: "start" | "complete",
+  ts: number,
+  details?: Record<string, unknown>,
+): WorkRunEvent {
+  return {
+    type: "log",
+    message: phase === "start" ? "Compacting context…" : "Context compacted",
+    level: "info",
+    ts,
+    metadata: { source: "context_compaction", itemId, phase, ...details },
+  };
+}
+
 export function mapSDKMessage(
   msg: SDKMessage,
   cs: ClaudeSession,
@@ -2293,6 +2451,7 @@ export function mapSDKMessage(
               metadata: {
                 source: "assistant.message",
                 ...(providerMessageId ? { providerMessageId, messagePhase: "commentary" } : {}),
+                ...(!isFromSubagent && assistantMsg.uuid && { providerMessageUuid: assistantMsg.uuid }),
                 ...origin,
               },
             });
@@ -2300,10 +2459,13 @@ export function mapSDKMessage(
 
           if (block.type === "tool_use" && block.name) {
             const toolCallId = block.id || `${block.name}-${ts}`;
+            const reply = !isFromSubagent && assistantMsg.message.id ? cs.state.lastAssistantMessage : undefined;
+            if (reply && block.name === "AskUserQuestion") reply.question = { answered: false };
             cs.toolCallIndex.set(toolCallId, {
               toolName: block.name,
               input: block.input,
               startedAt: ts,
+              ...(reply?.question && { question: reply.question }),
             });
             const mcpApp = cs.mcpApps?.catalog.apps.get(block.name);
             events.push({
@@ -2386,16 +2548,38 @@ export function mapSDKMessage(
           const questionResult =
             prev?.toolName === "AskUserQuestion" && soleToolResult && !block.is_error
               ? askUserQuestionResult(userMsg.tool_use_result) : undefined;
-          const output = appResult
-            ? { ...appResult, ...(block.is_error ? { isError: true } : {}) }
-            : questionResult ?? block.content;
-          const error = block.is_error ? safeJson(block.content) : undefined;
           const resultMeta = userMsg.tool_result_meta?.find((meta) => meta.id === toolUseId);
           const nonExecutionKind = resultMeta?.non_execution_kind;
+          if (prev?.question && questionResult && !isFromSubagent && !nonExecutionKind) {
+            prev.question.answered = true;
+          }
+          const skippedAfterQuestion = !!prev?.question?.answered && prev.toolName !== "AskUserQuestion" &&
+            !isFromSubagent && block.is_error && nonExecutionKind === "cancelled" &&
+            !resultMeta?.refused_by && !resultMeta?.user_feedback;
+          const output = skippedAfterQuestion ? "Skipped after question. This action did not run." : appResult
+            ? { ...appResult, ...(block.is_error ? { isError: true } : {}) }
+            : questionResult ?? block.content;
+          const error = block.is_error && !skippedAfterQuestion ? safeJson(block.content) : undefined;
+          // Older CLIs report a clean result even when an Auto check failed.
+          // Only a retry of that action can resolve it. An unrelated successful
+          // call (e.g. Read after a blocked Bash) leaves the denial in place.
+          const unchecked = cs.state.legacyUncheckedTools;
+          if (unchecked && !isFromSubagent && toolUseId) {
+            if (block.is_error && nonExecutionKind === "automode-parsing-error" && resultMeta?.refused_by === "auto_mode") {
+              unchecked.set(toolUseId, prev);
+            } else if (prev && !block.is_error) {
+              for (const [id, call] of unchecked) {
+                if (call?.toolName === prev.toolName && isDeepStrictEqual(call.input, prev.input)) unchecked.delete(id);
+              }
+            }
+          }
           if (nonExecutionKind) {
+            cs.state.terminalQuestionSkip = skippedAfterQuestion &&
+              (cs.state.terminalToolNonExecutionKind !== "cancelled" || cs.state.terminalQuestionSkip === true);
             cs.state.terminalToolNonExecutionKind = nonExecutionKind;
           } else if (!block.is_error) {
             delete cs.state.terminalToolNonExecutionKind;
+            delete cs.state.terminalQuestionSkip;
           }
           if (toolUseId) cs.toolCallIndex.delete(toolUseId);
           if (prev?.toolName === "EnterPlanMode" && !block.is_error && !isFromSubagent) {
@@ -2407,6 +2591,7 @@ export function mapSDKMessage(
             input: prev?.input as Record<string, unknown> | undefined,
             output,
             error,
+            ...(skippedAfterQuestion && { terminalStatus: "canceled" as const }),
             endedAt: ts,
             metadata: {
               phase: "complete",
@@ -2414,6 +2599,7 @@ export function mapSDKMessage(
               rawType: msg.type,
               ...origin,
               nonExecutionKind,
+              ...(skippedAfterQuestion && { skippedAfterQuestion: true }),
               userFeedback: resultMeta?.user_feedback,
               ...(mcpApp ? { mcpApp: { ...mcpApp, originCallId: toolUseId } } : {}),
             },
@@ -2428,6 +2614,7 @@ export function mapSDKMessage(
             events.push(
               buildSubagentCompletionEvent({
                 input: prev.input,
+                skippedAfterQuestion,
                 output,
                 error,
                 toolUseId,
@@ -2441,24 +2628,16 @@ export function mapSDKMessage(
         userContent = content.map((c) => c.text || "").filter(Boolean).join("\n");
       }
 
-      if (userContent && userContent.trim().length > 0) {
-        const isContinuationSummary = userContent.includes("continued from a previous conversation");
-        if (isContinuationSummary) {
-          events.push({
-            type: "artifact",
-            kind: "report",
-            content: userContent,
-            metadata: { source: "continuation-summary", ...origin },
-          });
-        } else {
-          events.push({
-            type: "log",
-            message: userContent,
-            level: "sdk-user",
-            ts,
-            ...(origin.isFromSubagent ? { metadata: origin } : {}),
-          });
-        }
+      // The compaction row stands in for the summary. It is the model's input,
+      // not a reply, so it stays out of the transcript.
+      if (userContent && userContent.trim().length > 0 && !CLAUDE_COMPACT_SUMMARY.test(userContent)) {
+        events.push({
+          type: "log",
+          message: userContent,
+          level: "sdk-user",
+          ts,
+          ...(origin.isFromSubagent ? { metadata: origin } : {}),
+        });
       }
       break;
     }
@@ -2473,6 +2652,9 @@ export function mapSDKMessage(
         setClaudePermissionMode(cs.permissionMode, systemMsg.permissionMode);
       }
       if (systemMsg.subtype === "init") {
+        const version = systemMsg.claude_code_version?.match(/^\d+\.\d+\.\d+/)?.[0];
+        cs.state.legacyUncheckedTools = version && compareVersionsDesc(version, "2.1.337") > 0 &&
+          cs.options.env?.CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR !== "1" ? new Map() : undefined;
         // A new CLI process has no inherited live-background membership.
         cs.backgroundTasks = undefined;
         const plugins = systemMsg.plugins ?? [];
@@ -2499,22 +2681,36 @@ export function mapSDKMessage(
           cs.state.lastFastModeState = systemMsg.fast_mode_state;
           events.push(fastModeEvent);
         }
+      } else if (systemMsg.subtype === "status") {
+        // The boundary, not this status, completes a successful compaction:
+        // the order between the two is not part of the SDK contract.
+        if (systemMsg.status === "compacting") {
+          if (!cs.state.compactionId) {
+            cs.state.compactionId = systemMsg.uuid || randomUUID();
+            events.push(contextCompactionEvent(cs.state.compactionId, "start", ts));
+          }
+        } else if (systemMsg.compact_result === "failed") {
+          // A start without a completion reads as interrupted once the turn ends.
+          delete cs.state.compactionId;
+          events.push({
+            type: "log",
+            message: `[context] Compaction failed${systemMsg.compact_error ? `: ${systemMsg.compact_error}` : ""}`,
+            level: "warn",
+            ts,
+            metadata: { source: "compact_failed", error: systemMsg.compact_error },
+          });
+        }
       } else if (systemMsg.subtype === "compact_boundary") {
+        // A manual /compact, or an older CLI, may never report `compacting`.
+        const itemId = cs.state.compactionId ?? (systemMsg.uuid || randomUUID());
+        delete cs.state.compactionId;
         const meta = systemMsg.compact_metadata;
-        const trigger = meta?.trigger ?? "auto";
-        const pre = meta?.pre_tokens;
-        const post = meta?.post_tokens;
-        const tokenPart =
-          typeof pre === "number"
-            ? ` (${pre.toLocaleString()}${typeof post === "number" ? ` → ${post.toLocaleString()}` : ""} tokens)`
-            : "";
-        events.push({
-          type: "log",
-          message: `[context] Conversation compacted${tokenPart} — ${trigger} trigger`,
-          level: "info",
-          ts,
-          metadata: { source: "compact_boundary", ...meta },
-        });
+        events.push(contextCompactionEvent(itemId, "complete", ts, {
+          trigger: meta?.trigger,
+          pre_tokens: meta?.pre_tokens,
+          post_tokens: meta?.post_tokens,
+          duration_ms: meta?.duration_ms,
+        }));
       } else if (systemMsg.subtype === "api_retry") {
         const attempt = systemMsg.attempt;
         const maxRetries = systemMsg.max_retries;
@@ -2690,8 +2886,7 @@ export function mapSDKMessage(
         // Only a rejection earns a transcript line. `allowed_warning` fires on
         // every turn once you are anywhere near the limit, so it landed twice
         // per message in warn styling to say something you cannot act on
-        // mid-run. A percentage belongs in ambient UI — where Codex and Copilot
-        // already show it — not in the middle of a conversation.
+        // mid-run. Show usage percentages in the ambient UI, as Codex does.
         if (rl.status === "rejected") {
           // Remembered so the turn's own `rate_limit` error does not repeat what
           // this line already said with the scope and the reset time attached.
@@ -2710,11 +2905,26 @@ export function mapSDKMessage(
 
     case "result": {
       const resultMsg = msg as SDKResultMessage;
-      const isFinal = resultMsg.subtype === "success" && !resultMsg.is_error &&
+      const failure = claudeResultFailure(resultMsg, {
+        legacyUncheckedTools: cs.state.legacyUncheckedTools,
+        fallback: describeAssistantError(cs.state.lastAssistantError)?.text,
+      });
+      cs.state.legacyUncheckedTools?.clear();
+      // A compaction never spans turns; an unfinished one stays interrupted.
+      delete cs.state.compactionId;
+      const apiError = failure?.metadata?.source === "api_error";
+      const isFinal = resultMsg.subtype === "success" && !failure &&
         (resultMsg.stop_reason == null || resultMsg.stop_reason === "end_turn" || resultMsg.stop_reason === "stop_sequence");
+      // A skipped sibling is harmless only once the SDK confirms completion.
+      if (cs.state.terminalQuestionSkip && isFinal &&
+          (!resultMsg.terminal_reason || resultMsg.terminal_reason === "completed")) {
+        delete cs.state.terminalToolNonExecutionKind;
+      }
+      delete cs.state.terminalQuestionSkip;
 
       if (
         resultMsg.subtype === "success" &&
+        !apiError &&
         resultMsg.result &&
         !cs.state.hasAssistantContent
       ) {
@@ -2742,16 +2952,15 @@ export function mapSDKMessage(
         });
       }
 
-      if (resultMsg.subtype !== "success" && resultMsg.is_error) {
-        cs.state.lastResultError = describeClaudeResultError(resultMsg);
+      if (failure) cs.state.lastResultError = failure.message;
+      // The assistant error event already reported this API failure.
+      if (failure && !(apiError && cs.state.lastAssistantError)) {
         events.push({
           type: "log",
-          message: `[error] ${cs.state.lastResultError}`,
+          message: `[error] ${failure.message}`,
           level: "error",
           ts,
-          ...(resultMsg.startup_failure_reason ? { metadata: {
-            source: "startup_failure", reason: resultMsg.startup_failure_reason,
-          } } : {}),
+          ...(failure.metadata ? { metadata: failure.metadata } : {}),
         });
       }
 
@@ -2995,6 +3204,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
         parent_agent_id?: string | null;
       }>>)
     | null = null;
+  let forkSdk: ClaudeForkSDK | undefined;
   // Standalone SDK fn that removes a persisted session: `{sessionId}.jsonl` plus
   // the `{sessionId}/` subagent-transcript subdirectory. Clearing our own DB
   // column does not touch either, so without this the transcripts accumulate.
@@ -3050,40 +3260,40 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
   });
 
   async function loadModels(context: ResourceReadContext): Promise<ModelInfo[]> {
-    const sdkModels = await withControlQuery((query) => query.supportedModels(), undefined, context.signal);
+    const readsUserSettings = config.settingSources?.includes("user") ?? true;
+    const userPicker = readsUserSettings ? readJsonFileSafe(path.join(pluginsDir(), "..", "settings.json"))?.modelPicker : undefined;
+    const hasUserPicker = Array.isArray(userPicker?.options);
+    const sdkModels = await withControlQuery((query) => query.supportedModels(), undefined, context.signal, false,
+      hasUserPicker ? undefined : { settings: { modelPicker: { options: CLAUDE_PICKER_OPTIONS } } });
     context.assertCurrent();
     if (!sdkModels || sdkModels.length === 0) throw new Error("SDK returned no models");
 
-    // Drop the SDK's synthetic "default" entry ("Use the default model
-    // (currently …)"). It's redundant with the concrete model it resolves
-    // to (Opus 4.8) and just duplicates a row in the picker. Guard against
-    // an account whose only offering is "default" so the list never empties.
-    const selectableSdkModels =
-      sdkModels.length > 1
-        ? sdkModels.filter((m) => m.value !== "default")
-        : sdkModels;
+    const concreteModels = sdkModels.filter(({ value }) => value !== "default");
+    const availableModels = concreteModels.length ? concreteModels : sdkModels;
+    const pickerModels = hasUserPicker ? availableModels : [...availableModels].sort((a, b) => claudePickerRank(a) - claudePickerRank(b));
 
     const defaultModelId = resolveClaudeDefaultModelId(
       sdkModels,
       config.defaultModel,
     );
 
-    const models: ModelInfo[] = selectableSdkModels.map((sdkModel) => {
+    const models: ModelInfo[] = pickerModels.map((sdkModel) => {
       const id = sdkModel.value;
-      const isFable = id === "fable" || (sdkModel.resolvedModel ?? id).startsWith("claude-fable-");
-      const defaultContextWindow = id.includes("haiku") ? 128_000 : 200_000;
+      const resolvedModel = sdkModel.resolvedModel ?? id;
+      const isFable = id === "fable" || resolvedModel.startsWith("claude-fable-");
+      const defaultContextWindow = resolvedModel.includes("haiku") ? 128_000 : 200_000;
       // Older CLIs may omit supportsFastMode from the model catalogue.
       const fallbackFastMode = id === "opus[1m]";
       return {
         id,
-        displayName: sdkModel.displayName,
+        displayName: sdkModel.displayName || (id === "default" ? "Default (recommended)" : id),
         description: sdkModel.description,
         isDefault: sdkModel.value === defaultModelId,
         capabilities: {
           streaming: true,
           vision: true,
           functionCalling: true,
-          reasoning: sdkModel.value.includes("opus"),
+          reasoning: resolvedModel.includes("opus"),
         },
         contextWindow: isFable ? CLAUDE_FABLE_CONTEXT_WINDOW : defaultContextWindow,
         supportsFastMode: sdkModel.supportsFastMode ?? fallbackFastMode,
@@ -3249,6 +3459,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       toolFn = (ClaudeSDK as any).tool ?? null;
       getSessionInfoFn = (ClaudeSDK as any).getSessionInfo ?? null;
       getSessionMessagesFn = (ClaudeSDK as any).getSessionMessages ?? null;
+      forkSdk = "forkSession" in ClaudeSDK ? ClaudeSDK : undefined;
       deleteSdkSessionFn = (ClaudeSDK as any).deleteSession ?? null;
       sdkLoaded = true;
       logInfo("SDK loaded successfully");
@@ -3422,7 +3633,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
    * What every CLI process needs, a run or an MCP host: the executable, an env
    * that signs in through the CLI, the setting sources, and local plugins.
    */
-  function buildProcessOptions(): SDKOptions {
+  function buildProcessOptions(askWhenAutoModeCannotCheck = false): SDKOptions {
     const runtime = resolveClaudeRuntime(config.binary);
     if (!runtime) {
       throw new Error("Claude is unavailable. Reinstall Mains to restore its bundled Claude runtime.");
@@ -3453,6 +3664,10 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     const options: SDKOptions = {
       pathToClaudeCodeExecutable: runtime.path,
       mcpServersDelivery: claudeMcpServersDelivery(runtime.source, configuredVersion),
+      // File-backed Workflow settings still travel by path. This controls inline settings only.
+      settingsDelivery: claudeSupports(runtime.source, configuredVersion, "2.1.327") ? "initialize" : "argv",
+      ...(askWhenAutoModeCannotCheck && claudeSupports(runtime.source, configuredVersion, "2.1.339")
+        ? { askWhenAutoModeCannotCheck: true } : {}),
       env: cleanEnv,
       settingSources: config.settingSources ?? ["user", "project", "local"],
     };
@@ -3678,6 +3893,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     outputStyle?: string;
     /** Experience mode — filters which mains tools the MCP server exposes. */
     mode?: ModeId;
+    interactive?: boolean;
     /** Per-run tool policy from the mode harness. */
     toolPolicy?: WorkRunToolPolicy | null;
     mateMcpServers?: readonly string[];
@@ -3709,9 +3925,11 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     } = args;
 
     const runConfig = { ...config, ...pickRunSettingConfig(args.configSnapshot ?? {}) } as ClaudeCodeAdapterConfig;
-    const processOptions = buildProcessOptions();
     const permissionMode =
       runPermissionMode ?? runConfig.permissionMode ?? DEFAULT_CLAUDE_PERMISSION_MODE;
+    const processOptions = buildProcessOptions(
+      !!runId && args.interactive === true && (mode === "work" || mode === "developer") && permissionMode === "auto",
+    );
     const settingSources = processOptions.settingSources!;
     // The bridge auto-allows this set, so it must see the *effective* list —
     // handing it the global default would auto-approve tools the run's policy
@@ -3727,6 +3945,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     const permissionBridge = runId
       ? createClaudePermissionBridge({
           runId,
+          askWhenAutoModeCannotCheck: processOptions.askWhenAutoModeCannotCheck,
           allowedTools: effectiveAllowedTools,
           permissionMode: livePermissionMode,
           restrictedToolset: !!toolPolicy?.allowedTools,
@@ -4056,8 +4275,9 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
    * available (no AI/custom title yet) — callers keep the provisional title.
    */
   async function readAutoTitle(sessionId: string, dir?: string): Promise<string | null> {
-    if (!getSessionInfoFn) return null;
+    const { signal } = discoveryScope;
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (signal.aborted || !getSessionInfoFn) return null;
       try {
         const info = await getSessionInfoFn(sessionId, dir ? { dir } : undefined);
         if (info?.summary && info.summary !== info.firstPrompt) {
@@ -4065,12 +4285,16 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           if (title) return title.length > 80 ? title.slice(0, 80) : title;
         }
       } catch (err) {
+        if (signal.aborted) return null;
         logWarn(
           `readAutoTitle attempt ${attempt + 1} failed:`,
           err instanceof Error ? err.message : String(err),
         );
       }
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 800));
+      if (attempt < 2) {
+        try { await delay(800, undefined, { signal }); }
+        catch { return null; }
+      }
     }
     return null;
   }
@@ -4375,11 +4599,8 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
               output += content;
             }
           } else if (msg.type === "result") {
-            const result = msg as SDKResultMessage;
-            if (result.subtype !== "success") throw new Error(describeClaudeResultError(result, assistantError));
-            if (result.is_error) {
-              throw new Error(result.result?.trim() || assistantError || "Claude could not complete this request.");
-            }
+            const failure = claudeResultFailure(msg as SDKResultMessage, { fallback: assistantError });
+            if (failure) throw new Error(failure.message);
           }
         }
         if (assistantError) throw new Error(assistantError);
@@ -4436,6 +4657,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             ? request.configSnapshot.outputStyle
             : config.outputStyle ?? undefined,
         mode: request.mode,
+        interactive: request.interactive,
         toolPolicy: request.toolPolicy,
         mateMcpServers: request.mateMcpServers,
         mateIntegrations: request.mateIntegrations,
@@ -4487,6 +4709,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             ? request.configSnapshot.outputStyle
             : undefined,
         mode: request.mode,
+        interactive: request.interactive,
         toolPolicy: request.toolPolicy,
         mateMcpServers: request.mateMcpServers,
         mateIntegrations: request.mateIntegrations,
@@ -4538,6 +4761,9 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
         throw new Error("There is no active Claude turn to steer. The message stays queued.");
       }
       const onEvent = cs.onEvent;
+      // A CLI that takes unanswered questions reads an open card as answered
+      // by this message, and has Claude wait for it.
+      const answersQuestions = cs.state.capabilities?.includes(ASK_USER_UNANSWERED_CAPABILITY) ?? false;
       const receipt = await input.send({
         type: "user", uuid: request.clientUserMessageId,
         session_id: cs.state.sessionId!, parent_tool_use_id: null,
@@ -4547,12 +4773,13 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           cs.state.hasAssistantContent = false;
           cs.state.lastAssistantMessage = undefined;
           cs.state.terminalToolNonExecutionKind = undefined;
+          cs.state.terminalQuestionSkip = undefined;
         }
         await emitUserPromptArtifact(onEvent, request.message, {
           ...request, contextSkills: request.skills, providerTurnId: turnId,
           delivery,
         });
-      });
+      }, answersQuestions ? () => replyToQuestionsInChat(request.runId) : undefined);
       return { turnId: receipt.turnId };
     },
 
@@ -4567,6 +4794,27 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       return { accepted: messages.some((message) => message.type === "user" &&
         message.uuid === clientUserMessageId && !message.parent_tool_use_id &&
         !message.parent_agent_id && isClaudeUserInput(message.message)) };
+    },
+
+    async forkIdleSession(request) {
+      const assert = queryLifecycle.checkpoint();
+      await ensureSDK();
+      const source = await lookupSessionId(request.sourceRunId);
+      assert();
+      if (!source || !forkSdk?.forkSession) throw new Error("Claude cannot fork this session.");
+      // A Work or Chat fork has its own new cwd. Look up the source by UUID
+      // across projects instead of looking for it in the empty directory.
+      const dir = request.execution.workspaceId ? request.execution.cwd : undefined;
+      const reply = request.claudeReply;
+      if (reply && source !== reply.sessionId) throw new Error("The source Claude session changed. Reload the conversation.");
+      const options = dir ? { dir } : undefined;
+      const forkOptions = reply
+        ? { ...options, upToMessageId: await resolveClaudeForkUuid(forkSdk, reply, dir, assert) }
+        : options;
+      assert();
+      const fork = await forkSdk.forkSession(source, forkOptions);
+      assert();
+      return { sessionId: fork.sessionId };
     },
 
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
@@ -4611,6 +4859,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             ? request.configSnapshot.outputStyle
             : undefined,
         mode: request.mode,
+        interactive: request.interactive,
         toolPolicy: request.toolPolicy,
         mateMcpServers: request.mateMcpServers,
         mateIntegrations: request.mateIntegrations,
@@ -4900,6 +5149,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
               if (
                 event.type === "tool_call" &&
                 event.metadata?.phase === "complete" &&
+                event.terminalStatus !== "canceled" &&
                 event.output
               ) {
                 for (const artEvent of extractArtifactsFromToolOutput(event.toolName, event.output)) {
@@ -4925,7 +5175,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
             try { assertDriver(); } catch { return; }
             if (title) {
               runsRepo
-                .updateRun(cs.runId, { title })
+                .updateRun(cs.runId, { title }, { generatedTitle: true })
                 .catch((err) => logError("Failed to persist auto title:", err));
             }
           });
@@ -4937,11 +5187,11 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           terminalToolNonExecutionKind: cs.state.terminalToolNonExecutionKind,
           aborted: signal.aborted || cs.abortController.signal.aborted,
           timedOut: false,
-          errorMessage: cs.state.lastResultError,
+          resultError: cs.state.lastResultError,
           timeoutMs: timeout,
         });
       } catch (error) {
-        const errorMessage = cs.state.lastResultError ?? (error instanceof Error ? error.message : String(error));
+        const errorMessage = error instanceof Error ? error.message : String(error);
 
         // Emit interrupted events for any pending tool calls
         const ts = Date.now();
@@ -4963,6 +5213,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           terminalToolNonExecutionKind: cs.state.terminalToolNonExecutionKind,
           aborted: signal.aborted || cs.abortController.signal.aborted,
           timedOut,
+          resultError: cs.state.lastResultError,
           errorMessage,
           timeoutMs: timeout,
         });
@@ -5028,6 +5279,13 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       }
     },
 
+    detachSession(runId) {
+      sessionIdMemo.delete(runId);
+      runCwdMemo.delete(runId);
+      mcpPolicies.delete(runId);
+      void mcpHosts.close(runId).catch((error) => logWarn("Could not detach Claude MCP host", error));
+    },
+
     async deleteSession(runId: string): Promise<void> {
       await mcpHosts.close(runId);
       // Resolve before clearing the memo — lookupSessionId reads it.
@@ -5048,8 +5306,8 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           if ((err as NodeJS.ErrnoException)?.code === "ENOTEMPTY") {
             throw Object.assign(new Error(`Claude session was only partly deleted. Some files remain on disk; clean them up before retrying. ${err instanceof Error ? err.message : String(err)}`), { cause: err });
           }
-          if ((err as NodeJS.ErrnoException)?.code !== "ENOENT" &&
-            !(err instanceof Error && err.message.includes(`Session ${sessionId} not found`))) throw err;
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code !== "ENOENT" && code !== "SESSION_NOT_FOUND") throw err;
           // A missing session throws — that is the already-deleted case, and it
           // must not block clearing our own reference to it.
           logWarn(
@@ -5091,6 +5349,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       queryFn = null;
       getSessionInfoFn = null;
       getSessionMessagesFn = null;
+      forkSdk = undefined;
       deleteSdkSessionFn = null;
       modelsCache.invalidate();
       invalidatePluginCaches();
@@ -5308,7 +5567,8 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     // cheap one-shot model call, mirroring the codex driver, and runs.service
     // sets it at run start; when the CLI does write an aiTitle, readAutoTitle
     // swaps it in once the initial run finishes (see executePrompt).
-    async generateTitle(goal: string, context?: WorkRunContextItem[]): Promise<string> {
+    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
+      signal?.throwIfAborted();
       try {
         let contextSnippet = "";
         if (context && context.length > 0) {
@@ -5336,11 +5596,13 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           .join("\n");
 
         const raw = await generateOneShotText(titlePrompt, {
+          signal,
           system:
             "You write short, descriptive titles. Output only the title text, nothing else.",
         });
         return cleanGeneratedTitle(raw, goal);
       } catch (err) {
+        signal?.throwIfAborted();
         logWarn("Title generation failed, using fallback:", err);
         return goal.slice(0, 50);
       }
@@ -5715,13 +5977,13 @@ function getDefaultModels(defaultModel?: string): ModelInfo[] {
  * is an API id and never matched an SDK alias at all) must not leave the
  * catalogue with no default. Otherwise fall back to the SDK's synthetic
  * "default" entry, which names the concrete model the CLI resolves to
- * ("Use the default model (currently …)"); we drop that entry from the picker,
- * but its text is the only signal for the CLI's own choice. Longest display
- * name wins so "Claude Opus [1M]" beats "Claude Opus" on the same hint.
+ * ("Use the default model (currently …)"). Prefer the concrete row so
+ * existing conversations still use the same default selection. Longest
+ * display name wins so "Claude Opus [1M]" beats "Claude Opus" on the same hint.
  * Failing both, the SDK lists models in preference order — take the first.
  */
 export function resolveClaudeDefaultModelId(
-  sdkModels: Array<{ value: string; displayName?: string; description?: string }>,
+  sdkModels: Array<{ value: string; resolvedModel?: string; displayName?: string; description?: string }>,
   configuredDefault?: string,
 ): string | undefined {
   const selectable = sdkModels.filter((m) => m.value !== "default");
@@ -5731,6 +5993,11 @@ export function resolveClaudeDefaultModelId(
   }
 
   const synthetic = sdkModels.find((m) => m.value === "default");
+  if (synthetic?.resolvedModel) {
+    const resolved = pool.find((m) => m.value === synthetic.resolvedModel) ??
+      pool.find((m) => m.resolvedModel === synthetic.resolvedModel);
+    if (resolved) return resolved.value;
+  }
   const hint = `${synthetic?.displayName ?? ""} ${synthetic?.description ?? ""}`
     .trim()
     .toLowerCase();
@@ -5739,7 +6006,9 @@ export function resolveClaudeDefaultModelId(
     let namedLength = 0;
     for (const model of pool) {
       const name = model.displayName?.trim().toLowerCase();
-      if (!name || !hint.includes(name)) continue;
+      if (!name) continue;
+      const start = hint.indexOf(name);
+      if (start < 0 || /^\.\d/.test(hint.slice(start + name.length))) continue;
       if (name.length > namedLength) {
         namedId = model.value;
         namedLength = name.length;
@@ -6041,6 +6310,7 @@ export function classifyOutcome(args: {
   terminalToolNonExecutionKind?: string;
   aborted: boolean;
   timedOut: boolean;
+  resultError?: string;
   errorMessage?: string;
   timeoutMs: number;
 }): DriverOutcome {
@@ -6050,11 +6320,18 @@ export function classifyOutcome(args: {
     terminalToolNonExecutionKind,
     aborted,
     timedOut,
+    resultError,
     errorMessage,
     timeoutMs,
   } = args;
   // DriverOutcome.stopReason is `string | undefined`; coerce null → undefined.
   const stopReason = rawStopReason ?? undefined;
+
+  // The SDK may throw a generic process exit after a specific failed result.
+  // Never infer cancellation or timeout from words in a tool name or API reply.
+  if (resultError && !aborted && !timedOut) {
+    return { status: "failed", summary: resultError, stopReason, usage };
+  }
 
   // Success path: no error, stopReason indicates normal completion (or undefined).
   if (!errorMessage && !timedOut && !aborted) {

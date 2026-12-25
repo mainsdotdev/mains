@@ -1,4 +1,5 @@
 import { CHANNELS } from "@mains/contracts/channels";
+import { IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
 import type {
   ArtifactImage,
   ContinueRunPayload,
@@ -428,7 +429,7 @@ export class DemoBackend implements DemoHandler {
           name: snapshot.backend.name,
           appVersion: snapshot.backend.appVersion,
           protocolVersion: WS_PROTOCOL_VERSION,
-          capabilities: ["runs", "workspace", "providers", "space", "projects", "collections"],
+          capabilities: ["runs", "workspace", "providers", "space", "projects", "collections", IDLE_FORK_CAPABILITY],
           serverTime: now(),
         };
       case CHANNELS.account.get:
@@ -681,15 +682,28 @@ export class DemoBackend implements DemoHandler {
 
   private fork(payload: ForkRunPayload): { runId: string; sourceRunId: string } {
     const source = this.runs.find((run) => run.id === payload.sourceRunId);
-    const { runId } = this.execute({
-      accountId: "demo-account",
-      spaceId: String(source?.spaceId ?? this.spaces[0]?.id ?? ""),
-      providerId: source?.providerId ?? "codex",
-      goal: payload.message,
-      ...(source ? { conversationSettings: conversationSettingsFrom(source.configSnapshot as Json) ?? undefined } : {}),
-      ...(source?.workspaceId ? { workspaceId: source.workspaceId } : {}),
-      ...(source?.collectionId ? { collectionId: source.collectionId } : {}),
-    });
+    if (!source || source.accountId !== payload.accountId || source.isArchived || source.isReplica ||
+        source.status === "running" || source.status === "queued") throw new Error("Fork a finished local conversation.");
+    const runId = `demo-run-${Date.now()}-${++this.runCounter}`;
+    const turns = new Map((this.turns.get(source.id) ?? []).filter((turn) => turn.status === "completed")
+      .map((turn) => [turn.id, (turn.metadata as Json | null)?.providerTurnId]));
+    const messages = (this.artifacts.get(source.id) ?? []).filter((row) => row.kind === "user-prompt" ||
+      row.kind === "report" && !row.metadata?.isFromSubagent).map((row) => ({
+      ...row, id: this.nextId++, runId,
+      metadata: { forkHistory: true, source: row.metadata?.source, attachments: row.metadata?.attachments,
+        forkTurnId: row.metadata?.forkTurnId ?? turns.get(Number(row.metadata?.turnId)) },
+    }));
+    let end = messages.length;
+    if (payload.lastTurnId !== undefined) {
+      end = messages.findLastIndex((row) => row.kind === "report" && row.metadata.forkTurnId === payload.lastTurnId) + 1;
+      if (!end) throw new Error("Unknown reply");
+    }
+    this.runs.push({ ...source, id: runId, title: `Fork of ${source.title ?? "chat"}`, goal: null, status: "succeeded",
+      startedAt: null, endedAt: null, pinnedAt: null, lastError: null, createdAt: now(), updatedAt: now() });
+    this.artifacts.set(runId, messages.slice(0, end));
+    this.toolCalls.set(runId, []);
+    this.turns.set(runId, []);
+    this.push(CHANNELS.runs.updated, { runId, ts: Date.now() });
     return { runId, sourceRunId: payload.sourceRunId };
   }
 
@@ -706,6 +720,8 @@ export class DemoBackend implements DemoHandler {
       });
     }
     run.status = "canceled";
+    const active = this.turns.get(runId)?.at(-1);
+    if (active?.status === "active") Object.assign(active, { status: "completed", endedAt: now() });
     run.endedAt = now();
     run.updatedAt = now();
     this.push(CHANNELS.runs.statusChanged, { runId, status: "canceled", ts: Date.now() });
@@ -735,6 +751,10 @@ export class DemoBackend implements DemoHandler {
     contextSkills?: SkillSummary[],
   ): void {
     const scenario = demoScenarioForPrompt(prompt, contextSkills);
+    const turns = this.turns.get(run.id) ?? [];
+    turns.push({ id: this.nextId++, runId: run.id, turnIndex: turns.length, status: "active", model: run.model,
+      startedAt: now(), createdAt: now(), endedAt: null });
+    this.turns.set(run.id, turns);
     this.push(CHANNELS.runs.statusChanged, { runId: run.id, status: "running", ts: Date.now() });
 
     const files = (attachments ?? []).map((attachment) => ({
@@ -852,7 +872,7 @@ export class DemoBackend implements DemoHandler {
       kind,
       content,
       path: null,
-      metadata,
+      metadata: { ...metadata, turnId: this.turns.get(run.id)?.at(-1)?.id },
       createdAt: now(),
     });
     run.updatedAt = now();
@@ -948,6 +968,9 @@ export class DemoBackend implements DemoHandler {
 
   private finishRun(run: DemoRun): void {
     if (run.status !== "running") return;
+    const turn = this.turns.get(run.id)?.at(-1);
+    if (turn?.status === "active") Object.assign(turn, { status: "completed", endedAt: now(),
+      metadata: { providerTurnId: `demo-turn-${turn.id}` } });
     run.status = "succeeded";
     run.endedAt = now();
     run.updatedAt = now();

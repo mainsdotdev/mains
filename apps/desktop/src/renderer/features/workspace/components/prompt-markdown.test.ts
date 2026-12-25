@@ -27,6 +27,14 @@ function Location() {
 }
 
 describe("PromptMarkdown", () => {
+  it("preserves the starting number of a sent prompt", () => {
+    const { container } = render(createElement(MemoryRouter, null,
+      createElement(PromptMarkdown, null, "2. adımı uygulamak kolay mı?"),
+    ));
+
+    expect(container.querySelector("ol")?.start).toBe(2);
+  });
+
   it("restores saved Atlas icons, opens pages and preserves sentence punctuation", () => {
     const pages = [
       { pageId: "roadmap-1", title: "Product Roadmap", icon: "emoji:🗺️" },

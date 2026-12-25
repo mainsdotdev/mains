@@ -65,6 +65,70 @@ async function chooseVoice(name: string) {
 }
 
 describe("Codex voice preview", () => {
+  it("plays the English recording for each account voice on demand without changing the account", () => {
+    const options = props();
+    const voices = ["fathom", "vale", "maple", "cove", "glimmer", "bubbie", "orbit", "ember", "juniper", "breeze",
+      "aube", "rivage", "sonna", "miko", "neer", "leher", "himari", "rindo", "haetsal", "hanul", "viola",
+      "rio", "tonada", "faro", "arrullo", "tinta"];
+    const voiceNames = { fathom: "Arbor", glimmer: "Sol", orbit: "Spruce", rindo: "Rindō" };
+    const voiceDetails = Object.fromEntries(voices.map((id) => [
+      id, { previewUrl: `https://persistent.oaistatic.com/voice/previews/${id}.en.sample.m4a` },
+    ]));
+    const view = render(<CodexVoiceSettings {...options} />);
+    for (const [index, selectedVoice] of voices.entries()) {
+      const catalog = { voices, defaultVoice: voices[0], accountPreference: { selectedVoice, voiceNames, voiceDetails } };
+      view.rerender(<CodexVoiceSettings {...options} catalog={catalog} />);
+      expect(audio).toHaveLength(index);
+      fireEvent.click(screen.getByRole("button", { name: /^Preview .+ voice$/ }));
+      expect(audio[index].src).toBe(voiceDetails[selectedVoice].previewUrl);
+      expect(audio[index].play).toHaveBeenCalledOnce();
+      act(() => { audio[index].dispatchEvent(new Event("ended")); });
+    }
+    expect(audio).toHaveLength(26);
+    expect(options.onSelectVoice).not.toHaveBeenCalled();
+    expect(options.onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("groups new voices by their advertised accent, previews in English and saves only the native ID", async () => {
+    const options = props();
+    const previewUrl = "https://persistent.oaistatic.com/voice/previews/new.en.abc.m4a";
+    options.catalog = {
+      voices: ["cove", "new"], defaultVoice: "cove",
+      accountPreference: {
+        selectedVoice: "cove", voiceNames: { new: "Future" },
+        voiceDetails: { new: { accent: "French", description: "Warm and calm", previewUrl } },
+      },
+    };
+    render(<CodexVoiceSettings {...options} />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    const french = screen.getByRole("group", { name: "French" });
+    const option = within(french).getByRole("option", { name: /Future/ });
+    expect(option.textContent).toContain("Warm and calm");
+    expect(audio).toHaveLength(0);
+    await act(async () => { fireEvent.click(option); });
+    expect(audio[0].src).toBe(previewUrl);
+    expect(options.onSelectVoice).toHaveBeenCalledExactlyOnceWith("new");
+    expect(options.onUpdate).not.toHaveBeenCalled();
+    expect(screen.getByText("Future")).toBeTruthy();
+  });
+
+  it("does not load a non-English recording from a paired backend and uses the latest catalog on replay", () => {
+    const options = props();
+    const catalog = (lang: string) => ({
+      voices: ["aube"], defaultVoice: "aube",
+      accountPreference: { selectedVoice: "aube", voiceNames: {},
+        voiceDetails: { aube: { previewUrl: `https://persistent.oaistatic.com/voice/previews/aube.${lang}.1234.m4a` } } },
+    });
+    const view = render(<CodexVoiceSettings {...options} catalog={catalog("tr")} />);
+    const preview = () => screen.getByRole("button", { name: "Preview Aube voice" }) as HTMLButtonElement;
+    expect(preview().disabled).toBe(true);
+    view.rerender(<CodexVoiceSettings {...options} catalog={catalog("en")} />);
+    expect(audio).toHaveLength(0);
+    fireEvent.click(preview());
+    expect(audio[0].src).toContain("aube.en.1234.m4a");
+    expect(options.onSelectVoice).not.toHaveBeenCalled();
+  });
+
   it.each([["Sphere", "sphere"], ["Aurora", "aurora"]] as const)("saves %s and updates the preview while retaining its current playback", async (label, orbStyle) => {
     const options = props();
     const view = render(<CodexVoiceSettings {...options} />);

@@ -1,10 +1,12 @@
-import { useState, useRef, useCallback, useLayoutEffect, type RefObject } from "react";
+import { useState, useRef, useCallback, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { getProviderVariant } from "@/lib/provider-variants";
+import { HandoffModelSelect, type HandoffPicker } from "./handoff-model-select";
 import { ComposerPermissionDropdown } from "./composer-permission-dropdown";
 import { useIsMobile } from "@/lib/platform";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import {
   CompactComposerControls,
+  DictationButton,
   SendButton,
   ModelSelectDropdown,
   FileUploadDropdown,
@@ -19,9 +21,11 @@ import {
 import { useClickOutside } from "@/hooks/use-click-outside";
 import type { FloatingChatMode } from "../../../../shared/floating-chat";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
+import type { ModeId } from "@mains/contracts/modes";
 import { Microphone, Plus } from "@/components/ui/icons";
 import { VoiceMuteButton } from "./voice-mute-button";
 import type { ComposerPrimaryAction } from "../lib/composer-controls";
+import type { ComposerDictation } from "../hooks/use-composer-dictation";
 import type { ModelServiceTier } from "@mains/contracts/run-settings";
 import type { ProviderVariant } from "@/lib/provider-variants";
 
@@ -30,7 +34,13 @@ interface InputToolbarProps {
   assistantMultiline?: boolean;
   primaryAction: ComposerPrimaryAction & { onClick: () => void };
   voiceMute?: { muted: boolean; disabled: boolean; onToggle: () => void };
+  /** Absent where dictation is unavailable. */
+  dictation?: Pick<ComposerDictation, "phase" | "progress" | "onLevel" | "toggle"> & { disabled: boolean };
   variant: ProviderVariant;
+  mode?: ModeId;
+  providerInactive?: boolean;
+  handoffPicker?: HandoffPicker;
+  renderProviders?: (close: () => void) => ReactNode;
   isLoading: boolean;
   // Model
   selectedModelDisplayName: string;
@@ -82,7 +92,12 @@ export function InputToolbar({
   assistantMultiline = false,
   primaryAction,
   voiceMute,
+  dictation,
   variant,
+  mode,
+  providerInactive,
+  handoffPicker,
+  renderProviders,
   isLoading,
   selectedModelDisplayName,
   modelDisplayNames,
@@ -117,7 +132,7 @@ export function InputToolbar({
   floatingChatMode,
 }: InputToolbarProps) {
   const isMobile = useIsMobile();
-  const modeConfig = useModeConfig();
+  const modeConfig = useModeConfig(mode);
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showFileDropdown, setShowFileDropdown] = useState(false);
   const [showPermissionDropdown, setShowPermissionDropdown] = useState(false);
@@ -201,11 +216,14 @@ export function InputToolbar({
     aria-label={attachmentMode === "images" ? "Upload images" : "Upload files"}
     accept={attachmentMode === "images" ? FILE_TYPES.IMAGE : undefined} multiple onChange={handleFileChange} />;
 
+  const mateColor = assistantComposer
+    ? "text-[color:color-mix(in_srgb,var(--mate-color)_60%,var(--color-primary-950))] dark:text-[color:var(--mate-color)]"
+    : undefined;
   const actionButtons = (
     <>
-      {voiceMute && <VoiceMuteButton {...voiceMute} className={assistantComposer
-        ? "text-[color:color-mix(in_srgb,var(--mate-color)_60%,var(--color-primary-950))] dark:text-[color:var(--mate-color)]"
-        : undefined} />}
+      {dictation && <DictationButton phase={dictation.phase} progress={dictation.progress} disabled={dictation.disabled}
+        onToggle={dictation.toggle} onLevel={dictation.onLevel} className={mateColor} />}
+      {voiceMute && <VoiceMuteButton {...voiceMute} className={mateColor} />}
       <SendButton
         loading={primaryAction.kind === "send" && isLoading}
         showStop={primaryAction.kind === "stop"}
@@ -238,6 +256,34 @@ export function InputToolbar({
     </div>;
   }
 
+  const dropdown = {
+    isOpen: showModelDropdown,
+    onToggle: () => setShowModelDropdown(!showModelDropdown),
+    onClose: () => setShowModelDropdown(false),
+    dropdownRef: modelDropdownRef,
+    openUpward: true,
+    iconOnly: layout === "floating",
+  };
+  const modelPicker = handoffPicker ? (
+    <HandoffModelSelect {...dropdown} picker={handoffPicker}
+      trigger={{ model: selectedModelDisplayName, variant, effortLevel, thinkingMode }} />
+  ) : (
+    <ModelSelectDropdown {...dropdown}
+      providerInactive={providerInactive}
+      renderProviders={renderProviders}
+      model={selectedModelDisplayName}
+      models={modelDisplayNames}
+      modelEffortLevelsByModel={modelEffortLevelsByDisplayName}
+      onModelChange={onModelChange}
+      thinkingMode={thinkingMode}
+      effortLevel={effortLevel}
+      onEffortLevelChange={onEffortLevelChange}
+      onThinkingModeToggle={onThinkingModeToggle}
+      isLoading={isLoadingModels}
+      variant={variant}
+    />
+  );
+
   if (layout === "floating") {
     return (
       <div className="contents">
@@ -246,26 +292,9 @@ export function InputToolbar({
           {uploadInput}
         </div>
         <div className="col-start-3 row-start-1 flex h-8 items-center gap-0 *:shrink-0">
-          <ModelSelectDropdown
-            model={selectedModelDisplayName}
-            models={modelDisplayNames}
-            modelEffortLevelsByModel={modelEffortLevelsByDisplayName}
-            onModelChange={onModelChange}
-            thinkingMode={thinkingMode}
-            effortLevel={effortLevel}
-            onEffortLevelChange={onEffortLevelChange}
-            onThinkingModeToggle={onThinkingModeToggle}
-            isOpen={showModelDropdown}
-            onToggle={() => setShowModelDropdown(!showModelDropdown)}
-            onClose={() => setShowModelDropdown(false)}
-            dropdownRef={modelDropdownRef}
-            openUpward
-            isLoading={isLoadingModels}
-            variant={variant}
-            iconOnly
-          />
-          {speedControl}
-          {modeConfig.showPermissionControls && <ComposerPermissionDropdown workspacePath={workspacePath}
+          {modelPicker}
+          {!providerInactive && speedControl}
+          {!providerInactive && modeConfig.showPermissionControls && <ComposerPermissionDropdown workspacePath={workspacePath}
             permissionMode={permissionMode}
             onPermissionModeChange={onPermissionModeChange}
             isOpen={showPermissionDropdown}
@@ -293,8 +322,9 @@ export function InputToolbar({
         <div className="relative ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-0.5 gap-y-1.5 pr-2 *:max-w-full *:shrink-0">
           {uploadButton}
           {uploadInput}
-          {isMobile ? (
+          {isMobile && !providerInactive && !handoffPicker ? (
             <CompactComposerControls
+              renderProviders={renderProviders}
               variant={variant}
               model={selectedModelDisplayName}
               models={modelDisplayNames}
@@ -315,27 +345,11 @@ export function InputToolbar({
             />
           ) : (
             <>
-              <ModelSelectDropdown
-                model={selectedModelDisplayName}
-                models={modelDisplayNames}
-                modelEffortLevelsByModel={modelEffortLevelsByDisplayName}
-                onModelChange={onModelChange}
-                thinkingMode={thinkingMode}
-                effortLevel={effortLevel}
-                onEffortLevelChange={onEffortLevelChange}
-                onThinkingModeToggle={onThinkingModeToggle}
-                isOpen={showModelDropdown}
-                onToggle={() => setShowModelDropdown(!showModelDropdown)}
-                onClose={() => setShowModelDropdown(false)}
-                dropdownRef={modelDropdownRef}
-                openUpward={true}
-                isLoading={isLoadingModels}
-                variant={variant}
-              />
-              {speedControl}
+              {modelPicker}
+              {!providerInactive && speedControl}
             </>
           )}
-          {modeConfig.showPermissionControls && (
+          {!providerInactive && modeConfig.showPermissionControls && (
             <ComposerPermissionDropdown workspacePath={workspacePath}
               permissionMode={permissionMode}
               onPermissionModeChange={onPermissionModeChange}
@@ -353,7 +367,7 @@ export function InputToolbar({
               goalMode={goalMode}
             />
           )}
-          {getProviderVariant(variant).supportsGoalMode &&
+          {!providerInactive && getProviderVariant(variant).supportsGoalMode &&
             modeConfig.showGoalControls &&
             onGoalModeToggle && (
               <GoalButton goalMode={!!goalMode} onToggle={onGoalModeToggle} />

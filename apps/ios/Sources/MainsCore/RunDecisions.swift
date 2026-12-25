@@ -86,6 +86,7 @@ public struct PendingApproval: Decodable, Identifiable, Sendable {
     public var description: String?
     public var defaultToNo: Bool?
     public var suppressAlwaysAllowRule: Bool?
+    public let autoModeUnchecked: Bool
     var sessionOwner: Int? = nil
     public var id: DecisionIdentity { .approval(runID: runId, requestID: requestId, token: approvalToken) }
     public var supported: Bool { ["tool_approval", "ask_user", "elicitation"].contains(kind) }
@@ -98,7 +99,7 @@ public struct PendingApproval: Decodable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case requestId, runId, toolName, kind, expiresAt, approvalToken, toolInput, header, question, options, multiSelect,
-             isOther, isSecret, elicitationMode, requestedSchema, url, description, defaultToNo, suppressAlwaysAllowRule
+             isOther, isSecret, elicitationMode, requestedSchema, url, description, defaultToNo, suppressAlwaysAllowRule, autoModeUnchecked
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -115,6 +116,11 @@ public struct PendingApproval: Decodable, Identifiable, Sendable {
         url = try c.decodeWireIfPresent(String.self, forKey: .url); description = try c.decodeWireIfPresent(String.self, forKey: .description)
         defaultToNo = try c.decodeWireIfPresent(Bool.self, forKey: .defaultToNo)
         suppressAlwaysAllowRule = try c.decodeWireIfPresent(Bool.self, forKey: .suppressAlwaysAllowRule)
+        autoModeUnchecked = try c.decodeWireIfPresent(Bool.self, forKey: .autoModeUnchecked) ?? false
+        if autoModeUnchecked {
+            defaultToNo = true
+            suppressAlwaysAllowRule = true
+        }
     }
 }
 
@@ -132,13 +138,26 @@ public struct ApprovalPresentation: Sendable {
     public let preview: ApprovalToolPreview
     public let parameters: [Parameter]
     public init(_ approval: PendingApproval) {
-        let input = ApprovalToolPreview.normalized(approval.toolInput ?? .null), meta = input["_meta"]
+        let raw = approval.toolInput ?? .null
+        let input = approval.autoModeUnchecked ? raw : ApprovalToolPreview.normalized(raw)
+        let meta = input["_meta"]
         let header = ToolPresentation.header(for: approval.toolName)
         preview = ApprovalToolPreview.resolve(name: approval.toolName, input: input)
         switch preview {
         case .command: symbol = "terminal"
         case .files: symbol = header.symbol == "puzzlepiece.extension" ? "pencil" : header.symbol
         case .fields: symbol = header.symbol
+        }
+        if approval.autoModeUnchecked {
+            // An unchecked tool's own display metadata cannot replace its identity or arguments.
+            label = approval.toolName
+            title = approval.question ?? "Auto mode couldn’t check this action. Allow it once?"
+            subtitle = approval.description
+            risk = nil
+            parameters = input.objectValue.keys.sorted().enumerated().map { index, key in
+                Parameter(id: index, label: Self.titleCase(key), value: decisionJSONText(input[key]))
+            }
+            return
         }
         let fallback = symbol == "terminal" ? "Bash" : header.name
         label = meta["connector_name"].string ?? input["serverName"].string ?? fallback

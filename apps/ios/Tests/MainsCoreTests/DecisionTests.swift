@@ -20,6 +20,44 @@ private final class DecisionFaults {
 }
 
 extension SessionIntegrationTests {
+    @Test(arguments: [true, false])
+    @MainActor func uncheckedAutoActionUsesOneBoundDecision(approved: Bool) async throws {
+        let endpoint = ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"]!
+        let storage = MemoryStorage()
+        let session = BackendSession(storage: storage)
+        await session.restore(); session.setActive(true)
+        defer { session.setActive(false) }
+        let encoded = endpoint.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        try await session.pair(PairingLink("mains://pair#code=ios-test&endpoint=\(encoded)"), deviceName: "Test iPhone")
+        try await eventually { session.isConnected }
+        var request = URLRequest(url: URL(string: endpoint + "/test/inbox")!)
+        request.httpMethod = "POST"; request.httpBody = Data(#"{"autoModeUnchecked":true}"#.utf8)
+        _ = try await URLSession.shared.data(for: request)
+        await session.refresh()
+        await session.selectConversation("inbox-waiting")
+        try await eventually { session.pendingApprovals.count == 1 }
+        let approval = try #require(session.pendingApprovals.first)
+        #expect(approval.autoModeUnchecked && approval.defaultToNo == true && approval.suppressAlwaysAllowRule == true)
+        #expect(approval.approvalToken == "inbox-incarnation")
+        let display = ApprovalPresentation(approval)
+        #expect(display.label == "Bash" && display.title.contains("Auto mode"))
+        guard case let .command(command) = display.preview else { Issue.record("Expected Bash preview"); return }
+        #expect(command.command == "npm test")
+        await #expect(throws: MainsError.self) { try await session.respondToApproval(approval, approved: true, answer: "acceptForSession") }
+        try await session.respondToApproval(approval, approved: approved)
+        #expect(session.pendingApprovals.isEmpty)
+        await #expect(throws: MainsError.self) { try await session.respondToApproval(approval, approved: !approved) }
+        let (data, _) = try await URLSession.shared.data(from: URL(string: endpoint + "/observations")!)
+        let calls = try JSONDecoder().decode([JSONValue].self, from: data).filter { $0["channel"].string == "runs:toolApprovalResponse" }
+        #expect(calls.count == 1)
+        let call = try #require(calls.first)
+        #expect(call["commandId"].string?.isEmpty == false)
+        #expect(call["args"].array == [.object(["requestId": .string("inbox-decision"),
+            "approvalToken": .string("inbox-incarnation"), "approved": .bool(approved)])])
+        let cache = try Wire.encoder().encode(try #require(storage.snapshot))
+        #expect(!String(decoding: cache, as: UTF8.self).contains("inbox-incarnation"))
+    }
+
     @Test @MainActor func decisionsUseRealWireCodecAndExistingBackendChannels() async throws {
         let endpoint = ProcessInfo.processInfo.environment["MAINS_TEST_BACKEND"]!
         let storage = MemoryStorage()

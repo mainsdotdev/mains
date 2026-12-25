@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-Mains Desktop updates itself from the latest GitHub release. Security fixes ship in that release and in the Mains Server package built from the same version. An iPhone build is supported while it pairs with one of those backends. The production Bridge hub is supported at its current deployment.
+Mains Desktop updates itself from the latest GitHub release. Security fixes ship in that release and in the Mains Server package built from the same version. The native iPhone app is supported when paired with one of those backends. The production Bridge hub is supported at its current deployment.
 
 | Version | Supported |
 |---------|-----------|
 | Latest Mains Desktop release | Yes |
 | Mains Server package from that same release | Yes |
-| iPhone apps paired with a supported backend | Yes |
+| Native iPhone app paired with a supported backend | Yes |
 | Bridge hub (`https://bridge.mains.dev`) | Yes |
 | Older desktop and server releases, including 0.2.x | No |
 | Windows desktop beta | No |
@@ -40,7 +40,7 @@ Reports against a supported version of the following are in scope:
 
 ## Out of Scope
 
-- Vulnerabilities that only affect a third-party dependency or an upstream agent (Claude Code, Codex, Copilot, Cursor, and their CLIs). Report those upstream. A bypass of a check Mains itself enforces is still in scope.
+- Vulnerabilities that only affect a third-party dependency or an upstream agent (Claude Code, Codex, Cursor, OpenCode, Antigravity, and their CLIs). Report those upstream. A bypass of a check Mains itself enforces is still in scope.
 - Issues that require physical access to an unlocked machine, or an owner session that is already compromised.
 - Social engineering.
 - Publishing a server on the open internet without the documented TLS proxy. Missing authentication on a supported bind — loopback, `--lan`, Tailscale, or SSH — is in scope.

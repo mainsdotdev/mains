@@ -2,6 +2,7 @@ import { app, protocol } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 import { HTML_APP_SCHEME } from "../../../shared/html-apps";
+import { resolveAccountAvatarPath } from "@mains/backend/modules/account";
 import {
   imageProxyService,
   SsrfBlockedError,
@@ -204,7 +205,15 @@ function serveLocalPng(baseDir: string, rawName: string): Response {
  * Register the protocol handler for mains-img:// URLs.
  * Must be called AFTER app.ready (inside initializeApp).
  */
-export function registerImageProxyHandler() {
+export function registerImageProxyHandler(getRendererOrigin: () => string | undefined) {
+  function allowMenuImage(request: Request, response: Response) {
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== "null" && origin === getRendererOrigin()) {
+      response.headers.set("Access-Control-Allow-Origin", origin);
+    }
+    response.headers.set("Vary", "Origin");
+  }
+
   // Serve browser capture PNGs from userData/browser-captures with path safety.
   protocol.handle("mains-capture", async (request) => {
     try {
@@ -228,7 +237,9 @@ export function registerImageProxyHandler() {
       const requestUrl = new URL(request.url);
       const raw = decodeURIComponent(requestUrl.pathname.replace(/^\/+/, ""));
       const baseDir = path.join(app.getPath("userData"), "app-icons");
-      return serveLocalPng(baseDir, raw);
+      const response = serveLocalPng(baseDir, raw);
+      if (response.ok) allowMenuImage(request, response);
+      return response;
     } catch (error) {
       console.error("[mains-appicon] handler error:", error);
       return new Response("App icon error", { status: 500 });
@@ -238,7 +249,13 @@ export function registerImageProxyHandler() {
   protocol.handle("mains-localimg", async (request) => {
     try {
       const requestUrl = new URL(request.url);
-      return await serveLocalImage(requestUrl);
+      const response = await serveLocalImage(requestUrl);
+      // Only a successfully served, signed account avatar may be copied into a menu.
+      const file = requestUrl.searchParams.get("path");
+      if (response.ok && file && file === resolveAccountAvatarPath(`mains-avatar:${path.basename(file)}`)) {
+        allowMenuImage(request, response);
+      }
+      return response;
     } catch (error) {
       console.error("[mains-localimg] handler error:", error);
       return new Response("Local image proxy error", { status: 500 });
@@ -286,8 +303,9 @@ export function registerImageProxyHandler() {
         return new Response("Only HTTP(S) URLs are supported", { status: 400 });
       }
 
-      // GitHub: authenticated fetch (SSRF-guarded, auth dropped on redirect)
-      if (imageProxyService.matchUrlToGithub(originalUrl)) {
+      // Menu images must never use GitHub credentials or the authenticated image cache.
+      const menuImage = requestUrl.hostname === "favicon" || requestUrl.hostname === "avatar";
+      if (!menuImage && imageProxyService.matchUrlToGithub(originalUrl)) {
         const headers = await imageProxyService.buildGithubAuthHeaders();
         if (headers) {
           const response = await withRemoteFetchSlot(() =>
@@ -319,7 +337,7 @@ export function registerImageProxyHandler() {
       const tooLarge = checkContentLength(response);
       if (tooLarge) return tooLarge;
 
-      return new Response(enforceMaxBytes(response.body, MAX_IMAGE_SIZE), {
+      const result = new Response(enforceMaxBytes(response.body, MAX_IMAGE_SIZE), {
         status: response.status,
         headers: {
           "Content-Type":
@@ -327,6 +345,8 @@ export function registerImageProxyHandler() {
           "Cache-Control": "private, max-age=3600",
         },
       });
+      if (menuImage) allowMenuImage(request, result);
+      return result;
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
         // Target resolved to a private/loopback/link-local address (or wasn't

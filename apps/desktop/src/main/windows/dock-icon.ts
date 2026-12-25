@@ -47,10 +47,7 @@ export function getAppIconPath(id: AppIconId): string {
     return path.join(app.getAppPath(), "src/renderer/public", assetPath);
   }
 
-  // NativeImage reads the extraResource copy outside app.asar. Vite's public
-  // copy remains in the renderer bundle so the picker can display previews.
-  const resourcePath = path.join(process.resourcesPath, assetPath);
-  if (fs.existsSync(resourcePath)) return resourcePath;
+  // NativeImage and the Settings picker share Vite's copy in app.asar.
   return path.join(app.getAppPath(), ".vite/renderer", assetPath);
 }
 
@@ -84,6 +81,7 @@ function loadDockImage(id: AppIconId): NativeImage {
   const padded = nativeImage.createFromBitmap(bitmap, {
     width: ICON_CANVAS_SIZE,
     height: ICON_CANVAS_SIZE,
+    scaleFactor: 4,
   });
   if (padded.isEmpty()) throw new Error("That app icon could not be loaded");
   return padded;

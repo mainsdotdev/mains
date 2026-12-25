@@ -1,13 +1,13 @@
 import { formatEffortLevel } from "@/lib/format";
 import { useRef, useState, type ReactNode } from "react";
-import DropdownWrapper from "../dropdown-wrapper";
+import { ModelMenu } from "./model-menu";
 import { Button } from "../button";
 import Text from "../text";
 import { ArrowUp, Brain, BoltFill, Check } from "../icons";
 import { Bolt } from "../icons/space";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { getModelIcon } from "@/lib/model-icons";
-import { formatComposerModelName, formatModelDisplayName, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
+import { formatComposerModelName, formatModelDisplayName, hasProviderQualifiedModels, groupModelsByOpenCodeProvider, openCodeModelParts, selectableModelNames } from "@/lib/model-display";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { ULTRACODE_GRADIENT_TEXT } from "./ultracode-styles";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
@@ -15,6 +15,7 @@ import type { ModelServiceTier } from "@mains/contracts/run-settings";
 
 interface CompactComposerControlsProps {
   variant: ProviderVariant;
+  renderProviders?: (close: () => void) => ReactNode;
   model: string;
   models: string[];
   onModelChange: (model: string) => void;
@@ -61,6 +62,7 @@ const ROW_IDLE =
  */
 export function CompactComposerControls({
   variant,
+  renderProviders,
   model,
   models,
   onModelChange,
@@ -121,21 +123,28 @@ export function CompactComposerControls({
         <ArrowUp className="size-3.5 shrink-0 rotate-180" />
       </Button>
 
-      <DropdownWrapper
+      <ModelMenu
         isOpen={isOpen}
-        aria-label="Composer controls"
+        triggerRef={containerRef}
         openUpward
-        minWidth="min-w-52"
+        compact
+        renderProviders={renderProviders}
+        onClose={() => setIsOpen(false)}
       >
-        <div className="max-h-[60vh] overflow-auto noscrollbar py-1">
+        <div key={variant} className={`${renderProviders ? "h-full" : "max-h-[60vh]"} overflow-y-auto overscroll-contain noscrollbar rounded-2xl py-1`}>
+          {renderProviders && !modelList.length && (
+            <Text as="div" size="s" tone="muted" role="status" className="px-3 py-2">
+              {isLoadingModels ? "Loading models…" : "No models available"}
+            </Text>
+          )}
           {modelList.length > 0 && (
             <>
-              {variant !== "opencode" && <Section>Model</Section>}
-              {(variant === "opencode" ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group) => (
+              {!hasProviderQualifiedModels(variant) && <Section>Model</Section>}
+              {(hasProviderQualifiedModels(variant) ? groupModelsByOpenCodeProvider(modelList) : [{ provider: "", models: modelList }]).map((group) => (
                 <div key={group.provider || "models"}>
                   {group.provider && <Section>{group.provider}</Section>}
               {group.models.map((m) => {
-                const parts = variant === "opencode" ? openCodeModelParts(m) : null;
+                const parts = hasProviderQualifiedModels(variant) ? openCodeModelParts(m) : null;
                 const name = parts?.name ?? formatModelDisplayName(m, variant);
                 const active = model === m;
                 return (
@@ -163,8 +172,8 @@ export function CompactComposerControls({
 
           {hasEffortLevels ? (
             <>
-              <Section>Reasoning</Section>
-              {variant !== "codex" && (
+              <Section>{variant === "pi" ? "Thinking Level" : "Reasoning"}</Section>
+              {variant !== "codex" && variant !== "pi" && (
                 <Button
                   type="button"
                   role="menuitemradio"
@@ -291,7 +300,7 @@ export function CompactComposerControls({
             </>
           )}
         </div>
-      </DropdownWrapper>
+      </ModelMenu>
     </div>
   );
 }

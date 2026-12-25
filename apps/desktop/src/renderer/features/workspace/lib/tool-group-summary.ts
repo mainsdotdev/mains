@@ -53,6 +53,13 @@ export function summarizeToolCalls(events: RunEvent[]): string {
   let vendorOrder = Number.MAX_SAFE_INTEGER;
 
   events.forEach((event, index) => {
+    if (event.metadata?.skippedAfterQuestion === true) {
+      const key = "skipped-after-question";
+      const previous = clauses.get(key);
+      if (previous) previous.count++;
+      else clauses.set(key, { one: "skipped an action after a question", many: "skipped actions after a question", rank: 0, order: index, count: 1 });
+      return;
+    }
     const resolved = resolveTool(event.content);
 
     if (resolved.vendorId) {
@@ -62,9 +69,11 @@ export function summarizeToolCalls(events: RunEvent[]): string {
       return;
     }
 
-    const failedAtlas = resolved.category === "Atlas" &&
+    // Only tools with a registered failure phrase tell a failed call apart.
+    const failedKey = `${resolved.groupKey}:failed`;
+    const failed = failedKey in PHRASES_BY_GROUP_KEY &&
       (event.metadata?.status === "error" || event.metadata?.status === "canceled" || atlasToolHasError(event.metadata?.output));
-    const groupKey = failedAtlas ? `${resolved.groupKey}:failed` : resolved.groupKey;
+    const groupKey = failed ? failedKey : resolved.groupKey;
     const existing = clauses.get(groupKey);
     if (existing) {
       existing.count++;

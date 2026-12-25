@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowUp, Refresh } from "@/components/ui/icons";
 import { Button, Text } from "@/components/ui";
+import { cn } from "@/lib/cn";
 
 /**
  * One row of the session panel. Every line in the panel — the change summary,
@@ -13,10 +14,13 @@ import { Button, Text } from "@/components/ui";
 export interface PanelItemProps {
   icon: ReactNode;
   label: ReactNode;
+  className?: string;
   /** Muted right-hand content: diff stats, a file count, a run state. */
   trailing?: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
+  /** Disables the action and keeps the explanation readable beside its dimmed label. */
+  disabledReason?: { label: string; title: string } | null;
   /** Swaps the icon for a spinner (an in-flight commit, push, or refetch). */
   loading?: boolean;
   /** Adds the chevron that tracks `expanded`. */
@@ -67,9 +71,11 @@ const ROW_HOVER =
 export function PanelItem({
   icon,
   label,
+  className,
   trailing,
   onClick,
   disabled,
+  disabledReason,
   loading,
   expandable,
   expanded,
@@ -78,12 +84,8 @@ export function PanelItem({
   iconTitle,
   hoverAction,
 }: PanelItemProps) {
-  // A disabled row has to read as one dimmed strip. The single-button layout
-  // gets that free from `disabled:opacity-40` on the row itself; the split
-  // layout is several sibling elements, only one of which is the disabled
-  // button — so the icon, trailing, and chevron take the same tone by hand,
-  // instead of a bright icon sitting next to a greyed-out label.
-  const dimmed = disabled && (onIconClick || hoverAction) ? "opacity-40" : "";
+  // Split rows and rows with explanations dim the action's parts individually.
+  const dimmed = (disabled && (onIconClick || hoverAction)) || disabledReason ? "opacity-40" : "";
   const iconSlot = (
     <span aria-hidden="true" className={`shrink-0 text-primary-600 dark:text-primary-400 ${dimmed}`}>
       {loading ? <Refresh className="size-4 animate-spin" /> : icon}
@@ -97,12 +99,16 @@ export function PanelItem({
       size="inherit"
       tone="inherit"
       weight="medium"
-      className="flex-1 truncate"
+      className={`flex-1 truncate ${disabledReason ? dimmed : ""}`}
     >
       {label}
     </Text>
   );
-  const trailingSlot = trailing ? (
+  const trailingSlot = disabledReason ? (
+    <Text as="span" size="xxs" tone="subtle" className="shrink-0">
+      {disabledReason.label}
+    </Text>
+  ) : trailing ? (
     <Text
       as="span"
       size="xs"
@@ -129,13 +135,13 @@ export function PanelItem({
 
   // Any second action on the row forces the split layout: the row becomes a div
   // of separate buttons, because a button inside a button is invalid HTML.
-  if (onIconClick || hoverAction) {
+  if (!disabledReason && (onIconClick || hoverAction)) {
     return (
       // The row still highlights as one strip; the zones just answer to
       // different clicks. Vertical padding lives on the buttons — putting it
       // here too would make this row taller than every other one.
       <div
-        className={`group flex w-full items-center gap-2 ${PANEL_ROW_X} ${ROW_TEXT} ${ROW_HOVER}`}
+        className={cn("group flex w-full items-center gap-2", PANEL_ROW_X, ROW_TEXT, ROW_HOVER, className)}
       >
         {onIconClick ? (
           <Button
@@ -202,7 +208,7 @@ export function PanelItem({
 
   if (!onClick) {
     return (
-      <div className={ROW_BASE} title={title}>
+      <div className={cn(ROW_BASE, className)} title={title}>
         {iconSlot}
         {rest}
       </div>
@@ -212,10 +218,10 @@ export function PanelItem({
   return (
     <Button
       onClick={onClick}
-      disabled={disabled}
-      title={title}
+      disabled={disabled || !!disabledReason}
+      title={disabledReason?.title ?? title}
       aria-expanded={expandable ? expanded : undefined}
-      className={`${ROW_BASE} ${ROW_HOVER}`}
+      className={cn(ROW_BASE, ROW_HOVER, disabledReason && "disabled:opacity-100", className)}
     >
       {iconSlot}
       {rest}

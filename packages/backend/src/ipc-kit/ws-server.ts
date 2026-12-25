@@ -78,8 +78,10 @@ export function serveConnection(
   });
 }
 
-// Recovery material must never be persisted or replayed through command receipts.
-const secretResponses = new Set<string>([CHANNELS.bridge.takeRecoveryCode, CHANNELS.bridge.regenerateRecoveryCode]);
+// Recovery codes and full viewing links stay out of durable command receipts.
+const secretResponses = new Set<string>([
+  CHANNELS.bridge.takeRecoveryCode, CHANNELS.bridge.regenerateRecoveryCode, CHANNELS.runs.getShare,
+]);
 
 async function routeMessage(
   conn: WsConnection,

@@ -1,24 +1,16 @@
 import type { CSSProperties } from "react";
 import { Settings, Question } from "@/components/ui/icons";
-import SpaceSelector from "./space-selector";
-import type { Space } from "@/lib/redux/api";
 import { Button } from "@/components/ui";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 
 interface SidebarFooterProps {
-  spaces: Space[];
-  activeSpaceId: string | null;
-  onSpaceChange: (spaceId: string) => void;
   onSettingsClick: () => void;
   onHelpClick: (event: React.MouseEvent) => void;
   helpMenuOpen: boolean;
 }
 
 export function SidebarFooter({
-  spaces,
-  activeSpaceId,
-  onSpaceChange,
   onSettingsClick,
   onHelpClick,
   helpMenuOpen,
@@ -51,13 +43,6 @@ export function SidebarFooter({
             <Settings className="size-4.5 text-primary-900 dark:text-primary-100 hover:text-primary-950 dark:hover:text-primary-100 transition-colors duration-300" />
           </Button>
         </div>
-          <div className="">
-            <SpaceSelector
-              spaces={spaces}
-              activeSpaceId={activeSpaceId}
-              onSpaceChange={onSpaceChange}
-            />
-          </div>
         <div className=" rounded-full p-1.5">
           <Button
             tooltip="Help & Resources"

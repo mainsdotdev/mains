@@ -633,10 +633,76 @@ extension Provider {
         case "codex": Color(red: 0.004, green: 0.412, blue: 0.80)
         case "copilot_cli": Color(red: 0.52, green: 0.20, blue: 0.95)
         case "cursor": Color(white: 0.45)
+        case "pi": Color(red: 0.05, green: 0.58, blue: 0.53)
         case "opencode": Color(red: 0.36, green: 0.42, blue: 1)
         case "antigravity": Color(red: 0.26, green: 0.52, blue: 0.96)
         default: .blue
         }
+    }
+}
+
+/// These marks are synced from the desktop icon registry. Its full-colour
+/// Antigravity mark is also used for Gemini models.
+struct ProviderMark: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let id: String
+    let size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    private var token: String {
+        switch id {
+        case "claude_code": "claude"
+        case "copilot_cli": "copilot"
+        default: id
+        }
+    }
+    static func tint(_ id: String, scheme: ColorScheme) -> Color {
+        if id == "opencode", scheme == .dark { return Provider.accent(id).mix(with: .white, by: 0.25, in: .device) }
+        if id == "cursor", scheme == .dark { return Provider.accent(id).mix(with: .white, by: 0.45, in: .device) }
+        return Provider.accent(id)
+    }
+    var body: some View {
+        if id == "antigravity" {
+            Image("registry-model-gemini").renderingMode(.original).resizable().scaledToFit()
+                .frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            RegistryIcon(token: "icon:" + token, fallback: "cpu", size: size, tint: Self.tint(id, scheme: scheme), useStoredColor: false)
+        }
+    }
+}
+
+/// Earlier providers overlap in last-use order, with the current one in front.
+struct ProviderMarks: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let ids: [String]
+    let size: CGFloat
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        let overlap = (size / 3).rounded()
+        HStack(spacing: -overlap) {
+            ForEach(ids, id: \.self) { id in
+                let mark = ProviderMark(id: id, size: size)
+                if id == ids.last {
+                    mark
+                } else {
+                    mark.mask {
+                        Rectangle().overlay {
+                            Circle().frame(width: size + 3, height: size + 3)
+                                .offset(x: direction == .rightToLeft ? overlap - size : size - overlap)
+                                .blendMode(.destinationOut)
+                        }.compositingGroup()
+                    }
+                }
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ids.map(Provider.name).joined(separator: ", "))
     }
 }
 
@@ -865,7 +931,7 @@ struct RegistryIcon: View {
             if let token, token.hasPrefix("emoji:") {
                 Text(String(token.dropFirst(6))).font(.system(size: size)).fixedSize()
             } else if let name = parts.first, UIImage(named: "registry-" + name.lowercased()) != nil {
-                Image("registry-" + name.lowercased()).renderingMode(.template).resizable().scaledToFit()
+                Image("registry-" + name.lowercased()).renderingMode(name == "pi" ? .original : .template).resizable().scaledToFit()
                     .foregroundStyle(resolvedTint)
             } else if let token, !token.hasPrefix("icon:"), token.unicodeScalars.contains(where: { $0.properties.isEmoji && $0.value > 127 }) {
                 Text(token).font(.system(size: size)).fixedSize()
@@ -910,28 +976,5 @@ struct BridgeReadOnlyNotice: View {
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.06)) }
         .accessibilityElement(children: .combine).accessibilityIdentifier("readOnlyNotice")
-    }
-}
-
-struct SpaceDisc: View {
-    static let size: CGFloat = 44
-    #if DEBUG && targetEnvironment(simulator)
-    @ObserveHotReload private var hotReload
-    #endif
-    let space: Space
-    let selected: Bool
-    let action: () -> Void
-    var body: some View {
-        let tint: Color = selected ? .white : .primary
-        Button(action: action) {
-            Group {
-                if space.icon != nil { RegistryIcon(token: space.icon, size: 22, tint: tint, useStoredColor: !selected) }
-                else { Text(String(space.name.prefix(1)).uppercased()).font(.title3.weight(.semibold)).foregroundStyle(tint) }
-            }.frame(width: Self.size, height: Self.size).contentShape(.rect)
-        }
-        .buttonStyle(ChatPressStyle())
-        .accessibilityLabel("\(space.name) space")
-        .accessibilityIdentifier("space-\(space.id)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

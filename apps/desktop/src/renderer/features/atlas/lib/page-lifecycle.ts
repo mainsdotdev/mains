@@ -27,7 +27,7 @@ export function createAtlasPageLifecycle(options: {
   isCurrent: () => boolean;
   save: () => Promise<boolean>;
   trashed?: boolean;
-  onState: (state: { phase: AtlasPagePhase; busy: boolean; editable: boolean }) => void;
+  onState?: (state: { phase: AtlasPagePhase; busy: boolean; editable: boolean }) => void;
 }) {
   let active = true;
   let generation = 0;
@@ -38,7 +38,7 @@ export function createAtlasPageLifecycle(options: {
   const consumed = new Set<string>();
   const owned = () => active && options.isCurrent();
   const editable = () => owned() && !trashed && !editingLocked;
-  const publish = () => options.onState({ phase, busy: !!pending, editable: editable() });
+  const publish = () => options.onState?.({ phase, busy: !!pending, editable: editable() });
   async function flush(current = owned) {
     if (!current()) return false;
     if (trashed) return true;

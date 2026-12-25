@@ -4,7 +4,7 @@ import {
   ATLAS_PAGE_TOOLS,
   BUILTIN_TOOLS,
   DEFAULT_VERBS,
-  REGISTER_APP_TOOL,
+  REGISTER_TOOLS,
   VENDORS,
   type BuiltinTool,
   type VendorInfo,
@@ -265,7 +265,7 @@ function resolveToolImpl(toolName: string): ResolvedTool {
 
   // Exact app-owned names precede MCP vendors and loose Read/Create matching.
   const appToolName = lower.replace(/^mcp__mains__/, "");
-  const appTool = [...ATLAS_PAGE_TOOLS, ...ASSISTANT_TOOLS, REGISTER_APP_TOOL].find((tool) => tool.aliases.includes(appToolName));
+  const appTool = [...ATLAS_PAGE_TOOLS, ...ASSISTANT_TOOLS, ...REGISTER_TOOLS].find((tool) => tool.aliases.includes(appToolName));
   if (appTool) {
     return { displayName: appTool.displayName, groupKey: appTool.groupKey,
       groupLabel: appTool.displayName, category: appTool.category, icon: appTool.icon, isBuiltin: true };

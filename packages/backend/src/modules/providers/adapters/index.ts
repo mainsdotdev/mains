@@ -23,7 +23,6 @@ export type {
   WorkRunResult,
   WorkRunEventHandler,
   WorkRunAdapter,
-  CopilotAdapterConfig,
   ClaudeCodeAdapterConfig,
   ModelInfo,
   CommandInfo,

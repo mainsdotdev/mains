@@ -13,7 +13,7 @@ import { useActiveSpace } from "@/hooks/use-active-space";
 import AtlasImageCreator from "./atlas-image-creator";
 
 const mocks = vi.hoisted(() => ({
-  getState: vi.fn(), execute: vi.fn(), continue: vi.fn(), abort: vi.fn(), create: vi.fn(), invoke: vi.fn(), serialize: vi.fn(),
+  getState: vi.fn(), execute: vi.fn(), abort: vi.fn(), create: vi.fn(), invoke: vi.fn(), serialize: vi.fn(),
   provider: vi.fn(), mode: vi.fn(), selection: undefined as unknown,
   spaces: [
     { id: "claude-chat", accountId: "account", name: "Claude", mode: "chat", providerId: "claude_code" },
@@ -47,11 +47,10 @@ vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: () => ({}) })
 vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderInstalledPluginsQuery: () => ({ data: mocks.installed, isLoading: false, refetch: vi.fn() }),
   useGetProviderPluginsQuery: () => ({ data: mocks.catalog }),
-  useGetProviderByIdQuery: () => ({ data: mocks.settings }),
-  useGetProviderAccountInfoQuery: () => ({ data: { account: { type: "cursor" } } }),
-  useGetProviderModelsQuery: () => ({ data: mocks.models }),
-  useGetProviderCommandsQuery: () => ({ data: mocks.empty }),
-  useGetProviderSkillsQuery: () => ({ data: mocks.skills, isLoading: mocks.skillsLoading, isFetching: mocks.skillsFetching, error: mocks.skillsError, refetch: mocks.refreshSkills }),
+  useGetProviderByIdQuery: () => ({ data: mocks.settings, currentData: mocks.settings }),
+  useGetProviderModelsQuery: () => ({ data: mocks.models, currentData: mocks.models }),
+  useGetProviderCommandsQuery: () => ({ data: mocks.empty, currentData: mocks.empty }),
+  useGetProviderSkillsQuery: () => ({ data: mocks.skills, currentData: mocks.skills, isLoading: mocks.skillsLoading, isFetching: mocks.skillsFetching, error: mocks.skillsError, refetch: mocks.refreshSkills }),
 }));
 vi.mock("@/features/workspace/hooks/use-workspace-runs", () => ({
   useWorkspaceRuns: (_workspace: unknown, provider: string, mode: string, runId: string, _prefetch: unknown, selection: unknown) => {
@@ -60,7 +59,7 @@ vi.mock("@/features/workspace/hooks/use-workspace-runs", () => ({
       spaceId: "codex-chat", goal: "Create an image", configSnapshot: { conversationSettings: { model: "test-model", config: {} } } } : undefined;
     return { runsLoaded: true, activeRun, activeRunId: runId, runs: activeRun ? [activeRun] : mocks.empty,
       currentEvents: mocks.empty, currentTurns: mocks.empty, eventsEndRef: { current: null }, history: undefined,
-      isLoading: false, error: mocks.error, executeRun: mocks.execute, continueRun: mocks.continue };
+      isLoading: false, error: mocks.error, executeRun: mocks.execute };
   },
 }));
 vi.mock("@/lib/transport", () => ({ onTransportChange: () => () => {}, getTransport: () => mocks.transport, appEvents: { providers: { onModelsUpdated: () => () => {} } } }));
@@ -70,10 +69,8 @@ vi.mock("@/features/workspace/lib/conversation-settings-writer", () => ({
   hasPendingConversationSettings: () => false,
 }));
 vi.mock("@/features/workspace/lib/run-helpers", () => ({ serializeAttachments: (...args: unknown[]) => mocks.serialize(...args) }));
-vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({ useToolApproval: () => ({ pendingApprovals: [], respond: vi.fn() }) }));
 vi.mock("@/features/workspace/hooks/use-plugin-logos", () => ({ PluginLogoProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/features/workspace/components/workspace-events", () => ({ WorkspaceEvents: () => <div>Image run conversation</div> }));
-vi.mock("@/features/workspace/components/tools/tool-approval-dialog", () => ({ ToolApprovalDialog: () => null }));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcut: () => {}, useKeyboardShortcutBinding: () => null }));
 vi.mock("@/features/workspace/hooks/use-realtime-voice", () => ({ useRealtimeVoice: () => ({ state: { phase: "idle", runId: null, muted: false } }) }));
 vi.mock("@/features/workspace/hooks/use-context-usage", () => ({ useContextUsage: () => null }));
@@ -101,11 +98,17 @@ function setup(initial = "/atlas/images/new?project=project") {
   const result = render(<StrictMode><Provider store={store}><MemoryRouter initialEntries={[initial]}><Location /><Routes>
     <Route path="/atlas/images/new" element={<AtlasImageCreator accountId="account" collectionId="project" />} />
     <Route path="/atlas/images/runs/:id" element={<AtlasImageCreator accountId="account" collectionId="project" runId="image-run" />} />
+    <Route path="/code/runs/:id" element={<div>Work chat</div>} />
     <Route path="/plugins" element={<div>Plugin catalog</div>} />
   </Routes></MemoryRouter></Provider></StrictMode>);
   const owner = store.getState().workspace.composerContextKey;
   owners.add(owner);
   return { ...result, store, owner };
+}
+function openCursorHistory() {
+  mocks.spaces.push({ id: "cursor-code", accountId: "account", name: "Cursor", providerId: "cursor", mode: "developer" });
+  mocks.runProvider = "cursor";
+  return setup("/atlas/images/runs/image-run?project=project");
 }
 function typePrompt(value: string) {
   const input = screen.getByRole("textbox", { name: "Image prompt" });
@@ -120,7 +123,7 @@ beforeEach(() => {
   ];
   mocks.installed = list(); mocks.catalog = list();
   mocks.skills = [imagegen]; mocks.skillsLoading = false; mocks.skillsFetching = false; mocks.skillsError = false;
-  mocks.execute.mockResolvedValue("image-run"); mocks.continue.mockResolvedValue(true); mocks.invoke.mockResolvedValue(undefined);
+  mocks.execute.mockResolvedValue("image-run"); mocks.invoke.mockResolvedValue(undefined);
   mocks.runStatus = "succeeded";
   mocks.abort.mockImplementation(() => ({ unwrap: async () => {} }));
   mocks.create.mockImplementation(() => ({ unwrap: async () => ({ ...mocks.spaces[0], id: "new-codex", providerId: "codex", mode: "work" }) }));
@@ -166,31 +169,31 @@ describe("Atlas image creator", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create image" }));
     await waitFor(() => expect(mocks.execute).toHaveBeenCalledOnce());
   });
-  it("consumes only the accepted follow-up snapshot, retaining later text, photos and context", async () => {
-    let accept!: (result: boolean) => void;
-    mocks.continue.mockImplementation(() => new Promise<boolean>((resolve) => { accept = resolve; }));
-    const { store, owner } = setup("/atlas/images/runs/image-run"); typePrompt("Original idea");
+  it("consumes only the accepted snapshot, retaining later text, photos and context", async () => {
+    let accept!: (id: string) => void;
+    mocks.execute.mockImplementation(() => new Promise<string>((resolve) => { accept = resolve; }));
+    const { store, owner } = setup(); typePrompt("Original idea");
     act(() => store.dispatch(addContextItem({ kind: "skill", name: "submitted-context" })));
     fireEvent.change(screen.getByLabelText("Upload images"), { target: { files: [new File(["pixels"], "photo.png", { type: "image/png" })] } });
     fireEvent.click(screen.getByRole("button", { name: "Create image" }));
-    await waitFor(() => expect(mocks.continue).toHaveBeenCalledOnce());
+    await waitFor(() => expect(mocks.execute).toHaveBeenCalledOnce());
     act(() => {
       const files = getTransientUploadsForOwner(owner);
       setTransientUploadsForOwner(owner, [...files, { ...files[0], file: new File(["next"], "later.png", { type: "image/png" }), preview: "blob:later" }]);
       store.dispatch(setDraftText({ key: owner, text: "Next idea" }));
       store.dispatch(addContextItem({ kind: "skill", name: "later-context" }));
     });
-    await act(async () => { accept(true); });
+    await act(async () => { accept("image-run"); });
+    await screen.findByText("Work chat");
     expect(store.getState().workspace.draftTextByKey[owner]).toBe("Next idea");
-    expect(screen.queryByRole("img", { name: "photo.png" })).toBeNull();
-    expect(screen.getByRole("img", { name: "later.png" })).toBeTruthy();
-    const remaining = store.getState().workspace.contextItems.map((item) => item.kind === "skill" ? item.name : "");
+    expect(getTransientUploadsForOwner(owner).map((item) => item.file.name)).toEqual(["later.png"]);
+    const remaining = store.getState().workspace.contextItemsByKey[owner].map((item) => item.kind === "skill" ? item.name : "");
     expect(remaining).toContain("later-context"); expect(remaining).not.toContain("submitted-context");
   });
   it("retries a failed stop but does not replay a confirmed stop while status lags", async () => {
     mocks.runStatus = "running";
     mocks.abort.mockImplementationOnce(() => ({ unwrap: async () => { throw new Error("Stop rejected"); } }));
-    setup("/atlas/images/runs/image-run");
+    openCursorHistory();
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
     await waitFor(() => expect(toastStore.getSnapshot().some((toast) => toast.message === "Stop rejected")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
@@ -274,7 +277,7 @@ describe("Atlas image creator", () => {
     const pending = new Promise<void>((resolve) => { finish = resolve; });
     mocks.abort.mockImplementation(() => ({ unwrap: () => pending }));
     mocks.runStatus = "running";
-    setup("/atlas/images/runs/image-run");
+    openCursorHistory();
     const stop = screen.getByRole("button", { name: "Stop run" });
     act(() => { fireEvent.click(stop); fireEvent.click(stop); });
     expect(mocks.abort).toHaveBeenCalledOnce();
@@ -356,52 +359,46 @@ describe("Atlas image creator", () => {
     expect(screen.queryByText("report.pdf")).toBeNull();
   });
 
-  it("saves a Codex Work run with images, project and structured skill context, then opens its conversation", async () => {
+  it("saves a Codex Work run with images, project and structured skill context, then opens it as a Work chat", async () => {
     const { store, owner } = setup();
     typePrompt("A quiet mountain at sunrise");
     fireEvent.change(screen.getByLabelText("Upload images"), { target: { files: [new File(["pixels"], "photo.png", { type: "image/png" })] } });
     fireEvent.click(screen.getByRole("button", { name: "Create image" }));
-    await screen.findByText("Image run conversation");
+    await screen.findByText("Work chat");
     expect(mocks.execute).toHaveBeenCalledOnce();
     const args = mocks.execute.mock.calls[0];
     expect(args[0]).toBe("$imagegen A quiet mountain at sunrise"); expect(args[2]).toBe("codex");
     expect(args[4]).toEqual([{ type: "image", name: "photo.png", content: "base64" }]);
     expect(args[5]).toEqual([expect.objectContaining({ scope: "system", path: imagegen.path, mentionPath: undefined })]);
     expect(args[6]).toBe("project"); expect(mocks.mode).toHaveBeenLastCalledWith("work");
-    expect(screen.getByTestId("url").textContent).toBe("/atlas/images/runs/image-run?project=project");
+    expect(screen.getByTestId("url").textContent).toBe("/code/runs/image-run");
     expect(store.getState().workspace.draftTextByKey[owner]).toBeUndefined();
     expect(screen.getByTestId("saved-mode").textContent).toBe("chat");
   });
 
-  it("keeps the image draft across provider changes and opens a Cursor run for follow-ups", async () => {
+  it("ignores old Cursor links and creates images with Codex without a provider picker", async () => {
     mocks.spaces.push({ id: "cursor-code", accountId: "account", name: "Cursor", providerId: "cursor", mode: "developer" });
-    mocks.runProvider = "cursor";
-    const { store, owner } = setup();
-    typePrompt("$imagegen A mountain at sunrise");
-    fireEvent.change(screen.getByLabelText("Upload images"), {
-      target: { files: [new File(["pixels"], "photo.png", { type: "image/png" })] },
-    });
-    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
-    expect(screen.getByRole("radio", { name: "Cursor" }).getAttribute("aria-checked")).toBe("true");
-    expect(store.getState().workspace.composerContextKey).toBe(owner);
-    expect(store.getState().workspace.draftTextByKey[owner]).toBe("A mountain at sunrise");
-    expect(store.getState().workspace.contextItems).toEqual([]);
-    expect(mocks.selection).toMatchObject({ selection: "local", atlasImage: true });
-    expect(screen.getByRole("img", { name: "photo.png" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
-    expect(store.getState().workspace.draftTextByKey[owner]).toBe("$imagegen A mountain at sunrise");
-    fireEvent.click(screen.getByRole("radio", { name: "Cursor" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create image" }));
-    await screen.findByText("Image run conversation");
-    expect(mocks.execute).toHaveBeenCalledWith("A mountain at sunrise", undefined, "cursor", expect.any(String),
-      [{ type: "image", name: "photo.png", content: "base64" }], [], "project", undefined, expect.anything());
+    setup("/atlas/images/new?provider=cursor&project=project");
     expect(screen.queryByRole("radiogroup", { name: "Image provider" })).toBeNull();
-    expect(screen.getByText("Cursor")).toBeTruthy();
-    typePrompt("Make the sky warmer");
+    expect(screen.queryByText("Cursor")).toBeNull();
+    expect(mocks.provider).toHaveBeenLastCalledWith("codex");
+    expect(mocks.selection).toMatchObject({ selection: "local", atlasImage: true });
+    expect(mocks.create).not.toHaveBeenCalled();
+    typePrompt("A mountain at sunrise");
     fireEvent.click(screen.getByRole("button", { name: "Create image" }));
-    await waitFor(() => expect(mocks.continue).toHaveBeenCalledWith("image-run", "Make the sky warmer",
-      expect.any(String), undefined, [], undefined, expect.anything()));
-    expect(screen.getByTestId("saved-mode").textContent).toBe("chat");
+    await screen.findByText("Work chat");
+    expect(mocks.execute).toHaveBeenCalledWith("$imagegen A mountain at sunrise", undefined, "codex", expect.any(String),
+      undefined, [expect.objectContaining({ name: "imagegen" })], "project", undefined, expect.anything());
+    expect(screen.getByTestId("url").textContent).toBe("/code/runs/image-run");
+  });
+
+  it("keeps the Cursor transcript readable without an inline provider label", () => {
+    openCursorHistory();
+    expect(screen.getByText("Image run conversation")).toBeTruthy();
+    expect(screen.getByText("This image conversation is read-only.")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Image prompt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create image" })).toBeNull();
+    expect(screen.queryByText("Cursor")).toBeNull();
   });
 
   it("keeps the prompt and photo after a rejected start", async () => {
@@ -459,11 +456,10 @@ describe("Atlas image creator", () => {
     expect(mocks.mode).toHaveBeenLastCalledWith("work");
   });
 
-  it("continues an existing image run and rejects a routed Chat run", async () => {
-    const view = setup("/atlas/images/runs/image-run"); typePrompt("Make the sky warmer");
-    fireEvent.click(screen.getByRole("button", { name: "Create image" }));
-    await waitFor(() => expect(mocks.continue).toHaveBeenCalledOnce());
-    expect(mocks.continue.mock.calls[0][0]).toBe("image-run"); expect(mocks.execute).not.toHaveBeenCalled();
+  it("redirects an old Codex image link to its Work chat and rejects a routed Chat run", () => {
+    const view = setup("/atlas/images/runs/image-run?project=project");
+    expect(screen.getByText("Work chat")).toBeTruthy();
+    expect(screen.getByTestId("url").textContent).toBe("/code/runs/image-run");
     view.unmount(); mocks.runMode = "chat"; setup("/atlas/images/runs/image-run");
     expect(screen.getByRole("alert").textContent).toContain("Could not open this image run");
     expect(screen.queryByRole("textbox", { name: "Image prompt" })).toBeNull();

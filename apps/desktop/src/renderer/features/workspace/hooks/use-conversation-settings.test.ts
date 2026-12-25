@@ -20,13 +20,13 @@ vi.mock("@/lib/transport", () => ({
   appEvents: { providers: { onModelsUpdated: () => () => {} } },
 }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
-  useGetProviderByIdQuery: () => ({ data: mocks.provider }),
-  useGetProviderModelsQuery: () => ({ data: [
+  useGetProviderByIdQuery: () => ({ currentData: mocks.provider }),
+  useGetProviderModelsQuery: () => ({ currentData: [
     { id: "model-a", displayName: "Model A", supportedEffortLevels: ["low", "medium", "high", "ultra", "FutureEffort"] },
     { id: "model-b", displayName: "Model B", supportedEffortLevels: ["low", "medium", "high"] },
   ] }),
-  useGetProviderCommandsQuery: () => ({ data: [] }),
-  useGetProviderSkillsQuery: () => ({ data: [] }),
+  useGetProviderCommandsQuery: () => ({ currentData: [] }),
+  useGetProviderSkillsQuery: () => ({ currentData: [] }),
 }));
 vi.mock("@/components/ui", () => ({ toast: { error: vi.fn() } }));
 
@@ -191,7 +191,6 @@ describe("conversation composer settings", () => {
   it.each([
     ["claude_code", "permissionMode", "bypassPermissions"],
     ["codex", "sandboxMode", "danger-full-access"],
-    ["copilot_cli", "permissionMode", "acceptEdits"],
     ["cursor", "mode", "ask"],
   ])("inherits the latest %s run controls and resets Plan/Goal when opening New Run", async (providerId, permissionKey, permission) => {
     const { wrapper, store } = setup();

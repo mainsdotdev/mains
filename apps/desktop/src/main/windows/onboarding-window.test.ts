@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({
   workArea: { x: 1440, y: 24, width: 1280, height: 776 },
   nativeBounds: undefined as Rectangle | undefined,
   placementWindows: [] as { options: BaseWindowConstructorOptions; window: ReturnType<typeof fakeWindow> }[],
+  overlays: [] as ReturnType<typeof fakeWindow>[],
+  draw: vi.fn(),
+  play: vi.fn(),
+  covered: vi.fn(),
+  revealing: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   reducedMotion: false,
   deferResize: false,
@@ -30,13 +35,28 @@ function fakeWindow(options: BrowserWindowConstructorOptions) {
   let maximizable = true;
   let fullscreenable = true;
   const events = new EventEmitter();
-  const webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), send: vi.fn() });
+  const webContents = Object.assign(new EventEmitter(), {
+    setWindowOpenHandler: vi.fn(), send: vi.fn(),
+    executeJavaScript: vi.fn(async (source: string) => {
+      if (!options.parent) return mocks.reducedMotion ? null : {
+        dark: true, ink: "#efefef",
+        title: { x: 0.5, y: 0.5, width: 384 / 984, text: "A home for agents." },
+      };
+      if (source === "window.introCovered") return mocks.covered();
+      if (source === "window.introRevealing") return mocks.revealing();
+      return source === "window.playIntro()" ? mocks.play() : mocks.draw(source);
+    }),
+  });
   return Object.assign(events, {
     webContents,
     show: vi.fn(() => { visible = true; }), focus: vi.fn(), loadURL: vi.fn(), loadFile: vi.fn(),
+    showInactive: vi.fn(() => { visible = true; }),
+    getOpacity: () => 1, setOpacity: vi.fn(),
+    setIgnoreMouseEvents: vi.fn(),
     isDestroyed: () => destroyed,
     isVisible: () => visible,
     getBounds: () => ({ ...bounds }),
+    getContentBounds: () => ({ ...bounds }),
     getNormalBounds: () => ({ ...normal }),
     isMaximized: () => maximized,
     isFullScreen: () => fullscreen,
@@ -82,11 +102,15 @@ vi.mock("electron", () => ({
     window.once("closed", () => { mocks.nativeBounds = window.getBounds(); });
     return window;
   }),
-  BrowserWindow: vi.fn(function (options: BrowserWindowConstructorOptions) { return fakeWindow(options); }),
+  BrowserWindow: vi.fn(function (options: BrowserWindowConstructorOptions) {
+    const window = fakeWindow(options);
+    if (options.parent) mocks.overlays.push(window);
+    return window;
+  }),
   screen: {
     getPrimaryDisplay: () => ({ workAreaSize: { width: mocks.workArea.width, height: mocks.workArea.height } }),
     getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 3000, height: 1200 } }],
-    getDisplayMatching: () => ({ workArea: mocks.workArea }),
+    getDisplayMatching: () => ({ workArea: mocks.workArea, bounds: { x: 1440, y: 0, width: 1280, height: 800 } }),
   },
   shell: { openExternal: vi.fn() },
   systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: mocks.reducedMotion }) },
@@ -118,6 +142,11 @@ beforeEach(() => {
   mocks.workArea = { x: 1440, y: 24, width: 1280, height: 776 };
   mocks.nativeBounds = undefined;
   mocks.placementWindows = [];
+  mocks.overlays = [];
+  mocks.draw.mockReset().mockResolvedValue(true);
+  mocks.play.mockReset().mockResolvedValue(undefined);
+  mocks.covered.mockReset().mockResolvedValue(undefined);
+  mocks.revealing.mockReset().mockReturnValue(new Promise(() => {}));
   mocks.reducedMotion = false;
   mocks.deferResize = false;
   mocks.createSplashWindow.mockClear();
@@ -135,6 +164,95 @@ afterEach(() => {
 });
 
 describe("native onboarding window", () => {
+  it("lands one intro on the real secondary-display welcome and removes only the child", async () => {
+    const window = createWindow({ showStartupSplash: true });
+    await setMainWindowOnboarding(true, false);
+    expect(mocks.overlays).toHaveLength(0);
+    await setMainWindowOnboarding(true);
+    window.emit("ready-to-show");
+    await vi.waitFor(() => expect(mocks.play).toHaveBeenCalledOnce());
+    await setMainWindowOnboarding(true);
+    expect(mocks.overlays).toHaveLength(1);
+    const [intro] = mocks.overlays;
+    expect(intro.getBounds()).toEqual({ x: 1440, y: 0, width: 1280, height: 800 });
+    const source = mocks.draw.mock.calls[0][0];
+    expect(JSON.parse(source.slice("window.prepareIntro(".length, -1))).toMatchObject({
+      dark: true, ink: "#efefef",
+      frame: { x: 148, y: 90, width: 984, height: 644 },
+      title: { x: 640, y: 412, width: 384, text: "A home for agents." },
+    });
+    expect(mocks.draw.mock.invocationCallOrder[0]).toBeLessThan(window.show.mock.invocationCallOrder[0]);
+    expect(intro.showInactive).toHaveBeenCalledOnce();
+    expect(intro.isDestroyed()).toBe(true);
+    expect(window.isVisible()).toBe(true);
+    expect(window.webContents.listenerCount("before-input-event")).toBe(1);
+    expect(readState()).toEqual(savedState);
+  });
+
+  it("reveals the owner under the glow and passes input through as soon as the arrow appears", async () => {
+    vi.useFakeTimers();
+    mocks.play.mockReturnValue(new Promise(() => {}));
+    let reveal!: () => void;
+    mocks.revealing.mockReturnValue(new Promise<void>((resolve) => { reveal = resolve; }));
+    const window = createWindow({ showStartupSplash: true });
+    await setMainWindowOnboarding(true);
+    window.emit("ready-to-show");
+    await vi.advanceTimersByTimeAsync(0);
+    const [intro] = mocks.overlays;
+    expect(window.setOpacity.mock.invocationCallOrder[0]).toBeLessThan(window.show.mock.invocationCallOrder[0]);
+    expect(window.setOpacity).toHaveBeenLastCalledWith(1);
+    expect(intro.setIgnoreMouseEvents).not.toHaveBeenCalled();
+    reveal();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(intro.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    const preventDefault = vi.fn();
+    window.webContents.emit("before-input-event", { preventDefault }, { type: "keyDown", key: "Enter" });
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(intro.isDestroyed()).toBe(true);
+  });
+
+  it.each(["Escape", "Enter", "timeout", "closed"])("cleans up an active intro on %s", async (action) => {
+    vi.useFakeTimers();
+    mocks.covered.mockReturnValue(new Promise(() => {}));
+    mocks.play.mockReturnValue(new Promise(() => {}));
+    const window = createWindow({ showStartupSplash: true });
+    await setMainWindowOnboarding(true);
+    window.emit("ready-to-show");
+    await vi.advanceTimersByTimeAsync(0);
+    const [intro] = mocks.overlays;
+    expect(intro.isVisible()).toBe(true);
+    expect(window.setOpacity).toHaveBeenLastCalledWith(0);
+    if (action === "closed") window.destroy();
+    else if (action === "timeout") {
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(intro.isVisible()).toBe(true);
+      await vi.advanceTimersByTimeAsync(600);
+    } else {
+      const preventDefault = vi.fn();
+      window.webContents.emit("before-input-event", { preventDefault }, { type: "keyDown", key: action });
+      expect(preventDefault).toHaveBeenCalledOnce();
+    }
+    expect(intro.isDestroyed()).toBe(true);
+    expect(window.isDestroyed()).toBe(action === "closed");
+    if (action !== "closed") expect(window.setOpacity).toHaveBeenLastCalledWith(1);
+  });
+
+  it.each(["reduced motion", "no WebGL", "stalled renderer", "recovery"])("shows the welcome directly with %s", async (reason) => {
+    vi.useFakeTimers();
+    mocks.reducedMotion = reason === "reduced motion";
+    if (reason === "no WebGL") mocks.draw.mockResolvedValue(false);
+    if (reason === "stalled renderer") mocks.draw.mockReturnValue(new Promise(() => {}));
+    const window = createWindow({ showStartupSplash: true });
+    await setMainWindowOnboarding(true, reason !== "recovery");
+    window.emit("ready-to-show");
+    await vi.advanceTimersByTimeAsync(reason === "recovery" ? 3000 : 1500);
+    expect(window.isVisible()).toBe(true);
+    expect(mocks.play).not.toHaveBeenCalled();
+    expect(window.setOpacity).not.toHaveBeenCalled();
+    expect(mocks.overlays.every((intro) => intro.isDestroyed())).toBe(true);
+    if (reason === "reduced motion" || reason === "recovery") expect(mocks.overlays).toHaveLength(0);
+  });
+
   it("reveals the main Dock entry when the user opens Mains from an installed-app session", () => {
     enterInstalledAppHostMode();
     expect(getMainWindow()).toBeNull();
@@ -167,7 +285,7 @@ describe("native onboarding window", () => {
     window.setBounds.mockImplementationOnce(() => { throw new Error("Native resize failed"); });
     await expect(setMainWindowOnboarding(true)).rejects.toThrow("Native resize failed");
     await setMainWindowOnboarding(true);
-    expect(window.getBounds().width).toBe(1080);
+    expect(window.getBounds().width).toBe(984);
     await setMainWindowOnboarding(false);
     expect(window.getNormalBounds()).toEqual(workspaceBounds);
     expect(window.isResizable()).toBe(true);
@@ -221,7 +339,7 @@ describe("native onboarding window", () => {
     expect(mocks.createSplashWindow).not.toHaveBeenCalled();
     await setMainWindowOnboarding(true, false);
     expect(onReadyToShow).not.toHaveBeenCalled();
-    expect(window.getBounds().width).toBe(1080);
+    expect(window.getBounds().width).toBe(984);
     await setMainWindowOnboarding(true);
     await vi.waitFor(() => expect(onReadyToShow).toHaveBeenCalledWith(window));
     expect(mocks.createSplashWindow).not.toHaveBeenCalled();
@@ -240,13 +358,14 @@ describe("native onboarding window", () => {
     await vi.waitFor(() => expect(onReadyToShow).toHaveBeenCalledWith(window));
     expect(window.getBounds()).toEqual(workspaceBounds);
     expect(mocks.closeSplashWindow).toHaveBeenCalled();
+    expect(mocks.overlays).toHaveLength(0);
   });
 
   it("does not resize mounted onboarding or show a splash for a late boot announcement", async () => {
     const window = createWindow({ showStartupSplash: true });
     await setMainWindowOnboarding(true);
     await setMainWindowOnboarding(false, false);
-    expect(window.getBounds().width).toBe(1080);
+    expect(window.getBounds().width).toBe(984);
     expect(mocks.createSplashWindow).not.toHaveBeenCalled();
   });
 
@@ -257,7 +376,7 @@ describe("native onboarding window", () => {
     expect(onReadyToShow).not.toHaveBeenCalled();
     await setMainWindowOnboarding(true);
     await vi.waitFor(() => expect(onReadyToShow).toHaveBeenCalledWith(window));
-    expect(window.getBounds()).toEqual({ x: 1540, y: 42, width: 1080, height: 740 });
+    expect(window.getBounds()).toEqual({ x: 1588, y: 90, width: 984, height: 644 });
     expect(window.isResizable()).toBe(false);
     expect(window.isFullScreenable()).toBe(false);
   });
@@ -270,7 +389,7 @@ describe("native onboarding window", () => {
     window.emit("ready-to-show");
     await vi.advanceTimersByTimeAsync(3000);
     expect(onReadyToShow).toHaveBeenCalledWith(window);
-    expect(window.getBounds()).toEqual({ x: 1540, y: 42, width: 1080, height: 740 });
+    expect(window.getBounds()).toEqual({ x: 1588, y: 90, width: 984, height: 644 });
     expect(readState()).toEqual(savedState);
     await setMainWindowOnboarding(false);
     expect(window.getBounds()).toEqual(workspaceBounds);
@@ -429,7 +548,7 @@ describe("native onboarding window", () => {
     await expect(invoke({ sender: window.webContents }, false, "ready")).resolves.toMatchObject({ success: false });
     await expect(invoke({ sender: {} }, false)).resolves.toMatchObject({ success: false });
     await expect(invoke({ sender: {} }, false, false)).resolves.toMatchObject({ success: false });
-    expect(window.getBounds().width).toBe(1080);
+    expect(window.getBounds().width).toBe(984);
     unregisterOnboardingWindowIpc();
     expect(mocks.handlers.has(CHANNELS.app.setOnboardingWindow)).toBe(false);
   });

@@ -43,6 +43,29 @@ function seedVersion(db, version) {
   db.exec(`PRAGMA user_version = ${version}`);
 }
 
+test("v23 upgrades only old Pi defaults and preserves subsequent Ask selections", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    seedVersion(db, 22);
+    const ask = { model: "test", config: { permissionMode: "default" } };
+    const save = db.prepare("INSERT OR REPLACE INTO composer_settings VALUES ('mac', ?, ?, ?)");
+    const read = db.prepare("SELECT settings_json FROM composer_settings WHERE provider_id = ? AND kind = ?");
+    const settings = (provider, kind) => JSON.parse(read.get(provider, kind).settings_json);
+    save.run("pi", "defaults", JSON.stringify(ask));
+    save.run("pi", "draft", JSON.stringify(ask));
+    save.run("claude_code", "defaults", JSON.stringify(ask));
+    migrateDatabase(migrationDatabase(db));
+    assert.deepEqual(settings("pi", "defaults"), { model: "test", config: { permissionMode: "full-access" } });
+    assert.deepEqual(settings("pi", "draft"), ask);
+    assert.deepEqual(settings("claude_code", "defaults"), ask);
+    save.run("pi", "defaults", JSON.stringify(ask));
+    migrateDatabase(migrationDatabase(db));
+    assert.deepEqual(settings("pi", "defaults"), ask);
+  } finally {
+    db.close();
+  }
+});
+
 test("upgrading a v17 phone preserves pending questions and adds form request metadata", () => {
   const db = new DatabaseSync(":memory:");
   try {

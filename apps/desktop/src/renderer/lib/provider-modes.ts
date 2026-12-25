@@ -4,7 +4,7 @@
  * to add or rename a mode, change it here — both surfaces pick it up.
  */
 
-import type { AntigravityPermissionMode } from "@mains/contracts/run-settings";
+import type { AntigravityPermissionMode, PiPermissionMode } from "@mains/contracts/run-settings";
 import type { ClaudePermissionMode } from "../../shared/claude-permission-modes";
 
 export interface ModeOption<TValue extends string = string> {
@@ -83,6 +83,11 @@ export const CURSOR_MODES: readonly ModeOption<CursorMode>[] = [
     description: "Plan before executing",
   },
 ] as const;
+
+export const PI_PERMISSION_MODES: readonly ModeOption<PiPermissionMode>[] = [
+  { value: "default", label: "Ask permissions", shortLabel: "Ask", description: "Ask before commands and file changes" },
+  { value: "full-access", label: "Full Access", shortLabel: "Full Access", description: "Run commands and change files without asking" },
+];
 
 export const ANTIGRAVITY_MODES: readonly ModeOption<AntigravityPermissionMode>[] = [
   { value: "default", label: "Ask permissions", shortLabel: "Ask", description: "Use Antigravity’s approval prompts" },

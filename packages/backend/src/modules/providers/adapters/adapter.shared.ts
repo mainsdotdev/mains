@@ -6,7 +6,7 @@ import type { ProviderTurnLineage } from "@mains/contracts/realtime";
 import type { AsyncQuestionReply } from "@mains/contracts/async-questions";
 import { providerTurnLineageMetadata } from "../../../../shared/provider-turn-lineage";
 // ─────────────────────────────────────────────────────────────
-// Shared utilities for work run adapters (Claude & Copilot)
+// Shared utilities for work run adapters
 // Pure functions with no SDK-specific dependencies.
 // ─────────────────────────────────────────────────────────────
 
@@ -75,7 +75,7 @@ export function couldModifyFiles(toolName: string): boolean {
 // Tool writes — which files a tool call says it wrote. Turn changes use it to
 // keep a parallel run's edits in the same worktree off this run's card (see
 // CONTEXT.md "turn changes"). Names are matched lowercased: providers disagree
-// on case (`Edit` vs copilot's `edit`).
+// on case (`Edit` vs `edit`).
 // ─────────────────────────────────────────────────────────────
 
 /** Tools whose input names the one file they write. */
@@ -131,7 +131,7 @@ export function toolWrites(toolName: string, input: unknown): ToolWrites {
     const named = namedInputPath(record);
     paths = named ? [named] : [];
   } else if (PATCH_TOOLS.has(name)) {
-    // Copilot's apply_patch input is the bare `*** Begin Patch` envelope.
+    // apply_patch may use a bare `*** Begin Patch` envelope.
     const envelope =
       typeof input === "string"
         ? input
@@ -170,9 +170,6 @@ export const DEFAULT_ALLOWED_TOOLS = [
   "NotebookEdit",
   "Skill",
   "Agent",
-  "mcp__mains__SaveReview",
-  "mcp__mains__SaveFinding",
-  "mcp__mains__SaveFindings",
 ];
 
 export const ALLOWED_TOOLS_SET = new Set(DEFAULT_ALLOWED_TOOLS);
@@ -182,7 +179,7 @@ export const ALLOWED_TOOLS_SET = new Set(DEFAULT_ALLOWED_TOOLS);
  * above) minus its hard-denied tools. The one place the mode harness's
  * abstract tool policy meets the adapter's default list — claude feeds the
  * result to `allowedTools`/`settings.permissions.allow` and its permission
- * bridge; copilot to its pre-tool-use gate.
+ * bridge.
  */
 export function resolveEffectiveAllowedTools(
   policy?: {
@@ -205,7 +202,7 @@ export function resolveEffectiveAllowedTools(
  * `providers.defaultModel` is a *user preference*, not a catalog fact: agent
  * CLIs rotate their models every few months and a configured id silently stops
  * matching. So a configured id only wins while it is still offered; otherwise
- * the driver's own preference (e.g. Copilot/Cursor's plan-agnostic "auto")
+ * the driver's own preference (e.g. Cursor's plan-agnostic "auto")
  * applies, and failing that the catalog's first entry — the CLIs list models in
  * preference order.
  *

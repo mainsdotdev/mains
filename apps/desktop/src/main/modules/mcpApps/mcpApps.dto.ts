@@ -4,6 +4,7 @@ export interface ReadMcpAppResourcePayload {
   runId?: string;
   sessionId?: string;
   server: string;
+  environmentId?: string;
   resourceUri: string;
   originCallId?: string;
   connectorId?: string;
@@ -20,6 +21,7 @@ export interface CallMcpAppToolPayload {
   runId?: string;
   sessionId?: string;
   server: string;
+  environmentId?: string;
   tool: string;
   arguments?: Record<string, unknown>;
   meta?: Record<string, unknown>;

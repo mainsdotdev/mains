@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import { File, EditProvider } from "@pierre/diffs/react";
@@ -39,6 +39,7 @@ interface CodeViewerProps {
   version?: string;
   /** When set, each successful save resyncs this workspace's diff snapshot. */
   workspaceId?: string;
+  saveRef?: Ref<() => Promise<boolean>>;
 }
 
 export function CodeViewer(props: CodeViewerProps) {
@@ -50,7 +51,7 @@ export function CodeViewer(props: CodeViewerProps) {
   return <CodeViewerContent key={JSON.stringify([ownerKey, transportRevision])} {...props} ownerKey={ownerKey} backendId={backendId} accountId={settings?.accountId} />;
 }
 
-function CodeViewerContent({ content, filename, className = "", filePath, mtimeMs, version, workspaceId, ownerKey, backendId, accountId }: CodeViewerProps & { ownerKey: string; backendId: string | null; accountId?: string }) {
+function CodeViewerContent({ content, filename, className = "", filePath, mtimeMs, version, workspaceId, saveRef, ownerKey, backendId, accountId }: CodeViewerProps & { ownerKey: string; backendId: string | null; accountId?: string }) {
   const isDarkMode = useIsDarkMode();
   const dispatch = useAppDispatch();
   // Same cold-start blank as the diff viewer: `File` paints nothing while the
@@ -58,7 +59,8 @@ function CodeViewerContent({ content, filename, className = "", filePath, mtimeM
   const highlighterReady = useDiffHighlighterReady();
 
   const save = useEditorSave({ content, mtimeMs, version, filePath, workspaceId, ownerKey, backendId, accountId });
-  const { phase: saveState, error: saveError, conflict, editSession, flush, edit } = save;
+  const { phase: saveState, error: saveError, conflict, editSession, flush, prepareClose, edit } = save;
+  useImperativeHandle(saveRef, () => prepareClose, [prepareClose]);
   const saveShortcut = useKeyboardShortcutBinding("editor.save");
   const addSelectionShortcut = useKeyboardShortcutBinding(
     "editor.addSelection",

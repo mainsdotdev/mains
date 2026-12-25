@@ -9,17 +9,17 @@ import { Button } from "@/components/ui";
  * three removers through the input only gave them a chance to disagree.
  *
  * Browser selections are visual attachments; skills and code selections render
- * as inline chips inside the prompt itself. This row only owns issue/signal
+ * as inline chips inside the prompt itself. This row only owns issue
  * chips.
  */
 export function ContextChips() {
-  const { issues, signals, mcpApps, remove } = useComposerContext();
+  const { issues, mcpApps, remove } = useComposerContext();
   const visibleApps = mcpApps.filter((item) => !item.hidden);
 
   // Only what this row actually draws may open it. Skills are context too, but
   // they appear as chips *inside* the input (`skillChipMap` on RichInputForm),
   // so counting them here opened an empty padded band above the composer.
-  const hasContext = issues.length > 0 || signals.length > 0 || visibleApps.length > 0;
+  const hasContext = issues.length > 0 || visibleApps.length > 0;
 
   return (
     <div
@@ -50,27 +50,6 @@ export function ContextChips() {
               <Button
                 onClick={() => remove(issue)}
                 className=" flex items-center  justify-center rounded-full p-0.5  transition-colors"
-                title="Remove from context"
-              >
-                <Close className="size-3" />
-              </Button>
-            </div>
-          ))}
-
-          {signals.map((signal) => (
-            <div
-              key={signal.entityId}
-              className={`flex items-center glass-outline glass-outline-soft gap-1.5 px-2 py-1.5 rounded-full text-xs dark:text-primary-300 text-primary-700`}
-            >
-              <ProviderIcon
-                provider={signal.source}
-                className="w-3 h-3"
-                fallback="text"
-              />
-              <span className="truncate max-w-37.5">{signal.title}</span>
-              <Button
-                onClick={() => remove(signal)}
-                className="w-4 h-4 flex items-center justify-center  rounded-full p-0.5 transition-colors"
                 title="Remove from context"
               >
                 <Close className="size-3" />

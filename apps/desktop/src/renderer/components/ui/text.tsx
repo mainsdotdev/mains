@@ -82,6 +82,8 @@ export interface TextProps extends HTMLAttributes<HTMLElement> {
   children: ReactNode;
   className?: string;
   as?: ElementType;
+  /** Starting number when rendered as an ordered list. */
+  start?: number;
   align?: TextAlign;
   /**
    * Forwarded to the rendered element. React 19 passes `ref` through as an

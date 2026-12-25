@@ -12,6 +12,7 @@ import { createWorkRunAdapter } from "../work-run-core";
 import { ResourceCleanupError } from "../../../../runtime/resource-lifecycle";
 import { installTestBackendRuntime } from "../../../../../test/backend-runtime";
 import { createOpenCodeDriver } from "./opencode.driver";
+import { PROVIDER_IDLE_MS } from "../provider-idle";
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -212,6 +213,34 @@ describe("OpenCode driver", () => {
   function execute(acquired: AcquiredSession, events: WorkRunEvent[]) {
     return driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
   }
+
+  it("retires only the idle discovery process and keeps the native chat resumable", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const discoveryDirectory = path.join(directory, "discovery");
+    fs.mkdirSync(discoveryDirectory);
+    await driver.listCommands!(discoveryDirectory);
+    const discovery = processes[0];
+    const initial = request("idle-resume");
+    const first = await driver.createSession(initial);
+    const firstOwner = owner(first);
+    await vi.advanceTimersByTimeAsync(PROVIDER_IDLE_MS);
+    expect(discovery.exitCode).toBe(0);
+    expect(firstOwner.exitCode).toBeNull();
+    firstOwner.onPrompt = () => firstOwner.finish(first.sessionId!);
+    await expect(execute(first, [])).resolves.toMatchObject({ status: "succeeded" });
+    await driver.cleanup!(first.session);
+
+    const resumed = await driver.resumeSession!({ ...initial, message: "Continue the same chat" });
+    expect(resumed.sessionId).toBe(first.sessionId);
+    const resumedOwner = owner(resumed);
+    expect(resumedOwner.calls).toContainEqual(expect.objectContaining({ method: "session/resume",
+      params: expect.objectContaining({ sessionId: first.sessionId }) }));
+    resumedOwner.onPrompt = () => resumedOwner.finish(resumed.sessionId!);
+    await expect(execute(resumed, [])).resolves.toMatchObject({ status: "succeeded" });
+    await driver.cleanup!(resumed.session);
+    await driver.listCommands!(discoveryDirectory);
+    expect(processes).toHaveLength(4);
+  });
 
   it("retains failed bridge cleanup through shutdown and retries only the unfinished release", async () => {
     await driver.createSession(request("run-a"));
@@ -501,6 +530,18 @@ describe("OpenCode driver", () => {
     processes[0].respond(processes[0].held[0].id!, {});
     await Promise.all([closing, result]);
     expect((await result)[0].status).toBe("rejected");
+  });
+
+  it("creates a distinct idle fork without sending a prompt or starting a new tool bridge", async () => {
+    const first = await driver.createSession(request("run-a"));
+    await driver.cleanup?.(first.session);
+    const fork = await driver.forkIdleSession!({ ...request("branch"), sourceRunId: "run-a" });
+    expect(fork.sessionId).toBeTruthy();
+    expect(fork.sessionId).not.toBe(first.sessionId);
+    const calls = processes.flatMap((process) => process.calls);
+    expect(calls.find((call) => call.method === "session/fork")?.params)
+      .toMatchObject({ sessionId: first.sessionId, mcpServers: [] });
+    expect(calls.some((call) => call.method === "session/prompt")).toBe(false);
   });
 
   it.each(["create", "resume", "fork"] as const)("isolates %s from another active run in the same directory", async (method) => {

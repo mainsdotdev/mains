@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
 import Home from "@/routes/Home";
 import { useSidebarConfig } from "@/hooks/use-sidebar-config";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -14,6 +15,7 @@ import McpApp from "@/routes/McpApp";
 const Assistants = lazy(() => import("@/routes/Assistants"));
 const Atlas = lazy(() => import("@/routes/Atlas"));
 const Settings = lazy(() => import("@/routes/Settings"));
+const Playbooks = lazy(() => import("@/routes/Playbooks"));
 const Pulse = lazy(() => import("@/routes/Pulse"));
 const Bridge = lazy(() => import("@/routes/Bridge"));
 const Tasks = lazy(() => import("@/routes/Tasks"));
@@ -22,7 +24,7 @@ function DefaultRoute() {
   const { activeSpace } = useActiveSpace();
   const sidebarConfig = useSidebarConfig();
 
-  if (!activeSpace) return null;
+  if (!activeSpace) return <CodePage />;
 
   if (sidebarConfig.defaultRoute !== "/") {
     return <Navigate to={sidebarConfig.defaultRoute} replace />;
@@ -41,7 +43,7 @@ function TasksRoute() {
   const { activeSpace } = useActiveSpace();
   const { showTasksNav, sidebar } = useModeConfig();
 
-  if (!activeSpace) return null;
+  if (!activeSpace) return <CodePage />;
   if (!showTasksNav) return <Navigate to={sidebar.defaultRoute} replace />;
 
   return <Tasks />;
@@ -63,6 +65,7 @@ export function MainRoutes() {
         <Route path="/plugins" element={<PluginsPage />} />
         <Route path="/apps/:appId" element={<McpApp />} />
         <Route path="/assistants" element={<Assistants />} />
+        <Route path={`${PLAYBOOKS_PATH}/:playbookId?`} element={<Playbooks />} />
         <Route path="/pulse" element={<Pulse />} />
         <Route path="/bridge" element={<Bridge />} />
         <Route path="/relay" element={<Navigate to="/settings?section=backends" replace />} />

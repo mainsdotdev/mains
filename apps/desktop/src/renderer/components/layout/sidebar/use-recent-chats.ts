@@ -26,7 +26,6 @@ export function useRecentChats({ limit }: { limit?: number } = {}) {
   const query = useListRecentRunsQuery(
     {
       accountId: account?.id ?? "",
-      providerId: activeSpace?.providerId ?? "",
       mode,
       ...(limit === undefined ? {} : { limit }),
     },
@@ -34,9 +33,9 @@ export function useRecentChats({ limit }: { limit?: number } = {}) {
   );
   const { refetch } = query;
   // A larger page may retain the previous page, but never another account,
-  // provider or mode's cached chats while that experience is switching.
+  // or mode's cached chats while that experience is switching.
   const data = query.currentData ?? (limit !== undefined && query.data?.every((run) =>
-    run.accountId === account?.id && run.providerId === activeSpace?.providerId && run.mode === mode)
+    run.accountId === account?.id && run.mode === mode)
     ? query.data : undefined);
   const hasPendingRuns = data?.some(
     (run) => run.status === "running" || run.status === "queued",
@@ -64,7 +63,7 @@ export function useRecentChats({ limit }: { limit?: number } = {}) {
     return () => clearInterval(timer);
   }, [hasPendingRuns, refetch]);
 
-  // RTK Query's `data` can retain the previous args while a provider/mode
+  // RTK Query's `data` can retain the previous args while a mode
   // switch loads. Never flash another experience's chats in the new sidebar.
   return { ...query, data };
 }

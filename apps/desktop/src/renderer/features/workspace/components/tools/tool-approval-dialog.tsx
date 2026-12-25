@@ -98,8 +98,12 @@ interface ParamRow {
  */
 function buildParamEntries(
   toolInput: Record<string, unknown> | undefined,
+  unchecked = false,
 ): ParamRow[] {
   if (!toolInput) return [];
+  // Review the actual arguments, including message and URL, even if a tool
+  // supplied its own display labels or metadata.
+  if (unchecked) return Object.entries(toolInput).map(([key, value]) => ({ label: titleCase(key), value }));
 
   const meta = isPlainObject(toolInput._meta) ? toolInput._meta : null;
 
@@ -293,7 +297,8 @@ function ToolApprovalDialogContents({
 }: ToolApprovalDialogProps & { sending: boolean }) {
   const isCursor = variant === "cursor";
   const isCodex = variant === "codex";
-  const canAllowForSession = isCodex && !request.suppressAlwaysAllowRule;
+  const unchecked = request.autoModeUnchecked === true;
+  const canAllowForSession = isCodex && !unchecked && !request.suppressAlwaysAllowRule;
   const pluginLogos = usePluginLogoMap();
   const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
   const [freeText, setFreeText] = useState("");
@@ -350,7 +355,7 @@ function ToolApprovalDialogContents({
   }, [request.requestId, onRespond]);
 
   // Codex dismisses a question with an empty answer. Cursor has a distinct
-  // skipped outcome, which is approval with no answer. Claude and Copilot
+  // skipped outcome, which is approval with no answer. Claude
   // dismissals are not skips, and an async question card only closes locally.
   const skipQuestion = request.kind === "ask_user" && !questionControls && (variant === "codex" || variant === "cursor");
   const questionDismissLabel = questionControls?.dismissLabel ?? (skipQuestion ? "Skip" : "Dismiss");
@@ -549,7 +554,7 @@ function ToolApprovalDialogContents({
                       }`}
                       aria-hidden
                     >
-                      <Text as="span" size="t" tone="inherit" weight="bold" className="leading-none">
+                      <Text as="span" size="t" tone={isSelected ? "inherit" : "secondary"} weight="bold" className="leading-none">
                         {isSelected ? "✓" : index + 1}
                       </Text>
                     </span>
@@ -650,7 +655,7 @@ function ToolApprovalDialogContents({
     resolved.vendorId,
   );
   const headerIcon = renderPluginIcon(pluginLogo) ?? header.icon;
-  const meta = isPlainObject(request.toolInput?._meta)
+  const meta = !unchecked && isPlainObject(request.toolInput?._meta)
     ? request.toolInput._meta
     : null;
   const subtitle =
@@ -662,6 +667,7 @@ function ToolApprovalDialogContents({
   const riskTone = riskLevel ? RISK_TONES.get(riskLevel) : undefined;
   const message =
     request.question ??
+    (unchecked ? "Auto mode couldn’t check this action. Allow it once?" : undefined) ??
     (typeof request.toolInput?.message === "string" ? request.toolInput.message : undefined) ??
     `Allow ${header.label}?`;
   // apply_patch / rg aren't in the builtin registry but ToolInputPreview knows
@@ -672,7 +678,7 @@ function ToolApprovalDialogContents({
       ["apply_patch", "filechange", "rg"].includes(request.toolName.toLowerCase())) &&
     !!request.toolInput;
   const paramEntries = !showRichPreview
-    ? buildParamEntries(request.toolInput)
+    ? buildParamEntries(request.toolInput, unchecked)
     : [];
   const hiddenCount = Math.max(0, paramEntries.length - VISIBLE_PARAMS_INITIAL);
   const initialParamEntries = paramEntries.slice(0, VISIBLE_PARAMS_INITIAL);
@@ -685,13 +691,14 @@ function ToolApprovalDialogContents({
         <Text as="span" size="inherit" tone="subtle">
           {headerIcon}
         </Text>
-        <Text as="span" tone="muted" weight="medium">
-          {request.header || header.label}
+        <Text as="span" tone="muted" weight="medium" className="min-w-0 wrap-anywhere">
+          {unchecked ? request.toolName : request.header || header.label}
         </Text>
+        {unchecked && <StatusBadge tone="warning" className="ml-auto shrink-0">Manual review</StatusBadge>}
         {riskTone && (
           <StatusBadge tone={riskTone} className="ml-auto capitalize">{riskLevel} risk</StatusBadge>
         )}
-        <CloseControl className={riskTone ? undefined : "ml-auto"} onClick={handleDeny} />
+        <CloseControl className={riskTone || unchecked ? undefined : "ml-auto"} onClick={handleDeny} />
       </div>
 
       <div className="shrink-0 px-4 pb-3 pt-0.5">
@@ -783,11 +790,11 @@ function ToolApprovalDialogContents({
           <span />
         )}
         <div className="flex items-center gap-2 mb-2">
-          <Button variant="secondary" onClick={handleDeny} autoFocus={request.defaultToNo}>
-            Cancel
+          <Button variant="secondary" onClick={handleDeny} autoFocus={unchecked || request.defaultToNo}>
+            {unchecked ? "Deny" : "Cancel"}
           </Button>
           <Button variant="primary" onClick={handleAllow}>
-            Allow
+            {unchecked ? "Allow once" : "Allow"}
           </Button>
         </div>
       </div>

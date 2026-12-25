@@ -49,12 +49,20 @@ export function useEditorSave(options: Options) {
       },
       publish(content, result) {
         const state = store.getState();
-        if (!contextCurrent() || state.workspace.selectedFile?.fullPath !== options.filePath ||
+        if (!contextCurrent() || state.workspace.selectedFile?.fullPath !== options.filePath || state.workspace.selectedFile?.extension === "diff" ||
             (state.workspace.activeWorkspaceId ?? undefined) !== options.workspaceId) return;
         store.dispatch(setSelectedFileContent({ content, size: result.size, isBinary: false, encoding: "utf-8", mtimeMs: result.mtimeMs, version: result.version }));
       },
     });
-    return { editor, activate() { const identity = {}; lease = identity; owners.set(options.ownerKey, identity); editor.attach(); return identity; } };
+    return {
+      editor,
+      async prepareClose() {
+        await editor.flush();
+        const { draft, baseline } = editor.snapshot();
+        return draft === baseline.content;
+      },
+      activate() { const identity = {}; lease = identity; owners.set(options.ownerKey, identity); editor.attach(); return identity; },
+    };
   });
   const { editor } = resource;
   const state = useSyncExternalStore(editor.subscribe, editor.snapshot);
@@ -68,5 +76,5 @@ export function useEditorSave(options: Options) {
     };
   }, [editor, resource, options.ownerKey]);
   useEffect(() => { const blur = () => { void editor.flush(); }; window.addEventListener("blur", blur); return () => window.removeEventListener("blur", blur); }, [editor]);
-  return { ...state, edit: editor.edit, flush: editor.flush, retry: editor.retry, overwrite: editor.overwrite, reload: editor.reload };
+  return { ...state, edit: editor.edit, flush: editor.flush, prepareClose: resource.prepareClose, retry: editor.retry, overwrite: editor.overwrite, reload: editor.reload };
 }

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "@mains/backend/ipc-kit/event-bus";
-import { startPullRequestNotifications } from "./run-notifications";
+import { showRunFinishedNotification, startPullRequestNotifications } from "./run-notifications";
 
 const mocks = vi.hoisted(() => ({
   show: vi.fn(),
@@ -32,6 +32,11 @@ beforeEach(() => {
     id: "watched-chat", providerId: "codex", mode: "developer", workspaceId: "worktree",
     collectionId: null, spaceId: "space", assistantId: null,
   });
+});
+
+it("skips the native notification for a canceled run", () => {
+  showRunFinishedNotification("run", "canceled");
+  expect(mocks.show).not.toHaveBeenCalled();
 });
 
 it("opens the watched chat from a native PR notification", async () => {

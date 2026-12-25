@@ -40,6 +40,7 @@ export interface CodexRpcError extends Error {
 }
 
 interface PendingRequest {
+  method: CodexAppServerMethod;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -149,10 +150,12 @@ export class CodexAppServer {
       resolveStarted = resolve; rejectStarted = reject;
     });
     const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
+    const pending = new Map<number | string, PendingRequest>();
     const session: ProcessSession = {
       child, phase: "starting", started, resolveStarted, rejectStarted,
       closed, resolveClosed,
-      pending: new Map(), jsonStream: createCodexJsonStream(), decoder: new StringDecoder("utf8"),
+      pending, decoder: new StringDecoder("utf8"),
+      jsonStream: createCodexJsonStream(undefined, (id) => pending.get(id)?.method === "plugin/list"),
     };
     this.process = session;
     child.once("spawn", () => {
@@ -262,6 +265,7 @@ export class CodexAppServer {
       }, timeoutMs);
 
       session.pending.set(requestId, {
+        method,
         resolve: (value) =>
           resolve(value as CodexAppServerResult<Method>),
         reject,
@@ -297,6 +301,10 @@ export class CodexAppServer {
 
   get isRunning(): boolean {
     return this.process !== null && this.isCurrent(this.process);
+  }
+
+  get hasPendingRequests(): boolean {
+    return Boolean(this.process?.pending.size);
   }
 
   stop(): Promise<void> {

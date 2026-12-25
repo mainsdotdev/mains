@@ -2,6 +2,7 @@ import { Button, Text } from "@/components/ui";
 import { Close, Search, Web } from "@/components/ui/icons";
 import { classifyBrowserInput } from "../../../../shared/browser-url";
 import type { BrowserHistoryEntryViewModel } from "./browser-history-panel";
+import { browserAddressParts } from "../lib/browser-address";
 import { BrowserFavicon } from "./browser-favicon";
 
 const DEFAULT_SUGGESTION_LIMIT = 5;
@@ -37,14 +38,8 @@ function normalizedText(value: string): string {
 }
 
 function displayUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.replace(/^www\./i, "");
-    const path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    return `${host}${path === "/" ? "" : path}`;
-  } catch {
-    return url;
-  }
+  const { host, path } = browserAddressParts(url);
+  return host + path;
 }
 
 function matchScore(
@@ -55,15 +50,9 @@ function matchScore(
 
   const title = normalizedText(entry.title);
   const url = normalizedText(entry.url);
-  const visibleUrl = normalizedText(displayUrl(entry.url));
-  let host = visibleUrl;
-  try {
-    host = new URL(entry.url).hostname
-      .replace(/^www\./i, "")
-      .toLocaleLowerCase();
-  } catch {
-    // The raw URL remains searchable when the history item is not parseable.
-  }
+  const parts = browserAddressParts(entry.url);
+  const visibleUrl = normalizedText(parts.host + parts.path);
+  const host = normalizedText(parts.host);
 
   if (host === query || title === query || visibleUrl === query) return 1_000;
   if (host.startsWith(query)) return 900;

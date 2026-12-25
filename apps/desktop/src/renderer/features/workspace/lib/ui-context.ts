@@ -9,18 +9,20 @@ export interface UiContextParts {
   assistantId?: string;
   workspaceId?: string;
   collectionId?: string | null;
+  draftId?: string;
 }
 
 export type NewConversationContext =
   | { workspaceId: string }
   | { collectionId: string | null };
 
-/** Local UI state belongs to the backend as well as the visible space. */
-export function workspaceViewKey(parts: UiContextParts): string {
+/** One tab strip per backend, mode and workspace. Keep the tuple positions
+ * understood by saved-view cleanup, with no Space or provider partition. */
+export function workspaceViewKey(parts: Pick<UiContextParts, "backendId" | "mode" | "workspaceId">): string {
   return JSON.stringify([
     parts.backendId ?? "local",
-    parts.spaceId,
-    parts.providerId,
+    null,
+    null,
     parts.mode,
     parts.workspaceId ?? null,
   ]);
@@ -47,5 +49,6 @@ export function composerOwnerKey(
     parts.mode,
     parts.workspaceId ?? null,
     parts.collectionId ?? null,
+    ...(parts.draftId ? [parts.draftId] : []),
   ]);
 }

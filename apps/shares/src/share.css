@@ -1,0 +1,232 @@
+@import "../../desktop/src/renderer/components/ui/artifact-card.css";
+@import "../../desktop/src/renderer/features/workspace/components/document-viewer/pdf-text-layer.css";
+
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#ffffff, #121212);
+  --surface: light-dark(#f7f7f6, #1b1b1b);
+  --text: light-dark(#171717, #e6e6e6);
+  --muted: light-dark(#5e5e5a, #a6a6a2);
+  --border: light-dark(#e7e7e5, #252525);
+  --link: light-dark(#20558f, #9cc7fa);
+  --prompt-surface: light-dark(#dcecfb, #123d64);
+  --column-width: 52.5rem;
+  font: 100%/1.65 system-ui, sans-serif;
+  background: var(--background);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+  font-size: .875rem;
+}
+
+.chat-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 3.25rem;
+  box-sizing: border-box;
+  padding-inline: max(.625rem, env(safe-area-inset-left)) max(.625rem, env(safe-area-inset-right));
+  background: var(--background);
+  border-block-end: 1px solid var(--border);
+}
+
+.chat-header::before {
+  content: "";
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+  background: url("../../desktop/src/renderer/public/icon.iconset/icon_16x16@2x.png") center / contain no-repeat;
+}
+
+.chat-header h1 {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+main {
+  max-inline-size: var(--column-width);
+  margin-inline: auto;
+  padding: clamp(1.75rem, 4vw, 3.5rem) clamp(1rem, 4vw, 3rem) 5rem;
+}
+
+#status {
+  margin: 0;
+  color: var(--muted);
+}
+
+.transcript {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 1.5rem;
+}
+
+.transcript article {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.transcript .user {
+  justify-self: end;
+  box-sizing: border-box;
+  max-inline-size: 80%;
+  padding: .625rem 1rem;
+  border-radius: 1.25rem;
+  background: var(--prompt-surface);
+}
+
+.transcript article > h2 {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.message :where(p, ul, ol, pre, blockquote, hr) { margin-block: .75em; }
+.message :where(ul, ol) { padding-inline-start: 1.3em; }
+.message > :first-child { margin-top: 0; }
+.message > :last-child { margin-bottom: 0; }
+.message p { white-space: pre-wrap; }
+a { color: var(--link); text-underline-offset: .18em; }
+pre, code { font: .9em/1.6 ui-monospace, monospace; }
+pre { background: var(--surface); border: 1px solid var(--border); border-radius: .6rem; padding: .8rem 1rem; overflow-x: auto; overflow-wrap: normal; }
+pre code { font-size: inherit; }
+blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 2px solid var(--border); color: var(--muted); }
+hr { border: 0; border-top: 1px solid var(--border); }
+
+.file-cards {
+  --color-accent: var(--link);
+  --color-danger: #ff4436;
+  --color-primary: #fff;
+  --color-primary-50: var(--surface);
+  --color-primary-100: var(--background);
+  --color-primary-200: #d3d3d3;
+  --color-primary-400: var(--muted);
+  --color-primary-500: #878580;
+  --color-primary-600: var(--muted);
+  --color-primary-700: #575653;
+  --color-primary-800: #262625;
+  --color-primary-900: var(--surface);
+  --color-primary-950: var(--text);
+}
+
+.file-cards .artifact-card { color-scheme: light dark; }
+.file-cards .artifact-card:last-child { margin-block-end: 0; }
+.file-cards + .message { margin-block-start: .875rem; }
+
+.file-reader-header button {
+  padding: .35rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+}
+
+.file-reader-header button:hover { color: var(--link); }
+
+.file-reader-header button:focus-visible,
+.file-content:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+.file-reader {
+  inline-size: min(48rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--background);
+  color: var(--text);
+}
+
+html:has(.file-reader[open]) { overflow: hidden; }
+.file-reader[open] { display: flex; flex-direction: column; }
+.file-reader::backdrop { background: rgb(0 0 0 / .55); }
+
+.file-reader-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .75rem 1rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.file-reader-header h2 {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-reader-header button { flex: none; min-block-size: 2.75rem; cursor: pointer; }
+
+.file-content {
+  min-block-size: 0;
+  padding: clamp(1rem, 4vw, 2rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: .9375rem;
+  line-height: 1.7;
+}
+
+.file-content:focus-visible { outline-offset: -2px; }
+.file-content h3 { font-size: 1.2em; }
+.file-content h4 { font-size: 1.05em; }
+.file-plain-text { padding: 0; border: 0; background: transparent; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shared-file-image { display: block; max-inline-size: 100%; block-size: auto; margin-inline: auto; }
+
+.pdf-page-controls {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: .5rem;
+  margin-block-end: .75rem;
+  padding-block: .25rem;
+  background: var(--background);
+  color: var(--muted);
+  text-align: center;
+}
+
+.pdf-page-controls button {
+  min-block-size: 2.75rem;
+  padding: .35rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pdf-page-controls button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.pdf-page-controls button:disabled { opacity: .5; cursor: default; }
+.shared-pdf-page { --color-accent: var(--link); position: relative; margin-inline: auto; background: #fff; }
+.shared-pdf-page canvas { display: block; inline-size: 100%; block-size: 100%; }
+
+@media (max-width: 40rem) {
+  body { font-size: .9375rem; }
+  .transcript { row-gap: 1.25rem; }
+  .transcript .user { max-inline-size: 90%; }
+}

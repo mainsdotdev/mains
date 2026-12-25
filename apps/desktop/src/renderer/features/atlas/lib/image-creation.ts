@@ -2,15 +2,14 @@ import type { SkillInfo } from "@/lib/redux/api/providersApi";
 import type { ContextSkillItem } from "@/features/workspace/lib/composer-context";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 
-export const IMAGE_PROVIDERS = [
-  { value: PROVIDER_IDS.codex, label: "Codex" },
-  { value: PROVIDER_IDS.cursor, label: "Cursor" },
-] as const;
-
-export type ImageProvider = (typeof IMAGE_PROVIDERS)[number]["value"];
-
-export function isImageProvider(value: unknown): value is ImageProvider {
-  return IMAGE_PROVIDERS.some((option) => option.value === value);
+// Cursor no longer creates images. Its saved conversations stay readable in
+// Atlas; Codex image conversations open as ordinary Work chats.
+export function isCursorImageRun(run: {
+  mode: string;
+  providerId: string;
+  configSnapshot?: Record<string, unknown> | null;
+}) {
+  return run.providerId === PROVIDER_IDS.cursor && run.mode === "work" && run.configSnapshot?.atlasImage === true;
 }
 
 export const IMAGE_TEMPLATES = [

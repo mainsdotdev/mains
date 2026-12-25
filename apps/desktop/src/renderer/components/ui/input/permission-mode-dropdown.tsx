@@ -1,4 +1,4 @@
-import { RefObject, useState } from "react";
+import { RefObject, useLayoutEffect, useRef, useState } from "react";
 import { codexBuiltinSandboxMode } from "@mains/contracts/codex-permissions";
 import { Plan, Lock, Edit, DontAsk, Danger, ArrowUp, Infinite } from "../icons";
 import DropdownWrapper from "../dropdown-wrapper";
@@ -11,6 +11,7 @@ import {
   CURSOR_MODES as CURSOR_MODE_DEFS,
   OPENCODE_AGENTS as OPENCODE_AGENT_DEFS,
   ANTIGRAVITY_MODES,
+  PI_PERMISSION_MODES,
   CODEX_SANDBOX_MODES as CODEX_SANDBOX_MODE_DEFS,
   CLAUDE_PERMISSION_MODES as CLAUDE_PERMISSION_MODE_DEFS,
   shortLabelMap,
@@ -39,12 +40,7 @@ const PERMISSION_MODES = [
   },
 ] as const;
 
-/**
- * Claude's list is its own, not the shared one above: it carries `auto` and
- * `dontAsk`, and Copilot — which reads the shared list — has no branch for
- * either, so offering them there would quietly behave as `default` while the
- * toolbar claimed otherwise.
- */
+/** Claude also supports the CLI-specific auto and dontAsk modes. */
 const CLAUDE_PERMISSION_MODES = CLAUDE_PERMISSION_MODE_DEFS;
 const CLAUDE_PERMISSION_LABELS = shortLabelMap(CLAUDE_PERMISSION_MODE_DEFS);
 
@@ -57,7 +53,7 @@ const BYPASS_TRIGGER = {
 } as const;
 
 function isBypassPermissionMode(mode: string): boolean {
-  return mode === "bypassPermissions" || codexBuiltinSandboxMode(mode) === "danger-full-access";
+  return mode === "full-access" || mode === "bypassPermissions" || codexBuiltinSandboxMode(mode) === "danger-full-access";
 }
 
 const PERMISSION_MODE_LABELS: Record<string, string> = {
@@ -84,6 +80,7 @@ const MODES_BY_VARIANT: Record<
   cursor: CURSOR_MODES,
   opencode: OPENCODE_AGENTS,
   antigravity: [],
+  pi: PI_PERMISSION_MODES,
   codex: CODEX_SANDBOX_MODES,
   claude: CLAUDE_PERMISSION_MODES,
 };
@@ -92,6 +89,7 @@ const LABELS_BY_VARIANT: Record<string, Record<string, string>> = {
   cursor: CURSOR_MODE_LABELS,
   opencode: OPENCODE_AGENT_LABELS,
   antigravity: shortLabelMap(ANTIGRAVITY_MODES),
+  pi: shortLabelMap(PI_PERMISSION_MODES),
   codex: CODEX_SANDBOX_LABELS,
   claude: CLAUDE_PERMISSION_LABELS,
 };
@@ -122,6 +120,7 @@ function PermissionModeIcon({
       return <Lock className={className} />;
     case "workspace-write":
       return <Edit className={className} />;
+    case "full-access":
     case "danger-full-access":
       return <Danger className={className} />;
     default:
@@ -193,6 +192,41 @@ export function PermissionModeDropdown({
   const showPlanSuffix = showPlanRow && planMode && !planDisabled;
   const isBypass = isBypassPermissionMode(permissionMode);
   const isMobile = useIsMobile();
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const trigger = dropdownRef.current;
+    const pane = trigger?.closest("[data-split-pane]");
+    const menu = menuRef.current;
+    if (!trigger || !pane || !menu) return;
+
+    // Keep the menu within the clipped chat surface, including next to a native browser view.
+    const fit = () => {
+      const inset = 8;
+      const bounds = pane.getBoundingClientRect();
+      if (bounds.width <= inset * 2) return;
+      menu.style.setProperty("--permission-menu-available-width", `${bounds.width - inset * 2}px`);
+      const anchor = trigger.getBoundingClientRect();
+      const width = menu.offsetWidth;
+      const left = iconOnly ? anchor.right - width : anchor.left;
+      const fittedLeft = Math.max(bounds.left + inset, Math.min(left, bounds.right - inset - width));
+      menu.style.translate = `${fittedLeft - left}px 0`;
+    };
+    fit();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+    observer?.observe(pane);
+    observer?.observe(trigger);
+    observer?.observe(menu);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", fit);
+      menu.style.removeProperty("translate");
+      menu.style.removeProperty("--permission-menu-available-width");
+    };
+  }, [dropdownRef, iconOnly, isOpen]);
+
   const triggerIconClass = isBypass ? BYPASS_TRIGGER.icon : "";
   const triggerChevronClass = isBypass
     ? BYPASS_TRIGGER.chevron
@@ -229,7 +263,10 @@ export function PermissionModeDropdown({
         aria-label="Permission mode"
         openUpward={true}
         position={iconOnly ? "right" : "left"}
-        minWidth={!isMobile ? "min-w-64" : "min-w-52"}
+        dropdownRef={menuRef}
+        minWidth={isMobile ? "min-w-[min(13rem,var(--permission-menu-available-width,100vw))]"
+          : "min-w-[min(16rem,var(--permission-menu-available-width,100vw))]"}
+        className="max-w-(--permission-menu-available-width)"
       >
         <div className="p-1.5 space-y-0.5">
         {statusMessage && <div role="status" className="px-2 py-1.5"><Caption>{statusMessage}</Caption></div>}

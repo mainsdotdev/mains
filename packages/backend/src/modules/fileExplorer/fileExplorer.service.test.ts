@@ -3,6 +3,7 @@ import { promises as fs, lstatSync } from "fs";
 import { execFileSync } from "node:child_process";
 import * as path from "path";
 import * as os from "os";
+import { TEXT_PREVIEW_MAX_BYTES } from "@mains/contracts/output-files";
 
 // The real roots come from the database; here the boundary is driven directly
 // so the service's behaviour on either side of it can be exercised. The
@@ -374,17 +375,18 @@ describe("fileExplorerService", () => {
   // writeFileText
   // ─────────────────────────────────────────────────────────────
   describe("saveFileAs", () => {
-    it("copies a readable file to the destination the user picked", async () => {
-      const source = path.join(tmpDir, "report.md");
-      await fs.writeFile(source, "# Report", "utf-8");
+    it("copies an archive over the text preview limit to the destination the user picked", async () => {
+      const source = path.join(tmpDir, "archive.zip");
+      const content = Buffer.alloc(TEXT_PREVIEW_MAX_BYTES + 1, 0xa5);
+      await fs.writeFile(source, content);
       // The destination is deliberately outside the roots: the user named it
       // in a native dialog, which is the authorization.
       const outside = await makeTmpDir();
-      const target = path.join(outside, "saved.md");
+      const target = path.join(outside, "saved.zip");
 
       await fileExplorerService.saveFileAs(source, target);
 
-      expect(await fs.readFile(target, "utf-8")).toBe("# Report");
+      expect((await fs.readFile(target)).equals(content)).toBe(true);
       await fs.rm(outside, { recursive: true, force: true });
     });
 

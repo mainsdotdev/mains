@@ -20,7 +20,7 @@ const run: Run = {
 
 const presentation = (selected: Run | null) => ({
   title: selected?.title?.trim() || selected?.goal?.trim() || "New chat",
-  iconTooltip: selected?.title?.trim() || "New run",
+  iconTooltip: selected?.title?.trim() || "New chat",
   activity: selected?.status === "running" || selected?.status === "queued"
     ? selected.status : null,
 });
@@ -149,6 +149,33 @@ describe("floating chat overlay", () => {
     );
   });
 
+  it("keeps its normal width when the split pane scales in and still fits a narrower pane", async () => {
+    const stage = document.createElement("div");
+    document.body.append(stage);
+    let paneWidth = 755;
+    Object.defineProperties(stage, {
+      clientWidth: { get: () => paneWidth },
+      clientHeight: { value: 900 },
+    });
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      width: 755 * 0.26, height: 900 * 0.26,
+    } as DOMRect);
+    render(createElement(FloatingChatOverlay, {
+      mode: "details",
+      onShowDetails: vi.fn(),
+      onMinimize: vi.fn(),
+    }), { container: stage });
+    const surface = screen.getByTestId("floating-chat-surface");
+    await waitFor(() => {
+      expect(surface.style.width).toBe("540px");
+      expect(surface.style.height).toBe("540px");
+    });
+
+    paneWidth = 360;
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(surface.style.width).toBe("328px"));
+  });
+
   it("keeps accessory controls outside the composer and measures both above the transcript", async () => {
     const observers: Array<{ callback: ResizeObserverCallback; target?: Element }> = [];
     class ResizeObserverStub {
@@ -182,7 +209,8 @@ describe("floating chat overlay", () => {
     fireEvent.click(steer);
     expect(onSteer).toHaveBeenCalledOnce();
     expect(composerSurface.style.borderRadius).toBe("28px");
-    vi.spyOn(composer, "getBoundingClientRect").mockReturnValue({ height: 76 } as DOMRect);
+    vi.spyOn(composer, "getBoundingClientRect").mockReturnValue({ height: 76 * 0.26 } as DOMRect);
+    vi.spyOn(composer, "offsetHeight", "get").mockReturnValue(76);
     const observer = observers.find((entry) => entry.target === composer);
     expect(observer).toBeDefined();
     act(() => observer?.callback([], {} as ResizeObserver));
@@ -287,7 +315,7 @@ describe("floating chat overlay", () => {
     expect(onShowDetails).toHaveBeenCalledTimes(2);
   });
 
-  it("uses the run title for the icon tooltip and New run when no title exists", async () => {
+  it("uses the run title for the icon tooltip and New chat when no title exists", async () => {
     const props = {
       mode: "icon" as const,
       onShowDetails: vi.fn(),
@@ -302,7 +330,7 @@ describe("floating chat overlay", () => {
     await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Hello Greeting"));
 
     rerender(createElement(FloatingChatOverlay, { ...props, ...presentation(null) }));
-    await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("New run"));
+    await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("New chat"));
   });
 
 });

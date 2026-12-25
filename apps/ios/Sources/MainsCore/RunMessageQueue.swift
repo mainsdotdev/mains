@@ -6,13 +6,15 @@ public enum MessageDelivery: String, Sendable { case queue, steer }
 public struct QueuedRunMessage: Identifiable, Sendable {
     public enum Status: Sendable { case queued, editing, sending, unknown, error }
     public let id: String
+    public let target: ConversationTarget
     public var input: ConversationDraft.Submission
     public var settings: ComposerSettings
     public var status: Status = .queued
     public var error: String?
     public var delivery: MessageDelivery?
+    fileprivate var previewText: String { ContextMentions.display(input.text, skills: input.contextSkills) }
     public var preview: String {
-        let text = ContextMentions.display(input.text, skills: input.contextSkills).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = previewText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { return text }
         if input.attachments.count == 1 { return input.attachments[0].name }
         return "\(input.attachments.count) \(input.attachments.allSatisfy { $0.type == "image" } ? "images" : "attachments")"
@@ -28,6 +30,7 @@ public final class ConversationQueue {
     public internal(set) var editingID: String?
     public internal(set) var editingSettings: ComposerSettings?
     public internal(set) var runStatus = "running"
+    var editingTarget: ConversationTarget?
     var backup: ConversationDraft.Submission?
     var revision = 0
     var resumeRequested = false
@@ -50,7 +53,7 @@ public final class ConversationQueue {
         }
     }
     func retire() {
-        retired = true; revision += 1; messages = []; backup = nil; editingID = nil; editingSettings = nil
+        retired = true; revision += 1; messages = []; backup = nil; editingID = nil; editingSettings = nil; editingTarget = nil
     }
 }
 
@@ -81,9 +84,12 @@ final class RunQueueController {
     }
     func observe(_ id: String, status: String) { queues[id]?.observe(status); kick() }
     func submit(_ id: String, draft: ConversationDraft) throws {
-        guard let session, session.pendingConversationAction == nil, let run = session.conversations.first(where: { $0.id == id }), run.supportsSteering,
-              run.isReplica != true, !run.isArchived else { throw MainsError.server("This conversation cannot queue messages.") }
+        guard let session, session.pendingConversationAction == nil, let run = session.conversations.first(where: { $0.id == id }),
+              run.supportsSteering || queues[id]?.editingID != nil, !run.isReadOnly, !run.isArchived else { throw MainsError.server("This conversation cannot queue messages.") }
         let queue = queue(id)
+        guard queue.editingID == nil || queue.editingTarget == run.target else {
+            throw MainsError.server("The provider or Space changed again. Cancel the edit and review the queued message again.")
+        }
         if !session.isConnected, queue.pauseReason == nil { queue.pause("Backend disconnected. Queued messages are paused.") }
         let all = queues.values.flatMap(\.messages).filter { $0.id != queue.editingID }
         let input = draft.snapshot()
@@ -94,12 +100,12 @@ final class RunQueueController {
         }
         guard let settings = queue.editingSettings ?? session.settings(forRunID: id), let submission = draft.begin() else { return }
         if let editingID = queue.editingID, let index = queue.messages.firstIndex(where: { $0.id == editingID }) {
-            queue.messages[index] = QueuedRunMessage(id: editingID, input: submission, settings: settings)
+            queue.messages[index] = QueuedRunMessage(id: editingID, target: run.target, input: submission, settings: settings)
             draft.accept(submission)
             finishEdit(queue, draft: draft)
         } else {
             queue.runStatus = run.status
-            let message = QueuedRunMessage(id: UUID().uuidString, input: submission, settings: settings)
+            let message = QueuedRunMessage(id: UUID().uuidString, target: run.target, input: submission, settings: settings)
             queue.messages.append(message); draft.accept(submission)
         }
         kick()
@@ -109,11 +115,21 @@ final class RunQueueController {
               let index = queue.messages.firstIndex(where: { $0.id == id }),
               [.queued, .error].contains(queue.messages[index].status) else { return }
         let draft = session.draft(for: runID)
-        guard !draft.isSending else { return }
+        guard !draft.isSending, let run = session.conversations.first(where: { $0.id == runID }), !run.isReadOnly else { return }
+        let message = queue.messages[index]
+        queue.editingTarget = run.target
         queue.backup = draft.snapshot(); queue.editingID = id
         draft.persistencePaused = true
-        queue.messages[index].status = .editing; queue.editingSettings = queue.messages[index].settings
-        draft.restore(queue.messages[index].input)
+        queue.messages[index].status = .editing
+        if message.target == run.target {
+            queue.editingSettings = message.settings
+            draft.restore(message.input)
+        } else {
+            queue.pause("Review the new model, permissions and files. Reattach any context, then save and resume.")
+            queue.editingSettings = session.settings(forRunID: runID)
+            draft.restore(.init(text: message.previewText, attachments: message.input.attachments,
+                                contextSkills: [], contextScope: nil, retainsContent: false))
+        }
     }
     func cancelEdit(_ runID: String) {
         guard let session, let queue = queues[runID], let id = queue.editingID else { return }
@@ -122,7 +138,7 @@ final class RunQueueController {
     }
     private func finishEdit(_ queue: ConversationQueue, draft: ConversationDraft) {
         if let backup = queue.backup { draft.restore(backup) }
-        queue.backup = nil; queue.editingID = nil; queue.editingSettings = nil
+        queue.backup = nil; queue.editingID = nil; queue.editingSettings = nil; queue.editingTarget = nil
         draft.resumePersistence()
     }
     func remove(_ runID: String, id: String) {
@@ -196,15 +212,14 @@ final class RunQueueController {
         defer { if owner == session.ownership { locks.remove(queue.runID) } }
         var admittedID = id
         do {
+            let fresh = try await session.readQueuedRun(queue.runID)
+            guard owner == session.ownership, !queue.retired, queue.revision == revision else { return }
+            guard let run = fresh else {
+                queue.pause("Conversation unavailable. Your queued messages are still on this phone.")
+                return
+            }
+            guard !run.isArchived, !run.isReadOnly else { queue.pause("This conversation is archived or read-only."); return }
             if delivery == .queue {
-                guard let run = try await session.readQueuedRun(queue.runID) else {
-                    guard owner == session.ownership, !queue.retired else { return }
-                    queue.retire(); queues[queue.runID] = nil; return
-                }
-                guard owner == session.ownership, !queue.retired, queue.revision == revision else { return }
-                queue.observe(run.status)
-                guard !run.isArchived, run.isReplica != true else { queue.pause("This conversation is archived or read-only."); return }
-                guard run.status == "succeeded" || queue.resumeRequested && ["failed", "canceled"].contains(run.status) else { return }
                 // Editing/removal/reordering during the read changes the FIFO head.
                 guard let head = queue.messages.first, head.status == .queued, queue.pauseReason == nil else { return }
                 admittedID = head.id
@@ -212,6 +227,14 @@ final class RunQueueController {
             guard owner == session.ownership, !queue.retired, queue.revision == revision, session.isConnected, !session.sending, session.pendingMessage == nil, session.pendingFork == nil, session.pendingConversationAction == nil,
                   let index = queue.messages.firstIndex(where: { $0.id == admittedID }), queue.messages[index].status == .queued else { return }
             let message = queue.messages[index]
+            guard message.target == run.target else {
+                queue.pause("The provider or Space changed. Edit and save each affected message before resuming.")
+                return
+            }
+            if delivery == .queue {
+                queue.observe(run.status)
+                guard run.status == "succeeded" || queue.resumeRequested && ["failed", "canceled"].contains(run.status) else { return }
+            }
             queue.messages[index].status = .sending; queue.messages[index].delivery = delivery; queue.messages[index].error = nil
             queue.resumeRequested = false
             if delivery == .queue { queue.runStatus = "running" }

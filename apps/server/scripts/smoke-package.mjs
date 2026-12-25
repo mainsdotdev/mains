@@ -73,7 +73,7 @@ async function waitForFile(filePath) {
   throw new Error(`Timed out waiting for ${filePath}`);
 }
 
-function describeBackend(port) {
+function invokeBackend(port, channel, args = []) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}`, [
       "mains.v1",
@@ -81,15 +81,15 @@ function describeBackend(port) {
     ]);
     const timer = setTimeout(() => {
       socket.terminate();
-      reject(new Error("Timed out waiting for backend:describe"));
+      reject(new Error(`Timed out waiting for ${channel}`));
     }, 10_000);
     socket.once("open", () => {
       socket.send(
         JSON.stringify({
           kind: "invoke",
           id: 1,
-          channel: "backend:describe",
-          args: [],
+          channel,
+          args,
         }),
       );
     });
@@ -157,6 +157,42 @@ async function stopChild(processHandle) {
   });
 }
 
+function probeInstalledAssets() {
+  for (const directory of ["server", "dist-web"]) {
+    const root = path.join(installedPackageRoot, directory);
+    for (const file of fs.readdirSync(root, { recursive: true })) {
+      if (
+        file.endsWith(".map") ||
+        file.endsWith("_snapshot.json") ||
+        file.endsWith(".icon") ||
+        ["icon.iconset", "icon.icns", "icon.ico"].includes(file) ||
+        file.startsWith("dmg-background") ||
+        file === path.join("icons", "atlas.png")
+      ) {
+        throw new Error(`Unexpected release asset: ${directory}/${file}`);
+      }
+      if (/\.(?:[cm]?js|css)$/.test(file)) {
+        const code = fs.readFileSync(path.join(root, file), "utf8");
+        if (/^(?:\/\/|\/\*)[#@]\s*sourceMappingURL=\S+\.map\b/m.test(code)) {
+          throw new Error(`Dangling source map reference in ${directory}/${file}`);
+        }
+      }
+    }
+  }
+  for (const file of [
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.txt",
+    "server/migrations/meta/_journal.json",
+    "dist-web/fonts/LICENSE.txt",
+    "dist-web/icon-no-bg.png",
+    "dist-web/connections/apple-music.png",
+  ]) {
+    if (!fs.existsSync(path.join(installedPackageRoot, file))) {
+      throw new Error(`Missing release asset: ${file}`);
+    }
+  }
+}
+
 function probeInstalledDependencies() {
   const probePath = path.join(
     installedPackageRoot,
@@ -169,9 +205,49 @@ function probeInstalledDependencies() {
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { spawnSync } = require("node:child_process");
+const { once } = require("node:events");
+const { spawn: crossSpawn } = require("cross-spawn");
 const pty = require("node-pty");
-if (typeof pty.spawn !== "function") throw new Error("node-pty did not load");
 (async () => {
+  // Exercise the ESM export from the packaged CommonJS runtime on every OS.
+  const child = crossSpawn(process.execPath, [
+    "-e", "if (process.argv[1] !== 'Mains & Türkçe') process.exit(1)", "Mains & Türkçe",
+  ], { stdio: "ignore", timeout: 10000, windowsHide: true });
+  const [code] = await once(child, "close");
+  if (code !== 0) throw new Error("Packaged cross-spawn failed (exit " + code + ")");
+  console.log("Packaged cross-spawn and argv passed");
+
+  // Loading the native addon succeeds even if macOS cannot execute spawn-helper.
+  // Use Node itself so the probe works on hosts without the user's shell.
+  await new Promise((resolve, reject) => {
+    const terminal = pty.spawn(process.execPath, [
+      "-e", "if (!process.stdin.isTTY || !process.stdout.isTTY) process.exit(1); process.stdout.write('mains-pty-ok')",
+    ]);
+    const timeout = setTimeout(() => {
+      terminal.kill();
+      reject(new Error("Packaged PTY timed out"));
+    }, 10000);
+    let output = "";
+    terminal.onData((data) => { output += data; });
+    terminal.onExit(({ exitCode, signal }) => {
+      clearTimeout(timeout);
+      if (exitCode !== 0 || signal || !output.includes("mains-pty-ok")) {
+        reject(new Error("Packaged PTY failed (exit " + exitCode + ", signal " + signal + ")"));
+      } else {
+        resolve();
+      }
+    });
+  });
+  console.log("Packaged PTY spawn and output passed");
+
+  // The server bundle requires the ESM-only Linear SDK from CommonJS.
+  const { LinearClient } = require("@linear/sdk");
+  const linear = new LinearClient({ apiKey: "offline-package-probe" });
+  if (typeof linear.teams !== "function" || typeof linear.client.request !== "function") {
+    throw new Error("Packaged Linear SDK is missing the team or GraphQL client");
+  }
+  console.log("Packaged Linear SDK loaded from CommonJS");
+
   const claude = await import("@anthropic-ai/claude-agent-sdk");
   if (typeof claude.query !== "function") throw new Error("Claude SDK did not load");
   const claudeEntry = require.resolve("@anthropic-ai/claude-agent-sdk");
@@ -186,42 +262,6 @@ if (typeof pty.spawn !== "function") throw new Error("node-pty did not load");
       ", received " + (installedClaudeVersion ?? claudeVersion.error?.message ?? "no version"));
   }
   console.log("Packaged Claude runtime: " + installedClaudeVersion);
-
-  const dynamicImport = new Function("specifier", "return import(specifier)");
-  const copilot = await dynamicImport("@github/copilot-sdk");
-  if (typeof copilot.CopilotClient !== "function") throw new Error("Copilot SDK did not load");
-  // Runtime discovery is deferred until start(). Check the native wrapper,
-  // adjacent library and support assets via real RPC without a model session.
-  const sdkRequire = createRequire(require.resolve("@github/copilot-sdk"));
-  const sdkManifest = JSON.parse(fs.readFileSync(path.resolve(path.dirname(require.resolve("@github/copilot-sdk")), "../../package.json"), "utf8"));
-  const client = new copilot.CopilotClient({ logLevel: "error" });
-  const deadline = setTimeout(() => {
-    void client.forceStop();
-    console.error("Packaged Copilot runtime probe timed out");
-    process.exit(1);
-  }, 20000);
-  try {
-    await client.start();
-    const status = await client.getStatus();
-    const pong = await client.ping("package-smoke");
-    if (status.version !== sdkManifest.copilotCliVersion || pong.protocolVersion !== status.protocolVersion) {
-      throw new Error("Packaged Copilot runtime does not match its SDK");
-    }
-    if (typeof (await client.getAuthStatus()).isAuthenticated !== "boolean") {
-      throw new Error("Packaged Copilot runtime auth probe failed");
-    }
-    // Device login uses the full CLI, pinned to the SDK runtime's version.
-    const platform = process.platform === "linux" && !process.report?.getReport().header?.glibcVersionRuntime ? "linuxmusl" : process.platform;
-    const loginCli = sdkRequire.resolve("@github/copilot-" + platform + "-" + process.arch);
-    const version = spawnSync(loginCli, ["--no-auto-update", "--version"], { encoding: "utf8", timeout: 10000 });
-    if (version.status !== 0 || version.stdout.match(/\b\d+\.\d+\.\d+\b/)?.[0] !== sdkManifest.copilotCliVersion) {
-      throw new Error("Packaged Copilot login CLI does not match its runtime");
-    }
-    console.log("Packaged Copilot runtime and login CLI: " + status.version);
-  } finally {
-    await client.forceStop();
-    clearTimeout(deadline);
-  }
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;
@@ -231,7 +271,7 @@ if (typeof pty.spawn !== "function") throw new Error("node-pty did not load");
   const probe = spawnSync(process.execPath, [probePath], {
     cwd: temporaryRoot,
     stdio: "inherit",
-    timeout: 30000,
+    timeout: 40000,
   });
   if (probe.status !== 0) {
     throw new Error(`Installed dependency probe failed (exit ${probe.status})`);
@@ -284,6 +324,7 @@ try {
       `Packaged CLI version check failed for ${path.basename(installedCommand)}:\n${version.stderr || version.stdout || `exit ${version.status}`}`,
     );
   }
+  probeInstalledAssets();
   probeInstalledDependencies();
   const dataDir = path.join(temporaryRoot, "data");
   // The server starts in a directory holding its own `dist-web`, as a cloned
@@ -315,14 +356,32 @@ try {
 
   const port = await waitForReady(child);
   await waitForFile(path.join(dataDir, "server-state.json"));
-  const response = await describeBackend(port);
+  const response = await invokeBackend(port, "backend:describe");
   if (!response?.success || response.data?.appVersion !== packageJson.version) {
     throw new Error(
       `Unexpected backend descriptor: ${JSON.stringify(response, null, 2)}`,
     );
   }
 
-  const page = await fetch(`http://127.0.0.1:${port}/`);
+  const providers = await invokeBackend(port, "providers:getEnabled");
+  const providerIds = providers?.success ? providers.data.map((provider) => provider.id) : [];
+  if (!providerIds.includes("claude_code") || !providerIds.includes("codex") || providerIds.includes("copilot_cli")) {
+    throw new Error("Unexpected packaged providers: " + JSON.stringify(providerIds));
+  }
+
+  // Load the converter through the installed server's real Atlas handlers.
+  const account = await invokeBackend(port, "account:get");
+  if (!account?.success) throw new Error(`Could not load account: ${account?.error}`);
+  const atlasPage = await invokeBackend(port, "atlas:createPage", [{
+    accountId: account.data.id, title: "Atlas smoke", markdown: "# Başlık\n\n**Merhaba**",
+  }]);
+  if (!atlasPage?.success || atlasPage.data.revision.blocks[0]?.type !== "heading" ||
+      !atlasPage.data.revision.markdown.includes("**Merhaba**")) {
+    throw new Error(`Packaged Atlas conversion failed: ${JSON.stringify(atlasPage)}`);
+  }
+
+  const browserOrigin = `http://127.0.0.1:${port}`;
+  const page = await fetch(`${browserOrigin}/`);
   const pageText = await page.text();
   if (pageText.includes(decoyMarker)) {
     throw new Error("Packaged server served a web UI from its working directory");
@@ -331,6 +390,20 @@ try {
     throw new Error(
       `Packaged web UI failed its HTTP smoke test (${page.status})`,
     );
+  }
+
+  const manifestResponse = await fetch(`${browserOrigin}/manifest.webmanifest`);
+  const manifest = await manifestResponse.json();
+  if (!manifest.icons?.length) throw new Error("Packaged web manifest has no icons");
+  for (const { src } of manifest.icons) {
+    const url = new URL(src, browserOrigin);
+    if (url.origin !== browserOrigin) throw new Error(`External PWA icon: ${src}`);
+    const icon = await fetch(url);
+    // A missing asset falls back to index.html with HTTP 200.
+    if (!icon.ok || !icon.headers.get("content-type")?.startsWith("image/") ||
+        !(await icon.arrayBuffer()).byteLength) {
+      throw new Error(`Missing packaged PWA icon: ${src}`);
+    }
   }
 
   const paired = spawnSync(
@@ -352,7 +425,6 @@ try {
     );
   }
 
-  const browserOrigin = `http://127.0.0.1:${port}`;
   const browserLogin = spawnSync(
     process.execPath,
     [
@@ -443,7 +515,7 @@ try {
   }
 
   console.log(
-    `Packaged server smoke test passed (${response.data.appVersion}, protocol ${response.data.protocolVersion}, pairing + browser login + ownership lock)`,
+    `Packaged server smoke test passed (${response.data.appVersion}, protocol ${response.data.protocolVersion}, Atlas + pairing + browser login + ownership lock)`,
   );
 } finally {
   if (child) await stopChild(child);

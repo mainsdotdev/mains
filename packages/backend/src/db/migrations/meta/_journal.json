@@ -400,6 +400,41 @@
       "when": 1796320185791,
       "tag": "0056_chat_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797105109088,
+      "tag": "0057_run_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797174204906,
+      "tag": "0058_routine_schedule_and_webhook_tests",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797275892974,
+      "tag": "0059_playbooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797758126377,
+      "tag": "0060_remove_legacy_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1798118113632,
+      "tag": "0061_conversation_shares",
+      "breakpoints": true
     }
   ]
 }

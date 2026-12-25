@@ -1,7 +1,7 @@
 import type { CreateProviderPayload } from "../../modules/providers/providers.dto";
 import { DEFAULT_CLAUDE_PERMISSION_MODE } from "@mains/contracts/claude-permission-modes";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
-import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
+import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE, DEFAULT_PI_PERMISSION_MODE } from "@mains/contracts/run-settings";
 
 // `defaultModel` is deliberately unset on every provider below. It is a *user*
 // preference (an id the user pinned), not a catalog fact: each agent CLI rotates
@@ -10,26 +10,6 @@ import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settin
 // Each driver resolves its own default from the live catalog instead — see
 // `resolveCatalogDefaultId` in adapter.shared.ts.
 export const seedProviders: CreateProviderPayload[] = [
-
-  {
-    id: PROVIDER_IDS.copilot,
-    kind: "agent_runtime",
-    displayName: "GitHub Copilot (CLI/SDK)",
-    isEnabled: true,
-    config: {
-      transport: "stdio" as const,
-      timeout: 3_600_000,
-      logLevel: "info" as const,
-      autoRestart: false,
-    },
-    capabilities: {
-      mode: ["run"],
-      streaming: true,
-      workspaceAware: true,
-      artifacts: ["patch", "file", "log", "command_result"],
-      notes: "Code-writing runs via Copilot SDK + Copilot CLI server mode",
-    },
-  },
 
   {
     id: PROVIDER_IDS.claude,
@@ -84,8 +64,7 @@ export const seedProviders: CreateProviderPayload[] = [
     kind: "agent_runtime",
     displayName: "Cursor (ACP/CLI)",
     isEnabled: true,
-    // No effort seeded: Cursor and Copilot both default to their "auto" model,
-    // which advertises no reasoning-effort levels at all.
+    // Cursor defaults to "auto", which advertises no reasoning-effort levels.
     config: {
       timeout: 600000,
       mode: "agent",
@@ -131,6 +110,21 @@ export const seedProviders: CreateProviderPayload[] = [
       workspaceAware: true,
       artifacts: ["patch", "file", "log", "command_result"],
       notes: "Google Antigravity CLI over ACP",
+    },
+  },
+  {
+    id: PROVIDER_IDS.pi,
+    kind: "agent_runtime",
+    displayName: "Pi",
+    isEnabled: true,
+    config: { permissionMode: DEFAULT_PI_PERMISSION_MODE },
+    capabilities: {
+      mode: ["run"],
+      tools: true,
+      streaming: true,
+      workspaceAware: true,
+      artifacts: ["patch", "file", "log", "command_result"],
+      notes: "Pi CLI over stdio RPC",
     },
   },
 ];

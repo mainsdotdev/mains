@@ -43,6 +43,46 @@ beforeEach(() => {
 });
 
 describe("floating composer controls", () => {
+  it("moves providers to the right when the toolbar switches to floating with the menu open", () => {
+    const props = {
+      ...nativeToolbarProps(),
+      renderProviders: () => createElement("div", { "data-testid": "providers" }),
+    };
+    const { rerender } = render(createElement(InputToolbar, props));
+    fireEvent.click(screen.getByRole("button", { name: /GPT.?5/i }));
+    rerender(createElement(InputToolbar, { ...props, layout: "floating" }));
+    expect(screen.getByRole("menu", { name: "Model selection" }).style.height).toBe("240px");
+    expect(screen.getByTestId("providers").parentElement!.style.left).toBe("calc(100% + 5.5px)");
+  });
+
+  it.each(["default", "floating"] as const)("keeps providers and effort 5.5px outside the %s model menu on opposite sides", (layout) => {
+    const floating = layout === "floating";
+    render(createElement(InputToolbar, {
+      ...nativeToolbarProps(), layout,
+      renderProviders: () => createElement("div", { "data-testid": "providers" }),
+    }));
+    fireEvent.click(screen.getByRole("button", { name: floating ? "Model and effort" : /GPT.?5/i }));
+    const menu = screen.getByRole("menu", { name: "Model selection" });
+    const panel = screen.getByTestId("providers").parentElement!;
+    menu.style.border = "0.5px solid transparent";
+    menu.getBoundingClientRect = () => new DOMRect(300, 100, 192, 240);
+    fireEvent.resize(window);
+    // The absolute provider panel is positioned from inside the 0.5px rim.
+    expect(panel.style[floating ? "left" : "right"]).toBe("calc(100% + 6px)");
+    expect(panel.style[floating ? "right" : "left"]).toBe("");
+    expect(panel.style.top).toBe("-0.5px");
+    fireEvent.mouseEnter(screen.getByRole("menuitemradio", { checked: true }));
+    const effort = screen.getByRole("menu", { name: /effort level/i });
+    expect(effort.style.left).toBe(floating ? "134.5px" : "497.5px");
+
+    // Leave the provider panel visible even when the trigger hugs the edge.
+    Object.defineProperty(menu, "offsetWidth", { value: 192 });
+    Object.defineProperty(panel, "offsetWidth", { value: 41 });
+    menu.parentElement!.getBoundingClientRect = () => new DOMRect(floating ? window.innerWidth - 36 : 4, 400, 32, 32);
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe(floating ? "-50.5px 0" : "50.5px 0");
+  });
+
   it("distinguishes Claude Auto from Accept edits in the composer", () => {
     const props = { ...nativeToolbarProps(), variant: "claude" as const, permissionMode: "auto" };
     const { rerender } = render(createElement(InputToolbar, props));
@@ -55,6 +95,33 @@ describe("floating composer controls", () => {
 
     rerender(createElement(InputToolbar, { ...props, permissionMode: "acceptEdits" }));
     expect(permission.textContent).toBe("Accept edits");
+  });
+
+  it("keeps the permission menu within the chat pane as the split is resized", () => {
+    const props = { ...nativeToolbarProps(), onPlanModeToggle: vi.fn() };
+    const { container } = render(createElement("div", { "data-split-pane": "main" }, createElement(InputToolbar, props)));
+    const permission = screen.getByRole("button", { name: "Permission mode" });
+    const pane = container.firstElementChild!;
+    let paneWidth = 400;
+    let triggerLeft = 275;
+    pane.getBoundingClientRect = () => new DOMRect(100, 0, paneWidth, 700);
+    fireEvent.click(permission);
+    const menu = screen.getByRole("menu", { name: "Permission mode" });
+    menu.parentElement!.getBoundingClientRect = () => new DOMRect(triggerLeft, 600, 48, 28);
+    Object.defineProperty(menu, "offsetWidth", { value: 256 });
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe("-39px 0");
+    expect(menu.style.getPropertyValue("--permission-menu-available-width")).toBe("384px");
+
+    paneWidth = 500;
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe("0px 0");
+
+    triggerLeft = 103;
+    fireEvent.resize(window);
+    expect(menu.style.translate).toBe("5px 0");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Plan Mode/ }));
+    expect(props.onPlanModeToggle).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -88,6 +155,23 @@ describe("floating composer controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Permission mode" }));
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
     expect(screen.queryByText(":workspace")).toBeNull();
+  });
+
+  it("switches Pi between Full Access and Ask", () => {
+    const props = { ...nativeToolbarProps(), variant: "pi" as const, permissionMode: "full-access" };
+    const { rerender } = render(createElement(InputToolbar, props));
+    const permission = screen.getByRole("button", { name: "Permission mode" });
+    expect(permission.textContent).toBe("Full Access");
+    fireEvent.click(permission);
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Ask permissions/ }));
+    expect(props.onPermissionModeChange).toHaveBeenCalledExactlyOnceWith("default");
+
+    rerender(createElement(InputToolbar, { ...props, permissionMode: "default" }));
+    expect(permission.textContent).toBe("Ask");
+    fireEvent.click(permission);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Full Access/ }));
+    expect(props.onPermissionModeChange).toHaveBeenLastCalledWith("full-access");
   });
 
   it("keeps native profile selection readable and confirms native Full Access before changing it", () => {

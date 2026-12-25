@@ -46,9 +46,10 @@ struct ConversationView: View {
     @State private var initializedHistoryEntry: HistoryEntry?
     private var historyEntry: HistoryEntry { HistoryEntry(runID: runID, cursor: initialCursor) }
     @State private var consent: ConsentContext?
+    @State private var consentTarget: ConversationTarget?
     @State private var consentQueuesMessage = false
     @State private var consentResumesQueue = false
-    @State private var consentForksConversation = false
+    @State private var consentFork: TranscriptForkAnchor?
     @State private var content: ContentReference?
     @State private var acceptedCount = 0
     @State private var modelSheet = false
@@ -67,6 +68,7 @@ struct ConversationView: View {
     @State private var goalSummary: (owner: Int, value: MobileGoalSummary)?
     @State private var editingGoal: GoalEditRequest?
     @State private var mateAvatarFrame = CGRect.zero
+    @State private var avatarActivity = MateAvatarActivity()
     @State private var presentedMateProfile: MateInfoProfile?
     @State private var presentedMateTask: MateAssignmentLink?
     @State private var mateRouteAfterDismissal: (owner: Int, route: AppRoute)?
@@ -114,6 +116,16 @@ struct ConversationView: View {
         return conversationMate
         #endif
     }
+    private var avatarSignal: MateAvatarActivity.Signal? {
+        guard isMateConversation, !archivedMate, session.isConnected, session.viewingRunID == runID,
+              !session.transcript.isHistorical, let run, !run.isArchived, run.isReplica != true else { return nil }
+        let waiting = session.waitingForDecision ||
+            (session.pendingPlanDecision?.runID == runID && session.pendingPlanDecision?.uncertain == true) ||
+            (!run.isActive && session.pendingQuestions != nil)
+        return .init(owner: session.ownership, runID: runID, status: run.status, awaitingInput: waiting,
+                     replying: !waiting && run.status == "running" && session.transcript.isStreamingReply)
+    }
+
     private var archivedMate: Bool { conversationMate?.isArchived == true }
     private var canRestoreMateHere: Bool {
         guard let run, let conversationMate else { return false }
@@ -138,7 +150,7 @@ struct ConversationView: View {
         return launch
     }
     private var composerContext: ComposerContext? {
-        if let run { return ComposerContext(run: run, mateName: conversationMate?.name) }
+        if let run { return Provider.isRetired(run.providerId) ? nil : ComposerContext(run: run, mateName: conversationMate?.name) }
         #if MAINS_GPT_LIVE
         if ownsVoice, let mate = composerMate { return ComposerContext(mate: mate, runID: runID) }
         if ownsVoice, let space = session.spaces.first(where: { $0.id == session.voiceSpaceID }) {
@@ -160,7 +172,7 @@ struct ConversationView: View {
     private var uncertain: Bool { session.pendingMessage?.status == .uncertain }
     private var showsConnectionPill: Bool { session.pairing != nil && !session.isConnected }
     private var usesQueue: Bool {
-        run?.supportsSteering == true && (run?.isActive == true || !queue.messages.isEmpty || queue.editingID != nil)
+        queue.editingID != nil || (run?.supportsSteering == true && (run?.isActive == true || !queue.messages.isEmpty))
     }
     private var sendLabel: String {
         if queue.editingID != nil { return "Save queued message" }
@@ -217,7 +229,8 @@ struct ConversationView: View {
                 }
         }
         .actionToastHost()
-        .environment(\.openMateAssignment, presentMateAssignment)
+        .environment(\.openMateAssignment, OpenMateAssignmentAction(
+            session: session, runID: runID, task: $presentedMateTask, profile: $presentedMateProfile))
         .fullScreenCover(item: $presentedMateProfile, onDismiss: navigateAfterMatePresentation, content: mateInfoPage)
         .sheet(item: $presentedMateTask, onDismiss: navigateAfterMatePresentation) { link in
             MateRecordView(session: session, title: "Assignment", reloadOnChange: true, dismissWithCheckmark: true,
@@ -237,12 +250,6 @@ struct ConversationView: View {
         }
     }
 
-    private func presentMateAssignment(_ link: MateAssignmentLink) {
-        guard link.runID == runID, session.viewingRunID == runID, session.isConnected,
-              presentedMateTask == nil, presentedMateProfile == nil else { return }
-        presentedMateTask = link
-    }
-
     private func presentMateInfo() {
         guard !archivedMate, let mateProfile, presentedMateProfile == nil, presentedMateTask == nil,
               session.viewingRunID == runID else { return }
@@ -252,7 +259,7 @@ struct ConversationView: View {
 
     private func mateInfoPage(_ profile: MateInfoProfile) -> some View {
         NavigationStack {
-            MateInfoView(session: session, mateID: profile.id, initialProfile: profile, openChat: { id, mateID in
+            MateInfoView(session: session, mateID: profile.id, initialProfile: profile, avatarMotion: avatarActivity.motion, openChat: { id, mateID in
                 if id != runID {
                     mateRouteAfterDismissal = (session.ownership, .conversation(id, mate: mateID.map(MateConversationSource.profile) ?? .assignment))
                 }
@@ -338,6 +345,12 @@ struct ConversationView: View {
         .task(id: "\(run?.providerId ?? ""):\(session.isConnected)") {
             if let run { await session.loadModels(run.providerId, force: true) }
         }
+        .onChange(of: avatarSignal, initial: true) { _, signal in avatarActivity.update(signal) }
+        .task(id: avatarActivity.motion) {
+            guard avatarActivity.motion == .done else { return }
+            do { try await Task.sleep(for: .milliseconds(1680)) } catch { return }
+            avatarActivity.finishAcknowledgement()
+        }
         .task(id: mateHeaderRequest) { await refreshConversationMate(mateHeaderRequest) }
         .task(id: goalRequest) {
             let request = goalRequest
@@ -362,6 +375,7 @@ struct ConversationView: View {
         }
         .modifier(ConversationActionPrompts(session: session, request: $conversationAction))
         .onDisappear {
+            avatarActivity.finishAcknowledgement()
             if let launch = promptLaunch { promptHandoff?.finish(launch.id) }
             if selectedFile == nil && presentedMateProfile == nil && presentedMateTask == nil { session.leaveConversation(runID) }
         }
@@ -372,9 +386,13 @@ struct ConversationView: View {
             ConsentView(context: context) {
                 guard owner == session.ownership else { return }
                 session.grantConsent(providerID: context.providerID, backendID: context.backendID)
-                if consentForksConversation { Task { await fork() } }
+                guard let consentTarget, consentTarget == run?.target else {
+                    session.actionError = "The provider or Space changed. Review the conversation before continuing."
+                    return
+                }
+                if let consentFork { Task { await fork(consentFork, target: consentTarget) } }
                 else if consentResumesQueue { Task { await session.resumeMessageQueue(runID) } }
-                else { Task { await send(queued: consentQueuesMessage) } }
+                else { Task { await send(queued: consentQueuesMessage, target: consentTarget) } }
             }
         }
         .sheet(item: $content) { reference in
@@ -514,7 +532,7 @@ struct ConversationView: View {
 
     @ToolbarContentBuilder private func conversationToolbar(outputsAction: ConversationCompanionState.OutputsAction) -> some ToolbarContent {
             let hasOutputAction = (hasOutputs || companion.isOpen) && !focusedVoice && !waitsForMateConversation
-            let hasConversationActions = run.map { $0.isReplica != true } ?? false
+            let hasConversationActions = run.map { !$0.isReadOnly } ?? false
             if showsConnectionPill {
                 ToolbarItem(placement: .principal) {
                     ConnectionPill(session: session, action: openComputer)
@@ -554,7 +572,7 @@ struct ConversationView: View {
 
     private var mateChatHeader: some View {
         let openInfo: (() -> Void)? = archivedMate ? nil : { presentMateInfo() }
-        return MateConversationTitle(mate: conversationMate, avatarFrame: $mateAvatarFrame,
+        return MateConversationTitle(mate: conversationMate, motion: avatarActivity.motion, avatarFrame: $mateAvatarFrame,
                                      zoomNamespace: archivedMate ? nil : mateInfoZoom, openInfo: openInfo)
     }
 
@@ -690,7 +708,7 @@ struct ConversationView: View {
                 if !focusedVoice {
                     RemoteConversationQueueView(queues: session.viewingRunID == runID ? session.remoteQueues : [])
                 }
-                if !focusedVoice, run?.supportsSteering == true, run?.isReplica != true {
+                if !focusedVoice, !queue.messages.isEmpty {
                     ConversationQueueView(session: session, queue: queue, canSteer: run?.canSteer == true && session.pendingPlanDecision?.runID != runID, resume: prepareQueueResume)
                 }
                 if uncertain, let pending = session.pendingMessage,
@@ -722,6 +740,9 @@ struct ConversationView: View {
             if run?.isReplica == true {
                 BridgeReadOnlyNotice(text: "Read-only conversation from another computer")
                     .padding(.horizontal, 12)
+            } else if let run, Provider.isRetired(run.providerId) {
+                ChatNotice(title: "Read-only conversation", message: "GitHub Copilot is no longer available in Mains.", symbol: "lock", warning: false) { EmptyView() }
+                    .accessibilityIdentifier("retiredProviderNotice")
             } else if let message = run?.archivedReplyError {
                 ChatNotice(title: "Reply interrupted", message: message, symbol: "exclamationmark.circle", warning: true) { EmptyView() }
                     .accessibilityIdentifier("archivedConversationNotice")
@@ -760,7 +781,7 @@ struct ConversationView: View {
     }
 
     private func prepareSend(_ origin: CGRect?) {
-        guard !archivedMate, let run, run.archivedReplyError == nil, owner == session.ownership,
+        guard !archivedMate, let run, !run.isReadOnly, run.archivedReplyError == nil, owner == session.ownership,
               let backendID = session.pairing?.descriptor.backendId, !draft.isSending else { return }
         let queued = usesQueue
         #if MAINS_GPT_LIVE
@@ -770,9 +791,10 @@ struct ConversationView: View {
         }
         #endif
         if !session.hasConsent(providerID: run.providerId) {
-            consentQueuesMessage = queued; consentResumesQueue = false; consentForksConversation = false
+            consentQueuesMessage = queued; consentResumesQueue = false; consentFork = nil
+            consentTarget = run.target
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
-        } else { Task { await send(queued: queued, origin: origin) } }
+        } else { Task { await send(queued: queued, target: run.target, origin: origin) } }
     }
 
     #if MAINS_GPT_LIVE
@@ -802,13 +824,18 @@ struct ConversationView: View {
     private func prepareQueueResume() {
         guard !archivedMate, let run, let backendID = session.pairing?.descriptor.backendId, owner == session.ownership else { return }
         if !session.hasConsent(providerID: run.providerId) {
-            consentResumesQueue = true; consentForksConversation = false
+            consentResumesQueue = true; consentFork = nil
+            consentTarget = run.target
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
         } else { Task { await session.resumeMessageQueue(runID) } }
     }
 
-    private func send(queued: Bool, origin: CGRect? = nil) async {
+    private func send(queued: Bool, target: ConversationTarget, origin: CGRect? = nil) async {
         guard !archivedMate, owner == session.ownership else { return }
+        guard run?.target == target else {
+            draft.showFailure("The provider or Space changed. Review your message before sending again.")
+            return
+        }
         if queued {
             do { try session.submitQueuedDraft(runID); acceptedCount += 1 }
             catch { draft.showFailure(error.localizedDescription) }
@@ -829,6 +856,9 @@ struct ConversationView: View {
             } else { scroll.viewport.follow() }
             session.setHistoryFollowing(true)
             guard owner == session.ownership else { throw MainsError.changedBackend }
+            guard run?.target == target else {
+                throw MainsError.server("The provider or Space changed. Review your message before sending again.")
+            }
             _ = try await session.send(submission.text, runID: runID, attachments: submission.attachments,
                                        contextSkills: submission.contextSkills, contextScope: submission.contextScope) { pending in
                 guard session.viewingRunID == runID, !mainPaneCovered else { return }
@@ -851,19 +881,23 @@ struct ConversationView: View {
         }
     }
 
-    private func prepareFork() {
+    private func prepareFork(_ anchor: TranscriptForkAnchor) {
         guard !archivedMate, session.canForkConversation(runID), let run, owner == session.ownership,
               let backendID = session.pairing?.descriptor.backendId else { return }
         if !session.hasConsent(providerID: run.providerId) {
-            consentForksConversation = true; consentResumesQueue = false
+            consentFork = anchor; consentResumesQueue = false
+            consentTarget = run.target
             consent = ConsentContext(backendID: backendID, providerID: run.providerId, isDemo: session.isDemo)
-        } else { Task { await fork() } }
+        } else { Task { await fork(anchor, target: run.target) } }
     }
 
-    private func fork() async {
+    private func fork(_ anchor: TranscriptForkAnchor, target: ConversationTarget) async {
         guard !archivedMate, owner == session.ownership, session.viewingRunID == runID else { return }
         do {
-            let id = try await session.forkConversation(runID)
+            guard run?.target == target else {
+                throw MainsError.server("The provider or Space changed. Select a reply from the new session.")
+            }
+            let id = try await session.forkConversation(runID, from: anchor)
             guard owner == session.ownership, session.viewingRunID == runID else { return }
             onFork(id)
         } catch { if owner == session.ownership { session.actionError = error.localizedDescription } }
@@ -881,6 +915,7 @@ struct MateConversationTitle: View {
     @ObserveHotReload private var hotReload
     #endif
     let mate: Mate?
+    var motion: MateAvatarMotion = .greeting
     var avatarFrame: Binding<CGRect>? = nil
     var zoomNamespace: Namespace.ID? = nil
     var openInfo: (() -> Void)? = nil
@@ -912,6 +947,7 @@ struct MateConversationTitle: View {
                 .buttonStyle(.plain)
                 .offset(y: -11)
                 .accessibilityLabel(archived ? "\(name), archived Mate" : name)
+                .accessibilityValue(archived ? "" : motion.accessibilityDescription)
                 .accessibilityHint(mate == nil || openInfo == nil ? "" : "Opens Mate Details")
                 .accessibilityRemoveTraits(mate == nil || openInfo == nil ? .isButton : [])
                 .accessibilityAddTraits(.isHeader)
@@ -924,13 +960,18 @@ struct MateConversationTitle: View {
         let artwork = Group {
             if let mate, let preset = MateRobotAssets.catalogue?.preset(for: mate.avatar, mateID: mate.id) {
                 if mate.isArchived == true { MateRobotThumbnail(preset: preset).saturation(0.25) }
-                else { MateRobotPreview(preset: preset, acceptsDrag: false, motion: .greeting) }
+                else { MateRobotPreview(preset: preset, acceptsDrag: false, motion: motion) }
             } else {
                 RegistryIcon(token: "icon:assistant-steps", size: 27)
                     .frame(width: 56, height: 56)
                     .background(.quaternary, in: .circle)
             }
         }.frame(width: 84, height: 84)
+            .overlay(alignment: .bottomTrailing) {
+                if let mate, mate.isArchived != true {
+                    MateAvatarBadge(motion: motion).padding(.trailing, 3).padding(.bottom, 13)
+                }
+            }
         if let mate, let zoomNamespace {
             artwork.background(alignment: .center) {
                 // Use the avatar's bounds as the source without enlarging a second copy of the robot.

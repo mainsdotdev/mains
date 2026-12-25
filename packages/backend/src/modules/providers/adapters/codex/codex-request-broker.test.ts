@@ -4,6 +4,7 @@ import type {
   ToolApprovalRequest,
   ToolApprovalResponse,
 } from "../../../runs/runs.dto";
+import type { CommandExecutionRequestApprovalParams } from "./codex-app-server-protocol/generated/v2/CommandExecutionRequestApprovalParams";
 import {
   createCodexRequestBroker,
   type CodexRequestRunState,
@@ -177,6 +178,76 @@ describe("Codex request broker", () => {
       await next;
       expect(responder.responses.at(-1)?.result).toEqual({ decision: "decline" });
     } finally { lifecycle.close(); }
+  });
+
+  it("keeps a sandbox retry approval separate from the original command approval", async () => {
+    const lifecycle = createApprovalLifecycle({ pending: vi.fn(), settled: vi.fn() });
+    const { broker } = createHarness((request) => lifecycle.request(request));
+    const responder = createResponder();
+    const request = {
+      server: responder.server,
+      method: "item/commandExecution/requestApproval",
+      runId: "run-1",
+      runIsDead: false,
+    };
+    const params: CommandExecutionRequestApprovalParams = {
+      kind: "command",
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "command-1",
+      startedAtMs: 1_700_000_000_000,
+      approvalId: null,
+      environmentId: null,
+      command: "read report",
+      availableDecisions: ["accept", "acceptForSession", "decline", "cancel"],
+    };
+
+    try {
+      const original = broker.handleRequest({ ...request, id: 42, params });
+      await vi.waitFor(() => expect(lifecycle.list()).toHaveLength(1));
+      const [originalApproval] = lifecycle.list();
+      const originalDecision = {
+        requestId: originalApproval.requestId,
+        approvalToken: originalApproval.approvalToken,
+        approved: true,
+        answer: "acceptForSession",
+      };
+      lifecycle.respond(originalDecision);
+      await original;
+
+      const retry = broker.handleRequest({
+        ...request,
+        id: 43,
+        params: {
+          ...params,
+          approvalId: "retry-approval-id",
+          startedAtMs: params.startedAtMs + 1,
+          availableDecisions: ["accept", "decline", "cancel"],
+        } satisfies CommandExecutionRequestApprovalParams,
+      });
+      await vi.waitFor(() => expect(lifecycle.list()).toHaveLength(1));
+      const [retryApproval] = lifecycle.list();
+      expect(retryApproval).toMatchObject({ requestId: "43", suppressAlwaysAllowRule: true });
+      expect(retryApproval.approvalToken).not.toBe(originalApproval.approvalToken);
+
+      lifecycle.respond(originalDecision);
+      expect(lifecycle.list()).toEqual([retryApproval]);
+      expect(responder.responses).toEqual([{ id: 42, result: { decision: "acceptForSession" } }]);
+
+      lifecycle.respond({
+        requestId: retryApproval.requestId,
+        approvalToken: retryApproval.approvalToken,
+        approved: false,
+      });
+      await retry;
+      expect(responder.responses).toEqual([
+        { id: 42, result: { decision: "acceptForSession" } },
+        { id: 43, result: { decision: "decline" } },
+      ]);
+      expect(lifecycle.list()).toEqual([]);
+    } finally {
+      lifecycle.close();
+    }
   });
 
   it.each([{ availableDecisions: undefined }, { availableDecisions: ["accept", "decline", "cancel"] }])("never returns a session grant for a human command with decisions $availableDecisions", async ({ availableDecisions }) => {

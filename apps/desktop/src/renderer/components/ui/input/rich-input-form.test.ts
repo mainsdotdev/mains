@@ -108,6 +108,18 @@ describe("RichInputForm Markdown editing", () => {
     );
   });
 
+  it("keeps the starting number when a pasted list is serialized", () => {
+    const onQueryChange = vi.fn();
+    const markdown = "2. adımı uygulamak kolay mı?\n3. Sonraki adım";
+    render(createElement(RichInputForm, {
+      query: "", onQueryChange, onSubmit: vi.fn(),
+    }));
+
+    pastePlainText(screen.getByRole("textbox"), markdown);
+
+    expect(onQueryChange).toHaveBeenLastCalledWith(markdown + "\n\n");
+  });
+
   it("renders an externally supplied Markdown query without a preview mode", () => {
     const markdown = [
       "## Review",
@@ -255,7 +267,7 @@ describe("RichInputForm Markdown editing", () => {
     const editor = screen.getByRole("textbox");
     editor.focus();
     pastePlainText(editor, "- Message to @someone");
-    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@#$])(\S*)$/)).toBeNull();
+    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@$])(\S*)$/)).toBeNull();
   });
 
   it.each([
@@ -278,7 +290,7 @@ describe("RichInputForm Markdown editing", () => {
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
     act(() => document.dispatchEvent(new Event("selectionchange")));
-    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@#$])(\S*)$/)?.[2]).toBe("hero");
+    expect(onCaretContextChange.mock.lastCall?.[0].match(/(?:^|\s)([/@$])(\S*)$/)?.[2]).toBe("hero");
   });
 });
 

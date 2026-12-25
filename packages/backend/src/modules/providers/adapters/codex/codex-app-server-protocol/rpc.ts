@@ -1,5 +1,6 @@
 import type { InitializeParams } from "./generated/InitializeParams";
 import type { InitializeResponse } from "./generated/InitializeResponse";
+import type { RealtimeVoice } from "./generated/RealtimeVoice";
 import type { ThreadRealtimeStartParams } from "./generated/v2/ThreadRealtimeStartParams";
 import type { ThreadRealtimeStartResponse } from "./generated/v2/ThreadRealtimeStartResponse";
 import type { ThreadRealtimeStopParams } from "./generated/v2/ThreadRealtimeStopParams";
@@ -8,6 +9,10 @@ import type { ThreadRealtimeListParams } from "./generated/v2/ThreadRealtimeList
 import type { ThreadRealtimeListResponse } from "./generated/v2/ThreadRealtimeListResponse";
 import type { ThreadRealtimeListVoicesParams } from "./generated/v2/ThreadRealtimeListVoicesParams";
 import type { ThreadRealtimeListVoicesResponse } from "./generated/v2/ThreadRealtimeListVoicesResponse";
+import type { AccountVoiceSettingsReadParams } from "./generated/v2/AccountVoiceSettingsReadParams";
+import type { AccountVoiceSettingsReadResponse } from "./generated/v2/AccountVoiceSettingsReadResponse";
+import type { AccountVoiceSettingsWriteParams } from "./generated/v2/AccountVoiceSettingsWriteParams";
+import type { AccountVoiceSettingsWriteResponse } from "./generated/v2/AccountVoiceSettingsWriteResponse";
 import type { AppsInstalledParams } from "./generated/v2/AppsInstalledParams";
 import type { AppsInstalledResponse } from "./generated/v2/AppsInstalledResponse";
 import type { AppsListParams } from "./generated/v2/AppsListParams";
@@ -24,6 +29,7 @@ import type { ConsumeAccountRateLimitResetCreditResponse } from "./generated/v2/
 import type { ExperimentalFeatureListParams } from "./generated/v2/ExperimentalFeatureListParams";
 import type { ExperimentalFeatureListResponse } from "./generated/v2/ExperimentalFeatureListResponse";
 import type { GetAccountParams } from "./generated/v2/GetAccountParams";
+import type { GetAccountRateLimitsParams } from "./generated/v2/GetAccountRateLimitsParams";
 import type { GetAccountRateLimitsResponse } from "./generated/v2/GetAccountRateLimitsResponse";
 import type { GetAccountResponse } from "./generated/v2/GetAccountResponse";
 import type { ListMcpServerStatusParams } from "./generated/v2/ListMcpServerStatusParams";
@@ -52,6 +58,8 @@ import type { SkillsListParams } from "./generated/v2/SkillsListParams";
 import type { SkillsListResponse } from "./generated/v2/SkillsListResponse";
 import type { ThreadArchiveParams } from "./generated/v2/ThreadArchiveParams";
 import type { ThreadArchiveResponse } from "./generated/v2/ThreadArchiveResponse";
+import type { ThreadCompactStartParams } from "./generated/v2/ThreadCompactStartParams";
+import type { ThreadCompactStartResponse } from "./generated/v2/ThreadCompactStartResponse";
 import type { ThreadDeleteParams } from "./generated/v2/ThreadDeleteParams";
 import type { ThreadDeleteResponse } from "./generated/v2/ThreadDeleteResponse";
 import type { ThreadForkParams } from "./generated/v2/ThreadForkParams";
@@ -62,6 +70,10 @@ import type { ThreadGoalGetParams } from "./generated/v2/ThreadGoalGetParams";
 import type { ThreadGoalGetResponse } from "./generated/v2/ThreadGoalGetResponse";
 import type { ThreadGoalSetParams } from "./generated/v2/ThreadGoalSetParams";
 import type { ThreadGoalSetResponse } from "./generated/v2/ThreadGoalSetResponse";
+import type { ThreadItemsListParams } from "./generated/v2/ThreadItemsListParams";
+import type { ThreadItemsListResponse } from "./generated/v2/ThreadItemsListResponse";
+import type { ThreadMetadataListParams } from "./generated/v2/ThreadMetadataListParams";
+import type { ThreadMetadataListResponse } from "./generated/v2/ThreadMetadataListResponse";
 import type { ThreadReadParams } from "./generated/v2/ThreadReadParams";
 import type { ThreadReadResponse } from "./generated/v2/ThreadReadResponse";
 import type { ThreadTurnsListParams } from "./generated/v2/ThreadTurnsListParams";
@@ -105,15 +117,16 @@ export interface CodexAppServerRpc {
   "app/list": RpcMethod<AppsListParams, AppsListResponse>;
   "app/read": RpcMethod<AppsReadParams, AppsReadResponse>;
   "account/read": RpcMethod<GetAccountParams, GetAccountResponse>;
-  // Codex 0.174 moved voice selection to the account. The generated baseline
-  // still describes the legacy per-call voice field.
   "account/voiceSettings/read": RpcMethod<
-    undefined,
-    { selected: string; voices: Array<{ voice: string; name: string }> }
+    AccountVoiceSettingsReadParams | undefined,
+    AccountVoiceSettingsReadResponse
   >;
-  "account/voiceSettings/write": RpcMethod<{ voice: string }, Record<string, never>>;
+  "account/voiceSettings/write": RpcMethod<
+    AccountVoiceSettingsWriteParams,
+    AccountVoiceSettingsWriteResponse
+  >;
   "account/rateLimits/read": RpcMethod<
-    undefined,
+    GetAccountRateLimitsParams | undefined,
     GetAccountRateLimitsResponse
   >;
   "account/rateLimitResetCredit/consume": RpcMethod<
@@ -168,6 +181,7 @@ export interface CodexAppServerRpc {
   >;
   "review/start": RpcMethod<ReviewStartParams, ReviewStartResponse>;
   "thread/archive": RpcMethod<ThreadArchiveParams, ThreadArchiveResponse>;
+  "thread/compact/start": RpcMethod<ThreadCompactStartParams, ThreadCompactStartResponse>;
   "thread/delete": RpcMethod<ThreadDeleteParams, ThreadDeleteResponse>;
   "thread/fork": RpcMethod<ThreadForkParams, ThreadForkResponse>;
   "thread/goal/clear": RpcMethod<
@@ -176,9 +190,15 @@ export interface CodexAppServerRpc {
   >;
   "thread/goal/get": RpcMethod<ThreadGoalGetParams, ThreadGoalGetResponse>;
   "thread/goal/set": RpcMethod<ThreadGoalSetParams, ThreadGoalSetResponse>;
+  "thread/items/list": RpcMethod<ThreadItemsListParams, ThreadItemsListResponse>;
+  "thread/metadata/list": RpcMethod<ThreadMetadataListParams, ThreadMetadataListResponse>;
   "thread/read": RpcMethod<ThreadReadParams, ThreadReadResponse>;
   "thread/turns/list": RpcMethod<ThreadTurnsListParams, ThreadTurnsListResponse>;
-  "thread/realtime/start": RpcMethod<ThreadRealtimeStartParams, ThreadRealtimeStartResponse>;
+  // Servers before 0.174 accept a per-call voice. Newer servers use account preferences.
+  "thread/realtime/start": RpcMethod<
+    ThreadRealtimeStartParams & { voice?: RealtimeVoice | null },
+    ThreadRealtimeStartResponse
+  >;
   "thread/realtime/stop": RpcMethod<ThreadRealtimeStopParams, ThreadRealtimeStopResponse>;
   "thread/realtime/list": RpcMethod<ThreadRealtimeListParams, ThreadRealtimeListResponse>;
   "thread/realtime/listVoices": RpcMethod<ThreadRealtimeListVoicesParams, ThreadRealtimeListVoicesResponse>;

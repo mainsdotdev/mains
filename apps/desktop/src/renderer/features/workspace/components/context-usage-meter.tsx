@@ -1,4 +1,7 @@
-import { Text, Tooltip } from "@/components/ui";
+import { useId, useRef, useState } from "react";
+import { Button, DropdownWrapper, Text, Tooltip } from "@/components/ui";
+import { useClickOutside } from "@/hooks/use-click-outside";
+import { useOverlayLifecycle } from "@/hooks/use-overlay-lifecycle";
 import type {
   ContextUsageCategory,
   ContextUsageSnapshot,
@@ -7,6 +10,7 @@ import type {
 
 interface ContextUsageRingProps {
   usage: ContextUsageSnapshot | null;
+  compactContext?: { disabled: boolean; onSelect: () => Promise<void> };
 }
 
 type Tone = "normal" | "warn" | "critical";
@@ -47,6 +51,7 @@ const SLOT_COLORS = [
 /** Empty-space fills. Not identity colors — they read as surface, not series. */
 const TRACK_CLASS = "bg-primary-200/70 dark:bg-primary-800";
 const BUFFER_CLASS = "bg-primary-300/70 dark:bg-primary-700";
+const HOVER_DISMISS_DELAY = 250;
 
 export interface ContextBreakdownRow {
   key: string;
@@ -188,17 +193,27 @@ function LegendRow({ row }: { row: ContextBreakdownRow }) {
  * Turns amber near the auto-compact threshold and red once the window is nearly
  * full.
  */
-export function ContextUsageRing({ usage }: ContextUsageRingProps) {
-  if (!usage || !usage.maxTokens) return null;
+export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProps) {
+  const panelId = useId();
+  const wrapper = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const hover = useOverlayLifecycle({ frames: 0, disabled: !compactContext });
+  const [pinned, setPinned] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const open = hover.isVisible || pinned;
+  const close = () => { hover.close(); setPinned(false); };
+  useClickOutside(wrapper, close);
+  if (!(usage && usage.maxTokens > 0)) return null;
+  const { maxTokens, model } = usage;
 
   const pct = Math.max(0, Math.min(100, usage.percentage));
-  const used = Math.min(usage.totalTokens, usage.maxTokens);
-  const remaining = Math.max(0, usage.maxTokens - used);
+  const used = Math.min(usage.totalTokens, maxTokens);
+  const remaining = Math.max(0, maxTokens - used);
   const rows = buildContextBreakdown(usage.categories);
 
   const thresholdPct =
-    usage.isAutoCompactEnabled && usage.autoCompactThreshold && usage.maxTokens
-      ? (usage.autoCompactThreshold / usage.maxTokens) * 100
+    usage.isAutoCompactEnabled && usage.autoCompactThreshold
+      ? (usage.autoCompactThreshold / maxTokens) * 100
       : undefined;
 
   const tone: Tone =
@@ -231,11 +246,12 @@ export function ContextUsageRing({ usage }: ContextUsageRingProps) {
   const dash = (circumference * pct) / 100;
 
   const largest = rows.find((row) => row.color);
-  const label =
-    `Context window ${pct.toFixed(0)}% used` +
+  const label = `Context window ${pct.toFixed(0)}% used` +
     (largest ? `, largest: ${largest.label} ${largest.tokens.toLocaleString()} tokens` : "");
+  const usageNote = thresholdPct != null ? `compacts at ${thresholdPct.toFixed(0)}%` :
+    rows.length > 0 ? `${maxTokens.toLocaleString()} total` : undefined;
 
-  const tooltip = (
+  const details = (
     <Text as="div" size="xs" tone="inherit" className="flex w-56 flex-col gap-2">
       <div className="flex items-baseline justify-between gap-3">
         <Text as="span" size="t" tone="subtle" weight="medium" className="uppercase tracking-wider">
@@ -279,65 +295,97 @@ export function ContextUsageRing({ usage }: ContextUsageRingProps) {
         <div className="flex flex-col gap-1">
           <MetricRow label="Used" value={used.toLocaleString()} emphasis />
           <MetricRow label="Remaining" value={remaining.toLocaleString()} />
-          <MetricRow label="Total" value={usage.maxTokens.toLocaleString()} />
+          <MetricRow label="Total" value={maxTokens.toLocaleString()} />
         </div>
       )}
-
-      {(usage.model || thresholdPct != null || rows.length > 0) && (
-        <Text as="div" size="xxs" tone="subtle" className="flex items-center justify-between gap-3 border-t border-primary-950/10 pt-1.5 dark:border-primary-100/10">
-          {usage.model && <span className="min-w-0 truncate">{usage.model}</span>}
-          {thresholdPct != null ? (
-            <span className="shrink-0 tabular-nums">
-              compacts at {thresholdPct.toFixed(0)}%
-            </span>
-          ) : (
-            rows.length > 0 && (
-              <span className="shrink-0 tabular-nums">
-                {usage.maxTokens.toLocaleString()} total
-              </span>
-            )
+      {(compactContext || model || usageNote) && (
+        <Text as="div" size="xxs" tone="subtle" className="flex min-w-0 items-center gap-2 border-t border-primary-950/10 pt-1.5 dark:border-primary-100/10">
+          <div className={`flex min-w-0 flex-1 ${compactContext ? "flex-col" : "items-center justify-between gap-3"}`}>
+            {model && <span className="min-w-0 truncate" title={model}>{model}</span>}
+            {usageNote && <span className="shrink-0 tabular-nums">{usageNote}</span>}
+          </div>
+          {compactContext && (
+            <Button variant="secondary" className="h-6 min-h-0 shrink-0 rounded-md px-2.5 py-0 text-xxs"
+              disabled={compactContext.disabled || requesting}
+              onClick={async () => {
+                close();
+                trigger.current?.focus();
+                setRequesting(true);
+                try { await compactContext.onSelect(); }
+                finally { setRequesting(false); }
+              }}
+            >
+              Compact
+            </Button>
           )}
         </Text>
       )}
     </Text>
   );
 
-  return (
-    <Tooltip position="top-left" content={tooltip} className="p-2.5 rounded-xl">
-      <div
-        className="relative flex items-center justify-center"
-        style={{ width: size, height: size }}
-        role="meter"
-        tabIndex={0}
-        aria-valuenow={Math.round(pct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-label={label}
-      >
-        <svg width={size} height={size} className="-rotate-90">
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            strokeWidth={stroke}
-            className="stroke-primary-200/70 dark:stroke-primary-800"
-          />
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            strokeWidth={stroke}
-            strokeLinecap="round"
-            strokeDasharray={`${dash} ${circumference}`}
-            className={`${arcClass} transition-[stroke-dasharray] duration-300`}
-          />
-        </svg>
-        <Text as="span" size="xxs" tone="subtle" weight="medium" className="absolute tabular-nums">
-          {pct.toFixed(0)}
-        </Text>
+  const ring = (
+    <>
+      <svg width={size} height={size} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+          className="stroke-primary-200/70 dark:stroke-primary-800"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={`${dash} ${circumference}`}
+          className={`${arcClass} transition-[stroke-dasharray] duration-300`}
+        />
+      </svg>
+      <Text as="span" size="xxs" tone="subtle" weight="medium" className="absolute tabular-nums">
+        {pct.toFixed(0)}
+      </Text>
+    </>
+  );
+  const ringClassName = "relative flex items-center justify-center";
+  const ringStyle = { width: size, height: size };
+
+  if (!compactContext) return (
+    <Tooltip position="top-left" content={details} className="p-2.5 rounded-xl">
+      <div className={ringClassName} style={ringStyle} role="meter" tabIndex={0}
+        aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+        {ring}
       </div>
     </Tooltip>
+  );
+
+  return (
+    <div ref={wrapper} className="relative"
+      onMouseEnter={() => hover.open()}
+      onMouseLeave={() => hover.close(HOVER_DISMISS_DELAY)}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        close();
+        trigger.current?.focus();
+      }}
+    >
+      <Button ref={trigger} variant="bare" className={`${ringClassName} rounded-full`} style={ringStyle}
+        aria-label={label} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined}
+        onClick={() => { if (pinned) close(); else setPinned(true); }}>
+        {ring}
+      </Button>
+      {/* The animated panel contains its paint, so its hit area stops at the edge. */}
+      {open && <span aria-hidden="true" className="absolute right-0 bottom-full h-2 w-61" />}
+      <DropdownWrapper id={panelId} isOpen={open} role="dialog" aria-label="Context window" position="right"
+        openUpward minWidth="w-max"
+        className="bottom-[35px] p-2.5"
+      >
+        {details}
+      </DropdownWrapper>
+    </div>
   );
 }

@@ -1,0 +1,33 @@
+@font-face {
+  font-family: "Mains Share Manrope";
+  src: url("../../../../../../shares/public/share-previews/v2/Manrope-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+
+.conversation-share-card {
+  position: relative;
+  aspect-ratio: 1200 / 630;
+  container-type: inline-size;
+}
+
+/* Match the title area in the 1200 × 630 artwork. */
+.conversation-share-card__title {
+  position: absolute;
+  inset-block-start: 21.9%;
+  left: 20.083333%;
+  width: 59.5%;
+  margin: 0;
+  color: #202522;
+  font-family: "Mains Share Manrope", system-ui, sans-serif;
+  font-size: 5.4167cqw;
+  font-weight: 500;
+  letter-spacing: .004em;
+  line-height: 1.1385;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

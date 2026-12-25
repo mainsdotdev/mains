@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 // Space Payload Types
 // ─────────────────────────────────────────────────────────────
-import type { ProviderId } from "@mains/contracts/provider-ids";
+import type { ProviderId, StoredProviderId } from "@mains/contracts/provider-ids";
 import type { ModeId } from "@mains/contracts/modes";
 
 export interface SpacePayload {
@@ -35,7 +35,7 @@ export interface SpaceRecord {
   model: string | null;
   icon: string | null;
   themeConfig: string | null;
-  providerId: ProviderId;
+  providerId: StoredProviderId;
   mode: ModeId;
   sortOrder: number | null;
   isArchived: boolean | null;

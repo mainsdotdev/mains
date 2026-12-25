@@ -413,7 +413,8 @@ async function readRemoteBookmarkImage(accountId: string, reference: AtlasMobile
 async function selectGenerated(accountId: string, reference: AtlasMobileFileReference) {
   const { runsService } = await import("../runs");
   const run = await runsService.getRunById(reference.runId!);
-  if (!run || run.accountId !== accountId || run.mode !== "work" || run.isArchived) throw new Error("Atlas conversation not found");
+  // The library includes Work files from archived conversations.
+  if (!run || run.accountId !== accountId || run.mode !== "work") throw new Error("Atlas conversation not found");
   const selected = (await generatedForRun(run.id, accountId)).find((file) => file.sourceKey === reference.sourceKey);
   if (!selected) throw new Error("File not found in this conversation’s Atlas outputs");
   return { run, selected, runsService };

@@ -139,7 +139,8 @@ describe("Dock icons", () => {
     expect(mocks.nativeImage.createFromPath).toHaveBeenCalledWith(
       path.join(process.cwd(), ".vite/renderer/icons", filename),
     );
-    const bitmap = mocks.nativeImage.createFromBitmap.mock.calls[0][0] as Buffer;
+    const [bitmap, options] = mocks.nativeImage.createFromBitmap.mock.calls[0] as [Buffer, object];
+    expect(options).toEqual({ width: 1024, height: 1024, scaleFactor: 4 });
     expect(bitmap.length).toBe(1024 * 1024 * 4);
     expect(bitmap[(95 * 1024 + 96) * 4 + 3]).toBe(0);
     expect(bitmap[(96 * 1024 + 96) * 4 + 3]).toBe(255);

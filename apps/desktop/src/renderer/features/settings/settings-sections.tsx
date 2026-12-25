@@ -1,21 +1,22 @@
-import { lazy, type ComponentType, type ElementType } from "react";
+import { lazy, type ComponentType } from "react";
 import {
   Archive,
   Bell,
   Chart,
   Codex,
   Connect,
-  CopilotStatic,
   Cursor,
   OpenCode,
   FolderGit,
   Keyboard,
+  Playbooks,
   Relay,
   Settings,
   Sun,
   View,
 } from "@/components/ui/icons";
 import { capabilities } from "@/lib/platform";
+import type { IconComponent } from "@/lib/icon-registry";
 import { getProviderVariant } from "@/lib/provider-variants";
 import { Claude, Globe } from "@/components/ui/icons/space";
 import GeneralSettings from "./components/general";
@@ -23,20 +24,17 @@ import AppearanceSettings from "./components/appearance";
 import GitSettings from "./components/git";
 import { PlaceholderSection } from "./components/settings-layout";
 
-const PersonalizationSettings = lazy(
-  () => import("./components/personalization"),
-);
 const ConnectionsSettings = lazy(
   () => import("./components/connections/connections"),
 );
 const ClaudeSettings = lazy(() => import("./components/claude"));
-const CopilotSettings = lazy(() => import("./components/copilot"));
 const CodexSettings = lazy(() => import("./components/codex"));
 // The Codex settings section renders the shared ProviderPlugins component with
 // its default (codex) provider.
 const CodexPlugins = lazy(() => import("./components/provider-plugins"));
 const CursorSettings = lazy(() => import("./components/cursor"));
 const AntigravitySettings = lazy(() => import("./components/antigravity"));
+const PiSettings = lazy(() => import("./components/pi"));
 const OpenCodeSettings = lazy(() => import("./components/opencode"));
 const LensSettings = lazy(() => import("./components/lens"));
 const KeyboardShortcutsSettings = lazy(
@@ -45,6 +43,7 @@ const KeyboardShortcutsSettings = lazy(
 const NotificationsSettings = lazy(
   () => import("./components/notifications"),
 );
+const PlaybookSettings = lazy(() => import("./components/playbooks"));
 const AtlasSettings = lazy(() => import("./components/atlas"));
 const ProjectsSettings = lazy(() => import("./components/projects"));
 const ArchiveSettings = lazy(() => import("./components/archive"));
@@ -60,16 +59,15 @@ const antigravity = getProviderVariant("antigravity");
 export type SettingsRouteId =
   | "general"
   | "appearance"
+  | "playbooks"
   | "atlas"
   | "lens"
   | "shortcuts"
   | "notifications"
-  | "personalization"
   | "connections"
   | "schedules"
   | "security"
   | "claude"
-  | "copilot"
   | "git"
   | "projects"
   | "codex"
@@ -77,6 +75,7 @@ export type SettingsRouteId =
   | "cursor"
   | "opencode"
   | "antigravity"
+  | "pi"
   | "backends"
   | "archive"
   | "dashboard";
@@ -92,7 +91,7 @@ type SettingsNavGroup = keyof typeof SETTINGS_NAV_GROUP_LABELS;
 export type SettingsSection = {
   id: SettingsRouteId;
   label: string;
-  icon?: ElementType;
+  icon?: IconComponent;
   showInNav?: boolean;
   navGroup?: SettingsNavGroup;
   activeIds?: SettingsRouteId[];
@@ -102,7 +101,7 @@ export type SettingsSection = {
 export type SettingsNavItem = {
   id: SettingsRouteId;
   label: string;
-  icon: ElementType | null;
+  icon: IconComponent | null;
   activeIds?: SettingsRouteId[];
 };
 
@@ -110,6 +109,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "general", label: "General", icon: Settings, showInNav: true, navGroup: "app", Component: GeneralSettings },
   { id: "appearance", label: "Appearance", icon: Sun, showInNav: true, navGroup: "app", Component: AppearanceSettings },
   { id: "backends", label: "Connect", icon: Relay, showInNav: true, navGroup: "app", Component: BackendsSettings },
+  { id: "playbooks", label: "Playbooks", icon: Playbooks, showInNav: true, navGroup: "features", Component: PlaybookSettings },
   { id: "atlas", label: "Atlas", icon: Globe, showInNav: true, navGroup: "features", Component: AtlasSettings },
   { id: "notifications", label: "Notifications", icon: Bell, showInNav: capabilities.nativeNotifications, navGroup: "app", Component: NotificationsSettings },
   { id: "git", label: "Git", icon: FolderGit, showInNav: true, navGroup: "features", Component: GitSettings },
@@ -131,12 +131,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     activeIds: ["codex", "codex-plugins"],
     Component: CodexSettings,
   },
-  { id: "copilot", label: "Copilot", icon: CopilotStatic, showInNav: true, navGroup: "providers", Component: CopilotSettings },
   { id: "cursor", label: "Cursor", icon: Cursor, showInNav: true, navGroup: "providers", Component: CursorSettings },
   { id: "opencode", label: "OpenCode", icon: OpenCode, showInNav: true, navGroup: "providers", Component: OpenCodeSettings },
-  { id: antigravity.variant, label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
+  { id: "antigravity", label: antigravity.label, icon: antigravity.icon, showInNav: true, navGroup: "providers", Component: AntigravitySettings },
+  { id: "pi", label: "Pi", icon: getProviderVariant("pi").icon, showInNav: true, navGroup: "providers", Component: PiSettings },
 
-  { id: "personalization", label: "Personalization", Component: PersonalizationSettings },
   { id: "schedules", label: "Schedules", Component: SchedulesSettings },
   { id: "security", label: "Security", Component: SecuritySettings },
   { id: "projects", label: "Projects", Component: ProjectsSettings },

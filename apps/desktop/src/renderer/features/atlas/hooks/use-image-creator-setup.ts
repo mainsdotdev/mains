@@ -2,39 +2,29 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExte
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useCreateSpaceMutation, useGetRunByIdQuery, useGetSpacesQuery } from "@/lib/redux/api";
 import { getTransport, onTransportChange } from "@/lib/transport";
-import { createImageSetupLifecycle, findImageCreatorSpace, imageCreatorRunError } from "../lib/image-creator-lifecycle";
-import { IMAGE_PROVIDERS, type ImageProvider } from "../lib/image-creation";
+import { createImageSetupLifecycle, findImageCreatorSpace, imageCreatorRunError, imageCreatorSpaceName } from "../lib/image-creator-lifecycle";
 import { atlasError } from "./use-save-to-atlas";
 
-export function useImageCreatorSetup(accountId: string, runId?: string, providerId: ImageProvider = "codex") {
+export function useImageCreatorSetup(accountId: string, runId?: string) {
   const { activeSpaceId, spaces, allSpaces, isLoaded } = useActiveSpace();
   const discovery = useGetSpacesQuery();
   const run = useGetRunByIdQuery(runId ?? "", { skip: !runId });
   const [createSpace] = useCreateSpaceMutation();
   const [transport] = useState(getTransport);
-  const [lifecycles] = useState(() => ({
-    codex: createImageSetupLifecycle(accountId, "codex", () => getTransport() === transport),
-    cursor: createImageSetupLifecycle(accountId, "cursor", () => getTransport() === transport),
-  }));
-  const lifecycle = lifecycles[providerId];
+  const [lifecycle] = useState(() => createImageSetupLifecycle(accountId, () => getTransport() === transport));
   const state = useSyncExternalStore(lifecycle.subscribe, lifecycle.snapshot);
   const savedSpace = runId
     ? allSpaces.find((space) => space.id === run.data?.spaceId)
-    : findImageCreatorSpace(accountId, providerId, spaces, activeSpaceId);
+    : findImageCreatorSpace(accountId, spaces, activeSpaceId);
   const space = savedSpace ?? state.space;
   const workSpace = useMemo(() => space ? { ...space, mode: "work" as const } : null, [space]);
   const create = useCallback(() => createSpace({
-    name: IMAGE_PROVIDERS.find((option) => option.value === providerId)!.label,
-    slug: `${providerId}-images-${crypto.randomUUID()}`,
-    providerId,
-    mode: providerId === "cursor" ? "developer" : "work",
-  }).unwrap(), [createSpace, providerId]);
-  useLayoutEffect(() => {
-    return onTransportChange(() => {
-      lifecycles.codex.retire();
-      lifecycles.cursor.retire();
-    });
-  }, [lifecycles]);
+    name: imageCreatorSpaceName(accountId, allSpaces),
+    slug: `codex-images-${crypto.randomUUID()}`,
+    providerId: "codex",
+    mode: "work",
+  }).unwrap(), [createSpace, accountId, allSpaces]);
+  useLayoutEffect(() => onTransportChange(() => lifecycle.retire()), [lifecycle]);
   useLayoutEffect(() => lifecycle.attach(), [lifecycle]);
   useEffect(() => {
     if (!isLoaded || discovery.error || discovery.isFetching || savedSpace || runId) return;

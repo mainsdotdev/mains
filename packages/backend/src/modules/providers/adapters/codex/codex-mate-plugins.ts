@@ -82,10 +82,21 @@ async function readPluginServers(plugin: PluginInfo): Promise<ThreadConfig> {
 
 export async function readCodexMatePlugins(server: CodexAppServer, capabilities: Capabilities,
   selected?: readonly AssistantIntegrationId[]): Promise<CodexMatePluginCatalog> {
+  const pluginSources = capabilities.listMatePluginSources(selectedCodexPluginIds(selected));
+  // GitHub uses only app/read. A single declared native server can be queried
+  // directly. The independent post-start check still examines every server.
+  const nativeInventory = selected ? pluginSources.then(sources => {
+    const native = sources.filter(source => source.plugin.id !== GITHUB_PLUGIN_ID);
+    if (!native.length) return [];
+    const [source] = native;
+    return native.length === 1 && source.inspected && source.mcpServers.length === 1
+      ? capabilities.readMcpInventory({ serverName: source.mcpServers[0] })
+      : capabilities.readMcpInventory();
+  }) : capabilities.readMcpInventory();
   const [sources, apps, inventory] = await Promise.all([
-    capabilities.listMatePluginSources(selectedCodexPluginIds(selected)),
+    pluginSources,
     server.sendRequest("app/installed", { forceRefresh: !selected }, 5_000).then(reply => reply.apps).catch(() => []),
-    capabilities.readMcpInventory().catch(() => []),
+    nativeInventory.catch(() => []),
   ]);
   const byApp = new Map(apps.map(app => [app.id, app]));
   const appIds = new Set(sources.flatMap(source => source.connectorIds));

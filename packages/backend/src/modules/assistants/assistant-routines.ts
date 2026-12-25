@@ -9,6 +9,7 @@ const settings = ["title", "prompt", "frequency", "dayOfWeek", "hour", "minute",
 const summary = (pulse: Pulse) => ({
   id: pulse.id, title: pulse.title, prompt: pulse.prompt, isActive: pulse.isActive,
   frequency: pulse.frequency, dayOfWeek: pulse.dayOfWeek, hour: pulse.hour, minute: pulse.minute, timezone: pulse.timezone,
+  ...(pulse.schedule && { schedule: pulse.schedule }),
   mode: pulse.mode, workspaceId: pulse.workspaceId, nextRunAt: pulse.nextRunAt, lastRunAt: pulse.lastRunAt,
   lastRunId: pulse.lastRunId, lastAssignmentStatus: pulse.lastAssignmentStatus ?? null, lastError: pulse.lastError,
 });

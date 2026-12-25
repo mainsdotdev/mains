@@ -8,12 +8,10 @@ import {
 import { attachedSkills, composeGoal } from "@/lib/context-picker";
 import type { PromptSkill } from "@/lib/prompt-chips";
 import { supportsProviderSteering } from "@mains/contracts/run-input";
+import { IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import { beginSettingsIntent, rememberAcceptedSettings, waitForComposerSettings } from "@/backend/composer-settings";
 import { useAiDataConsent } from "@/features/ai-data-consent";
-
-/** The desktop's opening line for a fork, kept word for word. */
-const FORK_MESSAGE = "Continue from where this session left off.";
 
 /** The Mac's refusals when the turn ended before the message reached it. */
 const TURN_ENDED = /no active (?:codex |claude )?turn to steer|active turn changed/i;
@@ -76,6 +74,8 @@ export function useRunOperations({
 
   const backendId = session.backend?.backendId ?? "";
   const connected = session.connection.kind === "connected";
+  const canFork = session.connection.kind === "connected" &&
+    session.connection.descriptor.capabilities.includes(IDLE_FORK_CAPABILITY);
   const runId = run?.id ?? "";
   const providerId = run?.providerId ?? "";
   const runIsLive = run?.status === "running" || run?.status === "queued";
@@ -177,14 +177,15 @@ export function useRunOperations({
     [backendId, canSteer, connected, providerId, requestConsent, run, runId, sending],
   );
 
-  const forkRun = useCallback(async (): Promise<string | null> => {
-    if (!run || forking || turnIsActive || !connected) return null;
+  const forkRun = useCallback(async (lastTurnId?: string): Promise<string | null> => {
+    if (!run || forking || turnIsActive || !canFork) return null;
     setForking(true);
     setError(null);
     try {
       const allowed = await requestConsent(backendId, providerId);
       if (!allowed) return null;
-      const result = await backendSession.forkRun(runId, FORK_MESSAGE);
+      await waitForComposerSettings(backendId, providerId, runId);
+      const result = await backendSession.forkRun(runId, lastTurnId);
       if (!result.success) {
         setError(result.error);
         return null;
@@ -196,7 +197,7 @@ export function useRunOperations({
     } finally {
       setForking(false);
     }
-  }, [backendId, connected, forking, providerId, requestConsent, run, runId, turnIsActive]);
+  }, [backendId, canFork, forking, providerId, requestConsent, run, runId, turnIsActive]);
 
   const stopRun = useCallback(async (): Promise<void> => {
     if (!run || !connected) return;
@@ -213,6 +214,7 @@ export function useRunOperations({
     continueRun,
     steerRun,
     canSteer,
+    canFork,
     forkRun,
     stopRun,
     sending,

@@ -51,20 +51,6 @@ export const seedSpaces: SeedSpace[] = [
     sortOrder: 1,
   },
   {
-    id: "copilot",
-    name: "Copilot",
-    slug: "copilot",
-    icon: "icon:copilot",
-    systemPrompt: "",
-    themeConfig: {
-      lightBackground: "#ffffffb3",
-      darkBackground: "#00000070",
-    },
-    providerId: PROVIDER_IDS.copilot,
-    mode: "developer",
-    sortOrder: 2,
-  },
-  {
     id: "cursor",
     name: "Cursor",
     slug: "cursor",
@@ -105,5 +91,16 @@ export const seedSpaces: SeedSpace[] = [
     providerId: PROVIDER_IDS.antigravity,
     mode: "developer",
     sortOrder: 5,
+  },
+  {
+    id: "pi",
+    name: "Pi",
+    slug: "pi",
+    icon: "icon:pi",
+    systemPrompt: "",
+    themeConfig: { lightBackground: "#ffffffb3", darkBackground: "#00000070" },
+    providerId: PROVIDER_IDS.pi,
+    mode: "developer",
+    sortOrder: 6,
   },
 ];

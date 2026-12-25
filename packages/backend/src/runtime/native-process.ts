@@ -1,4 +1,4 @@
-import crossSpawn from "cross-spawn";
+import { spawn as crossSpawn } from "cross-spawn";
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 
 /** Native executables stay direct; Windows npm .cmd shims receive escaped argv. */

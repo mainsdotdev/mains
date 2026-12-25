@@ -8,7 +8,7 @@ function used(name: string, tokens: number, slot: number): ContextUsageCategory 
 
 describe("buildContextBreakdown", () => {
   it("returns nothing when the provider sends no partition", () => {
-    // Codex/Copilot and older Claude CLIs report totals only; the meter falls
+    // Codex and older Claude CLIs report totals only; the meter falls
     // back to its plain used/remaining rows rather than an empty legend.
     expect(buildContextBreakdown(undefined)).toEqual([]);
     expect(buildContextBreakdown([])).toEqual([]);

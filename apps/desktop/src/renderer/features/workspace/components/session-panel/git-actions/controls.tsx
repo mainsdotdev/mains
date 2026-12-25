@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { AsciiSpinner, Button, Checkbox, Text } from "@/components/ui";
-import { Sparkles } from "@/components/ui/icons";
+import { Generate } from "@/components/ui/icons";
 
 /**
  * A checkbox with its label. Six of these sit across the commit, PR, and
@@ -98,7 +98,7 @@ export function GenerateButton({
         </>
       ) : (
         <>
-          <Sparkles className="size-3" />
+          <Generate className="size-3" />
           Generate
         </>
       )}

@@ -29,9 +29,6 @@ const OWNER_QUERIES = {
   run_context: "SELECT r.owner_backend_id AS ownerBackendId FROM run_context c JOIN runs r ON r.id = c.run_id WHERE c.id = ?",
   run_artifacts: "SELECT r.owner_backend_id AS ownerBackendId FROM run_artifacts c JOIN runs r ON r.id = c.run_id WHERE c.id = ?",
   tool_calls: "SELECT r.owner_backend_id AS ownerBackendId FROM tool_calls c JOIN runs r ON r.id = c.run_id WHERE c.id = ?",
-  workspace_activity: "SELECT w.owner_backend_id AS ownerBackendId FROM workspace_activity c JOIN workspaces w ON w.id = c.workspace_id WHERE c.id = ?",
-  reviews: "SELECT coalesce(w.owner_backend_id, r.owner_backend_id) AS ownerBackendId FROM reviews c LEFT JOIN workspaces w ON w.id = c.workspace_id LEFT JOIN runs r ON r.id = c.run_id WHERE c.id = ?",
-  review_findings: "SELECT coalesce(w.owner_backend_id, r.owner_backend_id) AS ownerBackendId FROM review_findings f JOIN reviews c ON c.id = f.review_id LEFT JOIN workspaces w ON w.id = c.workspace_id LEFT JOIN runs r ON r.id = c.run_id WHERE f.id = ?",
 } as const;
 
 /** Guards inherited ownership too. The service retains its existing absence rules. */

@@ -46,10 +46,6 @@ const actionHandlers: Record<string, ActionHandler> = {
   "sync:notion": async () => {
     return JSON.stringify(await syncService.runEntitySync("notion"));
   },
-
-  "sync:sentry": async () => {
-    return JSON.stringify(await syncService.runEntitySync("sentry"));
-  },
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -61,7 +57,7 @@ function scheduleNext(automation: Automation) {
   // Clear existing timer
   lifecycle.cancel(automation.id);
 
-  if (!lifecycle.running || !automation.isActive) return;
+  if (!lifecycle.running || !automation.isActive || !actionHandlers[automation.action]) return;
 
   const now = Date.now();
   const nextRun = automation.nextRunAt

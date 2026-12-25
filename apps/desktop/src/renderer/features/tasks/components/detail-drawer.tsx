@@ -40,7 +40,7 @@ export function DetailDrawer({ compact, visible, maxWidth, backRef, onBack, chil
       style={compact ? undefined : { width: splitWidth }}
     >
       {compact ? (
-        <div className="shrink-0 px-6 pt-6 pb-2">
+        <div className="shrink-0 px-6 pt-6 pb-2 md:pt-12">
           <Button ref={backRef} variant="subtle" onClick={onBack}>
             <ChevronLeft className="size-3.5" aria-hidden="true" />
             Back to tasks

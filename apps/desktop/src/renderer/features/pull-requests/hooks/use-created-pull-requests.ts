@@ -8,9 +8,9 @@ import { useAppSelector } from "@/lib/redux/hooks";
 import { getTransport, onTransportChange } from "@/lib/transport";
 import { pullRequestsApi, pullRequestDetailTag } from "@/lib/redux/api/pullRequestsApi";
 import { openPreviewTab } from "@/lib/redux/slices/previewSlice";
-import { setRightPanelOpen, setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
+import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { getRouteRunId } from "@/lib/route-utils";
-import { runOwnerKey, workspaceBrowserExpansionKey } from "../../../../shared/ui-state-keys";
+import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import { pullRequestPreviewTab } from "../lib/pull-request-preview-tab";
 
 /** One app-scoped live listener; history reads never create or activate PR tabs. */
@@ -41,8 +41,6 @@ export function useCreatedPullRequests() {
       if (seen.current.size > 1024) seen.current.delete(seen.current.values().next().value!);
 
       const conversationKey = runOwnerKey(backendId, event.runId);
-      const ownerKey = event.mode === "developer" && event.workspaceId
-        ? workspaceBrowserExpansionKey(backendId, event.workspaceId) : conversationKey;
       const routeRunId = getRouteRunId(path.current);
       const onRunRoute = routeRunId ? routeRunId === event.runId
         : path.current === "/code" || (!!event.workspaceId && path.current === "/code/" + event.workspaceId);
@@ -52,10 +50,9 @@ export function useCreatedPullRequests() {
         (event.mode !== "developer" || workspace.activeWorkspaceId === event.workspaceId);
       store.dispatch(pullRequestsApi.util.invalidateTags(["PullRequests", pullRequestDetailTag(tab.prRef)]));
       if (activate) {
-        store.dispatch(setRightPanelOpen(false));
         store.dispatch(setSessionPanelOpen(false));
       }
-      store.dispatch(openPreviewTab({ ownerKey, tab, activate }));
+      store.dispatch(openPreviewTab({ ownerKey: conversationKey, tab, activate }));
     });
     return () => { alive = false; off(); };
   }, [store, backendId, transport]);

@@ -74,11 +74,9 @@ describe("smoke", () => {
       }
     });
 
-    it("seeds two spaces (claude, copilot)", async () => {
+    it("seeds one default space per supported provider", async () => {
       const spaces = await spaceService.getAll();
-      const slugs = spaces.map((s) => s.slug);
-      expect(slugs).toContain("claude");
-      expect(slugs).toContain("copilot");
+      expect(spaces.map((space) => space.providerId).sort()).toEqual(Object.values(PROVIDER_IDS).sort());
     });
 
     it("seeds app settings with activeSpaceId=claude", async () => {
@@ -122,7 +120,7 @@ describe("smoke", () => {
       const rows = db.query.connections.findMany().sync?.() ?? [];
 
       const providers = rows.map((r: { provider: string }) => r.provider).sort();
-      expect(providers).toEqual(["asana", "github", "gitlab", "jira", "linear", "sentry", "trello"]);
+      expect(providers).toEqual(["asana", "github", "gitlab", "jira", "linear", "trello"]);
 
       for (const row of rows) {
         expect((row as { status: string }).status).toBe("revoked");
@@ -189,10 +187,10 @@ describe("smoke", () => {
     });
 
     it("appSettingsService.updateSettings changes activeSpaceId", async () => {
-      await appSettingsService.updateSettings({ activeSpaceId: "copilot" });
+      await appSettingsService.updateSettings({ activeSpaceId: "codex" });
 
       const settings = await appSettingsService.getSettings();
-      expect(settings.activeSpaceId).toBe("copilot");
+      expect(settings.activeSpaceId).toBe("codex");
 
       // Restore
       await appSettingsService.updateSettings({ activeSpaceId: "claude" });

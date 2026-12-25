@@ -2,8 +2,11 @@ import { buildCodexTurnInput } from "./codex-turn-input";
 import { resolveProviderTurnLineage } from "../../../../../shared/provider-turn-lineage";
 import type {
   AcquiredSession,
+  IdleForkRequest,
   CodexAdapterConfig,
+  GoalInfo,
   RunExecutionContext,
+  WorkRunCompactRequest,
   WorkRunContinueRequest,
   WorkRunEvent,
   WorkRunForkRequest,
@@ -89,7 +92,7 @@ interface CodexSessionAcquisitionOptions {
     objective: string | undefined,
     rootPath: string | undefined,
     overwrite: boolean,
-  ) => Promise<void>;
+  ) => Promise<GoalInfo | null>;
   logger?: AdapterLogger;
 }
 
@@ -411,14 +414,14 @@ export function createCodexSessionAcquisition(
     runId: string,
     model: string | undefined,
     startTurn: () => Promise<void>,
-    preExecuteEvent?: WorkRunEvent,
+    options: Pick<CodexRunSession, "goalStatus" | "preExecuteEvent">,
   ): CodexRunSession {
     return {
       runId,
       startTurn,
       model,
       timeout: timeout(),
-      ...(preExecuteEvent ? { preExecuteEvent } : {}),
+      ...options,
     };
   }
 
@@ -455,7 +458,7 @@ export function createCodexSessionAcquisition(
       runCoordinator.attachThread(runId, threadId);
     }
 
-    await establishGoal(
+    const goal = await establishGoal(
       server,
       threadId,
       toggles.goalMode,
@@ -492,7 +495,9 @@ export function createCodexSessionAcquisition(
       await server.sendRequest("turn/start", turnStartParams);
     };
     return {
-      session: makeSession(runId, model, startTurn),
+      session: makeSession(runId, model, startTurn, {
+        goalStatus: toggles.planMode || outputSchema ? undefined : goal?.status ?? null,
+      }),
       prompt: request.goal,
       sessionId: threadId,
       model,
@@ -541,7 +546,7 @@ export function createCodexSessionAcquisition(
       if (isCodexArchivedThreadError(resumeError)) {
         throw normalizeCodexResumeError(resumeError);
       }
-      if (!isCodexMissingThreadError(resumeError)) {
+      if (request.hasForkHistory || !isCodexMissingThreadError(resumeError)) {
         throw normalizeCodexResumeError(resumeError);
       }
       logger.warn(
@@ -572,20 +577,9 @@ export function createCodexSessionAcquisition(
       !runCoordinator.hasSessionSubAgentState(runId) && findPersistedSubAgents
         ? await findPersistedSubAgents(runId)
         : [];
-    runCoordinator.registerRun({
-      runId,
-      threadId,
-      mode: request.mode,
-      mainsCtx: mainsContext(runId, request.execution),
-      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
-      subAgents: persistedSubAgents,
-    });
-    const interruptedSubAgents =
-      runCoordinator.getInterruptedSubAgents(runId);
-    const currentThreadId =
-      runCoordinator.getSessionThread(runId) ?? threadId;
+    const currentThreadId = runCoordinator.getSessionThread(runId) ?? threadId;
     const resumeToggles = runTogglesFor(resumeOverrides);
-    await establishGoal(
+    const goal = await establishGoal(
       server,
       currentThreadId,
       resumeToggles.goalMode,
@@ -593,6 +587,16 @@ export function createCodexSessionAcquisition(
       request.execution.cwd,
       false,
     );
+    runCoordinator.registerRun({
+      runId,
+      threadId: currentThreadId,
+      mode: request.mode,
+      mainsCtx: mainsContext(runId, request.execution),
+      assistantId: typeof request.configSnapshot?.assistantId === "string" ? request.configSnapshot.assistantId : null,
+      subAgents: persistedSubAgents,
+    });
+    const interruptedSubAgents =
+      runCoordinator.getInterruptedSubAgents(runId);
 
     const { effort, serviceTier } = turnSettingsFor(resumeOverrides);
     const collaborationMode = buildCollaborationMode(
@@ -632,17 +636,17 @@ export function createCodexSessionAcquisition(
       }
     };
     return {
-      session: makeSession(runId, model, startTurn),
+      session: makeSession(runId, model, startTurn, {
+        goalStatus: resumeToggles.planMode || outputSchema ? undefined : goal?.status ?? null,
+      }),
       prompt: message,
       sessionId: threadId,
       model,
     };
   }
 
-  async function forkSession(
-    request: WorkRunForkRequest,
-  ): Promise<AcquiredSession> {
-    const { runId, sourceRunId, message } = request;
+  async function forkThread(request: IdleForkRequest) {
+    const { runId, sourceRunId } = request;
     let model = await effectiveModel(request.model);
     logger.info(
       `Forking session from run ${sourceRunId} into new run ${runId}`,
@@ -664,6 +668,8 @@ export function createCodexSessionAcquisition(
     const settings = await threadSettingsFor(forkOverrides, request.execution.cwd, request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
     const forkResult = await server.sendRequest("thread/fork", {
       threadId: sourceThreadId,
+      ...(request.lastTurnId ? { lastTurnId: request.lastTurnId } : {}),
+      deferGoalContinuation: true,
       excludeTurns: true,
       cwd: request.execution.cwd,
       ...settings,
@@ -672,10 +678,30 @@ export function createCodexSessionAcquisition(
     });
     model = resolveSessionModel(model, forkResult.model, "thread/fork");
     const forkedThreadId = forkResult.thread.id;
+    if (!forkedThreadId || forkedThreadId === sourceThreadId) {
+      throw new Error("Codex did not create a separate thread for the fork.");
+    }
     await assertCodexMateMcpScope(server, forkedThreadId, settings.config);
+    return { server, forkedThreadId, model, forkOverrides };
+  }
+
+  async function forkIdleSession(request: IdleForkRequest) {
+    const { server, forkedThreadId, model } = await forkThread(request);
+    // No run, goal, or input listener owns this thread yet. Release its writer
+    // so that the first explicit message can resume with the user's settings.
+    await server.sendRequest("thread/unsubscribe", { threadId: forkedThreadId }, 5_000)
+      .catch((error) => logger.warn(`Unable to unsubscribe from fork: ${codexErrorMessage(error)}`));
+    return { sessionId: forkedThreadId, model };
+  }
+
+  async function forkSession(
+    request: WorkRunForkRequest,
+  ): Promise<AcquiredSession> {
+    const { runId, message } = request;
+    const { server, forkedThreadId, model, forkOverrides } = await forkThread(request);
     runCoordinator.attachThread(runId, forkedThreadId);
     const forkToggles = runTogglesFor(forkOverrides);
-    await establishGoal(
+    const goal = await establishGoal(
       server,
       forkedThreadId,
       forkToggles.goalMode,
@@ -712,7 +738,9 @@ export function createCodexSessionAcquisition(
       await server.sendRequest("turn/start", turnStartParams);
     };
     return {
-      session: makeSession(runId, model, startTurn),
+      session: makeSession(runId, model, startTurn, {
+        goalStatus: forkToggles.planMode || outputSchema ? undefined : goal?.status ?? null,
+      }),
       prompt: message,
       sessionId: forkedThreadId,
       model,
@@ -787,12 +815,41 @@ export function createCodexSessionAcquisition(
         runId,
         model,
         startTurn,
-        reviewPromptEvent(request),
+        { preExecuteEvent: reviewPromptEvent(request) },
       ),
       prompt: "",
       sessionId: threadId,
       model,
     };
+  }
+
+  async function compactSession(request: WorkRunCompactRequest): Promise<AcquiredSession> {
+    const { runId, sessionId: threadId } = request;
+    const server = await ensureServer();
+    const settings = await threadSettingsFor(request.configSnapshot ?? {}, request.execution.cwd,
+      request.mode, request.mateApprovalMode, request.mateMcpServers, request.mateIntegrations);
+    let resumed;
+    try {
+      resumed = await resumeCodexThreadWithConfig(server, {
+        threadId, excludeTurns: true, cwd: request.execution.cwd, ...settings,
+        ...(request.model ? { model: request.model } : {}),
+      });
+    } catch (error) {
+      throw normalizeCodexResumeError(error);
+    }
+    try {
+      if (resumed.thread.id !== threadId || resumed.thread.status.type === "active") {
+        throw new Error("The Codex conversation is unavailable or already responding.");
+      }
+      await assertCodexMateMcpScope(server, threadId, settings.config);
+    } catch (error) {
+      await server.sendRequest("thread/unsubscribe", { threadId }, 5_000).catch(() => {});
+      throw error;
+    }
+    runCoordinator.registerRun({ runId, threadId, mode: request.mode, mainsCtx: mainsContext(runId, request.execution) });
+    const startTurn = async () => { await server.sendRequest("thread/compact/start", { threadId }); };
+    const session: CodexRunSession = { ...makeSession(runId, resumed.model, startTurn, {}), kind: "compaction" };
+    return { session, prompt: "" };
   }
 
   async function prepareRealtimeSession(request: WorkRunRealtimeRequest) {
@@ -864,7 +921,9 @@ export function createCodexSessionAcquisition(
     prepareRealtimeSession,
     createSession,
     forkSession,
+    forkIdleSession,
     resumeSession,
+    compactSession,
     reviewSession,
   };
 }

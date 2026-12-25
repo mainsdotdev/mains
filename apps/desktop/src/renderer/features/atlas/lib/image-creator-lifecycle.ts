@@ -1,6 +1,6 @@
 import type { SkillInfo } from "@/lib/redux/api/providersApi";
 import type { Space } from "@/lib/redux/api/spaceApi";
-import { hasImageInstruction, isImageGenAvailable, isImageProvider, type ImageProvider } from "./image-creation";
+import { hasImageInstruction, isImageGenAvailable, isCursorImageRun } from "./image-creation";
 
 const activeStatus = (status: string | undefined) => status === "running" || status === "queued";
 
@@ -56,9 +56,9 @@ export function createImageCreatorLifecycle(isCurrent: () => boolean = () => tru
           if (!owns() || state.phase !== "preparing" || !latestEligibility || skillKey !== currentSkillKey) return false;
           publish({ phase: "submitting" }); return true;
         },
-        accept(newConversation: boolean) {
+        accept() {
           if (!owns() || state.phase !== "submitting") return false;
-          accepted = newConversation; publish({ phase: "accepted" }); return true;
+          accepted = true; publish({ phase: "accepted" }); return true;
         },
         finish() {
           if (pending !== token) return;
@@ -93,30 +93,38 @@ export function availableImageSkill(skill: SkillInfo | undefined, loading: boole
 }
 
 export function allowsImageSubmission(input: {
-  providerId: ImageProvider; skill: SkillInfo | undefined; prompt: string; runsLoaded: boolean; settingsReady: boolean; loading: boolean;
-  runId?: string; activeRun?: { id: string; status: string };
+  skill: SkillInfo | undefined; prompt: string; runsLoaded: boolean; settingsReady: boolean; loading: boolean;
+  activeRun?: { status: string };
 }) {
-  return (input.providerId === "cursor" || !!input.skill) && hasImageInstruction(input.prompt, input.skill) &&
-    input.runsLoaded && input.settingsReady && !input.loading &&
-    !activeStatus(input.activeRun?.status) && (!input.runId || input.activeRun?.id === input.runId);
+  return !!input.skill && hasImageInstruction(input.prompt, input.skill) &&
+    input.runsLoaded && input.settingsReady && !input.loading && !activeStatus(input.activeRun?.status);
 }
 
-export function isImageCreatorSpace(space: Space, accountId: string, providerId: ImageProvider) {
-  return space.accountId === accountId && space.providerId === providerId;
+function isImageCreatorSpace(space: Space, accountId: string) {
+  return space.accountId === accountId && space.providerId === "codex" && !space.isArchived;
 }
 
-export function findImageCreatorSpace(accountId: string, providerId: ImageProvider, spaces: readonly Space[], activeId?: string) {
-  const available = (space: Space) => !space.isArchived && isImageCreatorSpace(space, accountId, providerId);
-  return spaces.find((space) => space.id === activeId && available(space)) ?? spaces.find(available);
+export function findImageCreatorSpace(accountId: string, spaces: readonly Space[], activeId?: string) {
+  return spaces.find((space) => space.id === activeId && isImageCreatorSpace(space, accountId)) ??
+    spaces.find((space) => isImageCreatorSpace(space, accountId));
+}
+
+export function imageCreatorSpaceName(accountId: string, spaces: readonly Space[]) {
+  // Archived spaces also reserve their names.
+  const taken = new Set(spaces.filter(space => space.accountId === accountId).map(space => space.name));
+  let name = "Codex";
+  for (let i = 2; taken.has(name); i++) name = `Codex ${i}`;
+  return name;
 }
 
 export function imageCreatorRunError(accountId: string, runId: string | undefined, run: {
   accountId: string; providerId: string; mode: string; configSnapshot?: Record<string, unknown> | null;
 } | null | undefined, failed: unknown, loaded: boolean, space: Space | null | undefined) {
   if (!runId) return null;
-  if (failed || (run !== undefined && (!run || run.accountId !== accountId || !isImageProvider(run.providerId) ||
-    run.mode !== "work" || (run.providerId === "cursor" && run.configSnapshot?.atlasImage !== true)))) return "Could not open this image run.";
-  if (run && isImageProvider(run.providerId) && loaded && (!space || !isImageCreatorSpace(space, accountId, run.providerId)))
+  // Early Codex image runs predate the explicit Atlas marker.
+  if (failed || (run !== undefined && (!run || run.accountId !== accountId || run.mode !== "work" ||
+    (run.providerId !== "codex" && !isCursorImageRun(run))))) return "Could not open this image run.";
+  if (run && loaded && (!space || space.accountId !== accountId || space.providerId !== run.providerId))
     return "The space for this image run is unavailable.";
   return null;
 }
@@ -129,7 +137,7 @@ interface ImageSetupState {
 
 /** Discovery may reuse one creation across Strict Mode setup. A failed
  * creation retries only after an explicit retry; retirement never replays it. */
-export function createImageSetupLifecycle(accountId: string, providerId: ImageProvider, isCurrent: () => boolean) {
+export function createImageSetupLifecycle(accountId: string, isCurrent: () => boolean) {
   let view: object | undefined, retired = false;
   let state: ImageSetupState = { phase: "idle", space: null, error: null };
   const listeners = new Set<() => void>();
@@ -140,7 +148,7 @@ export function createImageSetupLifecycle(accountId: string, providerId: ImagePr
     let promise: Promise<Space>;
     try { promise = create(); } catch (error) { promise = Promise.reject(error); }
     void promise.then((space) => {
-      if (!isImageCreatorSpace(space, accountId, providerId) || space.isArchived) throw new Error("The created space is not available for this account.");
+      if (!isImageCreatorSpace(space, accountId)) throw new Error("The created space is not available for this account.");
       if (!retired && isCurrent()) publish({ phase: "ready", space, error: null });
     }).catch((error: unknown) => {
       if (!retired && isCurrent()) publish({ phase: "error", space: null, error });

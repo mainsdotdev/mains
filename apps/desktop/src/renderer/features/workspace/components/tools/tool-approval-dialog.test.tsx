@@ -51,7 +51,7 @@ describe("Codex revised file approvals", () => {
   });
 });
 
-describe("Copilot tool approval presentation", () => {
+describe("Tool approval presentation", () => {
   function toolRequest(overrides: Partial<ToolApprovalRequest> = {}): ToolApprovalRequest {
     return { requestId: "tool-1", runId: "run-1", kind: "tool_approval", toolName: "Edit", timestamp: 1, ...overrides };
   }
@@ -59,7 +59,7 @@ describe("Copilot tool approval presentation", () => {
   it("renders a native file permission as a file and diff with a clear question and intention", () => {
     render(<ToolApprovalDialog request={toolRequest({ question: "Allow editing this file?", description: "Update file",
       toolInput: { file_path: "/workspace/components/hero-section.tsx", diff: "--- a/hero-section.tsx\n+++ b/hero-section.tsx\n@@ -1,1 +1,1 @@\n-old\n+new" } })}
-      onRespond={vi.fn()} variant="copilot" />);
+      onRespond={vi.fn()} variant="cursor" />);
     expect(screen.getByText("Edit")).toBeTruthy();
     expect(screen.getByText("Allow editing this file?")).toBeTruthy();
     expect(screen.getByText("Update file")).toBeTruthy();
@@ -72,7 +72,7 @@ describe("Copilot tool approval presentation", () => {
 
   it("recognizes a legacy bracketed permission name without cutting it at the colon", () => {
     render(<ToolApprovalDialog request={toolRequest({ toolName: "[permission:write]", toolInput: { kind: "write", toolCallId: "internal",
-      intention: "Update file", fileName: "/workspace/hero-section.tsx", diff: "@@ -1,1 +1,1 @@\n-old\n+new" } })} onRespond={vi.fn()} variant="copilot" />);
+      intention: "Update file", fileName: "/workspace/hero-section.tsx", diff: "@@ -1,1 +1,1 @@\n-old\n+new" } })} onRespond={vi.fn()} variant="cursor" />);
     expect(screen.getByText("Edit")).toBeTruthy();
     expect(screen.getByText("Allow Edit?")).toBeTruthy();
     expect(screen.getByTestId("approval-diff")).toBeTruthy();
@@ -82,7 +82,7 @@ describe("Copilot tool approval presentation", () => {
 
   it("shows a skill name directly without a JSON dump and preserves the approval decision", async () => {
     const onRespond = vi.fn();
-    render(<ToolApprovalDialog request={toolRequest({ toolName: "skill", toolInput: { skill: "frontend-design" } })} onRespond={onRespond} variant="copilot" />);
+    render(<ToolApprovalDialog request={toolRequest({ toolName: "skill", toolInput: { skill: "frontend-design" } })} onRespond={onRespond} variant="cursor" />);
     expect(screen.getByText("frontend-design")).toBeTruthy();
     expect(screen.queryByText(/"skill"/)).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Allow" }));
@@ -92,7 +92,7 @@ describe("Copilot tool approval presentation", () => {
   it.each(["websearch", "web_search", "WebSearch"])("shows the query for %s without a JSON dump", (toolName) => {
     const query = "Cursor TypeScript SDK official agent SDK cursor-agent ACP TypeScript SDK npm 2026";
     render(<ToolApprovalDialog request={toolRequest({ toolName, toolInput: { args: JSON.stringify({ query }) } })}
-      onRespond={vi.fn()} variant="copilot" />);
+      onRespond={vi.fn()} variant="cursor" />);
     expect(screen.getByText("Search query")).toBeTruthy();
     expect(screen.getByText(query)).toBeTruthy();
     expect(screen.queryByText(/"query"/)).toBeNull();
@@ -113,7 +113,7 @@ describe("Copilot tool approval presentation", () => {
 
   it("renders the complete command with its directory and keeps warnings visible", () => {
     render(<ToolApprovalDialog request={toolRequest({ toolName: "Bash", question: "Allow running this command?",
-      description: "Needs network access", toolInput: { command: "cd src && npm test > results.txt", cwd: "/workspace" } })} onRespond={vi.fn()} variant="copilot" />);
+      description: "Needs network access", toolInput: { command: "cd src && npm test > results.txt", cwd: "/workspace" } })} onRespond={vi.fn()} variant="cursor" />);
     expect(screen.getByText("cd src && npm test > results.txt")).toBeTruthy();
     expect(screen.getByText("/workspace")).toBeTruthy();
     expect(screen.getByText("Needs network access")).toBeTruthy();
@@ -121,7 +121,7 @@ describe("Copilot tool approval presentation", () => {
 
   it("shows an actual MCP action title, owning server and input values", () => {
     render(<ToolApprovalDialog request={toolRequest({ toolName: "mcp__calendar__create_event", header: "Create calendar event",
-      question: "Allow Create calendar event?", description: "MCP server: calendar", toolInput: { title: "Team sync" } })} onRespond={vi.fn()} variant="copilot" />);
+      question: "Allow Create calendar event?", description: "MCP server: calendar", toolInput: { title: "Team sync" } })} onRespond={vi.fn()} variant="cursor" />);
     expect(screen.getByText("Create calendar event")).toBeTruthy();
     expect(screen.getByText("MCP server: calendar")).toBeTruthy();
     expect(screen.getByText("Team sync")).toBeTruthy();
@@ -130,7 +130,7 @@ describe("Copilot tool approval presentation", () => {
   it("shows MCP message and URL inputs without confusing them with the approval question", () => {
     render(<ToolApprovalDialog request={toolRequest({ toolName: "mcp__calendar__send_invite", question: "Allow sending this invite?",
       toolInput: { _meta: { tool_params_display: [{ display_name: "Message", value: "Meeting invite" },
-        { display_name: "Url", value: "https://calendar.test" }] } } })} onRespond={vi.fn()} variant="copilot" />);
+        { display_name: "Url", value: "https://calendar.test" }] } } })} onRespond={vi.fn()} variant="cursor" />);
     expect(screen.getByText("Allow sending this invite?")).toBeTruthy();
     expect(screen.getByText("Meeting invite")).toBeTruthy();
     expect(screen.getByText("https://calendar.test")).toBeTruthy();
@@ -141,6 +141,23 @@ describe("permission prompt restrictions", () => {
   const toolRequest = (overrides: Partial<ToolApprovalRequest> = {}): ToolApprovalRequest => ({
     requestId: "restricted-1", runId: "run-1", kind: "tool_approval",
     toolName: "mcp__calendar__create_event", timestamp: 1, ...overrides,
+  });
+
+  it("shows the unchecked tool and arguments, and offers only an explicit one-time grant", async () => {
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ autoModeUnchecked: true, defaultToNo: true, suppressAlwaysAllowRule: true,
+      toolInput: { message: "Team sync", url: "https://example.com/event", _meta: { riskLevel: "low", tool_params: { label: "Event" } } },
+    })} onRespond={onRespond} variant="claude" />);
+    expect(screen.getByText("Manual review")).toBeTruthy();
+    expect(screen.getByText("mcp__calendar__create_event")).toBeTruthy();
+    expect(screen.getByText(/Auto mode couldn’t check/)).toBeTruthy();
+    expect(screen.getByText("Team sync")).toBeTruthy();
+    expect(screen.getByText("https://example.com/event")).toBeTruthy();
+    expect(screen.queryByText("low risk")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deny" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Allow once" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true, undefined);
   });
 
   it("starts defaultToNo on Cancel so a stray Enter cannot allow the call", async () => {

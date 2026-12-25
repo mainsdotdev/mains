@@ -9,6 +9,7 @@ import {
 } from "@/lib/redux/slices/runQueueSlice";
 import { setContextItemsForKey, setDraftText } from "@/lib/redux/slices/workspaceSlice";
 import type { ContextItem } from "../lib/composer-context";
+import { messageSubmissionOrder } from "../lib/composer-message";
 import type { Run } from "../types";
 import { runMessageQueue } from "../lib/run-message-queue";
 import {
@@ -68,6 +69,7 @@ export function useComposerRunQueue(options: Options) {
       runStatus: run.status,
       preserveDraft: !!snapshot,
       message: { id, text, contextItems: items, uploadOwnerKey, attachmentNames: files.map((file) => file.file.name),
+        source: run.spaceId && !run.isReplica ? { providerId: run.providerId, spaceId: run.spaceId, order: messageSubmissionOrder() } : undefined,
         model: (snapshot?.model ?? selectedModel) || undefined,
         conversationSettings: snapshot?.conversationSettings ?? conversationSettings,
         additionalDirectories: [...(snapshot?.additionalDirectories ?? additionalDirectories)], status: "queued" },

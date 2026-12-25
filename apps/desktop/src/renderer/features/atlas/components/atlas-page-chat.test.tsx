@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
@@ -9,10 +9,13 @@ import atlasReducer, { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice
 import workspaceReducer, { addContextItem, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import { clearTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
 import { AtlasPageChat } from "./atlas-page-chat";
+import { CompanionContext } from "@/hooks/pane-context";
 import { useActiveSpace } from "@/hooks/use-active-space";
 
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(), continue: vi.fn(), abort: vi.fn(), beforeSend: vi.fn(), jump: vi.fn(),
+  handoff: vi.fn(),
+  providers: ["claude_code", "codex", "cursor"].map((id) => ({ id, isEnabled: true })),
   spaces: [{ id: "work-space", accountId: "account", name: "Codex Work", mode: "work", providerId: "codex", model: "test-model" }],
   runId: null as string | null,
   runMode: "work",
@@ -23,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   getState: vi.fn(), invoke: vi.fn(),
   chatProvider: vi.fn(),
   chatMode: vi.fn(),
-  pageRuns: [] as Array<{ id: string; accountId: string; providerId: string; spaceId: string; mode: string; title: string; configSnapshot: Record<string, unknown> }>,
+  pageRuns: [] as Array<{ id: string; accountId: string; providerId: string; spaceId: string; mode: string; status?: string; title: string; configSnapshot: Record<string, unknown> }>,
   historyLoading: false,
   historyError: undefined as unknown,
   listPageRuns: vi.fn(),
@@ -38,14 +41,19 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/redux", () => ({ store: { getState: () => mocks.getState() } }));
 vi.mock("@/features/workspace/hooks/use-workspace-runs", () => ({
   useWorkspaceRuns: (_workspace: unknown, _provider: unknown, _mode: unknown, _run: unknown, _prefetch: unknown, selection: unknown) => {
-    mocks.chatProvider(_provider);
+    mocks.chatProvider(useActiveSpace().activeSpace?.providerId);
     mocks.chatMode(_mode);
     mocks.selection = selection;
     const savedRun = mocks.pageRuns.find((run) => run.id === _run);
     const runId = savedRun?.id ?? (_run === mocks.runId ? mocks.runId : null);
-    const activeRun = runId ? { id: runId, mode: mocks.runMode, providerId: mocks.runProviderId, spaceId: mocks.runSpaceId, status: "succeeded", goal: "Edit page",
-      model: mocks.settings.model, configSnapshot: { conversationSettings: mocks.settings }, ...savedRun } : undefined;
+    const initialRun = runId ? { id: runId, mode: mocks.runMode, providerId: mocks.runProviderId, spaceId: mocks.runSpaceId, status: "succeeded", goal: "Edit page",
+      model: mocks.settings.model, configSnapshot: { atlasPageId: "one", conversationSettings: mocks.settings }, ...savedRun } : undefined;
+    // The routed chat can update before the recent list refetches.
+    const [updated, setUpdated] = useState<typeof initialRun>();
+    const routedRun = updated?.id === runId ? updated : initialRun;
+    const activeRun = !_provider || routedRun?.providerId === _provider ? routedRun : undefined;
     return { runsLoaded: true, runs: activeRun ? [activeRun] : [], activeRunId: runId, activeRun,
+      setRuns: (change: (runs: typeof activeRun[]) => typeof activeRun[]) => setUpdated(change([activeRun])[0]),
       currentEvents: [], currentTurns: [], eventsEndRef: { current: null }, history: undefined,
       isLoading: false, error: null, executeRun: mocks.execute, continueRun: mocks.continue };
   },
@@ -60,10 +68,10 @@ vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: { activeSpaceId: mocks.activeSpaceId ?? mocks.spaces[0]?.id }, isLoading: false }),
   useGetSpacesQuery: () => ({ data: mocks.spaces, isLoading: false }),
   useAbortRunMutation: () => [mocks.abort],
-  useListRecentRunsQuery: (options: { accountId: string; providerId: string; spaceId: string; atlasPageId: string }) => {
+  useListRecentRunsQuery: (options: { accountId: string; atlasPageId: string }) => {
     mocks.listPageRuns(options);
     return { currentData: mocks.historyLoading || mocks.historyError ? undefined : mocks.pageRuns.filter((run) =>
-      run.accountId === options.accountId && run.providerId === options.providerId && run.spaceId === options.spaceId
+      run.accountId === options.accountId
       && run.mode === "work" && run.configSnapshot.atlasPageId === options.atlasPageId),
       isLoading: mocks.historyLoading, isFetching: mocks.historyLoading, error: mocks.historyError };
   },
@@ -73,13 +81,16 @@ vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () 
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({}) }));
 vi.mock("@/lib/redux/api/atlasApi", () => ({ useAtlasLibraryQuery: () => ({}) }));
 vi.mock("@/lib/redux/api/providersApi", () => ({
-  useGetProviderByIdQuery: () => ({ data: mocks.provider }),
-  useGetProviderModelsQuery: () => ({ data: mocks.models }),
-  useGetProviderCommandsQuery: () => ({ data: mocks.empty }),
-  useGetProviderSkillsQuery: () => ({ data: mocks.empty }),
+  useGetProvidersByKindQuery: () => ({ data: mocks.providers }),
+  useGetProviderRateLimitsQuery: () => ({}),
+  useGetProviderByIdQuery: () => ({ data: mocks.provider, currentData: mocks.provider }),
+  useGetProviderModelsQuery: () => ({ data: mocks.models, currentData: mocks.models }),
+  useGetProviderCommandsQuery: () => ({ data: mocks.empty, currentData: mocks.empty }),
+  useGetProviderSkillsQuery: () => ({ data: mocks.empty, currentData: mocks.empty }),
 }));
 vi.mock("@/lib/transport", () => ({ onTransportChange: () => () => {},
   getTransport: () => "test-transport",
+  appApi: { runs: { handoffInPlace: mocks.handoff } },
   appEvents: { providers: { onModelsUpdated: () => () => {} } },
 }));
 vi.mock("@/providers/keyboard-shortcuts-provider", () => ({ useKeyboardShortcut: () => {}, useKeyboardShortcutBinding: () => null }));
@@ -105,13 +116,16 @@ function SpaceMode() {
   return <output data-testid="saved-space-mode">{useActiveSpace().activeSpace?.mode}</output>;
 }
 
-function setup(starter = false) {
+function setup(starter = false, companion = false) {
   const store = configureStore({ reducer: { atlas: atlasReducer, workspace: workspaceReducer, backends: () => ({ activeBackendId: null }) } });
+  if (companion) store.dispatch(setComposerContextKey("primary"));
   if (starter) store.dispatch(updateAtlasPageChat({ ownerKey: '["local","account"]', id: "one", patch: { draft: "Create a page about ", mode: "details" } }));
   mocks.getState.mockImplementation(() => store.getState());
   const tree = (id: string) => <Provider store={store}><MemoryRouter>
     <SpaceMode />
-    <AtlasPageChat accountId="account" id={id} title={`Page ${id}`} collectionId="project" disabled={false} beforeSend={mocks.beforeSend} />
+    <CompanionContext.Provider value={companion}>
+      <AtlasPageChat accountId="account" id={id} title={`Page ${id}`} collectionId="project" disabled={false} beforeSend={mocks.beforeSend} />
+    </CompanionContext.Provider>
   </MemoryRouter></Provider>;
   const result = render(tree("one"));
   return { store, switchPage: (id: string) => result.rerender(tree(id)) };
@@ -119,6 +133,7 @@ function setup(starter = false) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.handoff.mockReset();
   mocks.runId = null;
   mocks.runMode = "work";
   mocks.runProviderId = "codex";
@@ -136,17 +151,177 @@ beforeEach(() => {
     mocks.runId = "page-run";
     mocks.runMode = "work";
     mocks.runProviderId = args[2] as string;
-    mocks.runSpaceId = mocks.activeSpaceId ?? mocks.spaces[0].id;
+    mocks.runSpaceId = mocks.spaces.find((space) => space.providerId === args[2])!.id;
     return mocks.runId;
   });
   mocks.continue.mockResolvedValue(true);
 });
 afterEach(() => {
   cleanup();
-  for (const id of ["one", "two"]) clearTransientUploads(JSON.stringify(["local", "atlas-page", "account", id, "work-space"]));
+  for (const id of ["one", "two"]) for (const space of mocks.spaces) clearTransientUploads(JSON.stringify(["local", "atlas-page", "account", id, space.id]));
 });
 
+function existingPageChat(status = "succeeded") {
+  mocks.spaces.push(
+    { ...mocks.spaces[0], id: "claude-chat", mode: "chat", name: "Claude Chat", providerId: "claude_code" },
+    { ...mocks.spaces[0], id: "claude-work", name: "Claude Work", providerId: "claude_code" },
+  );
+  const run = { id: "saved-run", accountId: "account", providerId: "codex", spaceId: "work-space",
+    mode: "work", status, title: "Outline", configSnapshot: { atlasPageId: "one", conversationSettings: mocks.settings } };
+  mocks.pageRuns = [run];
+  const updated = { ...run, providerId: "claude_code", spaceId: "claude-work", model: "other-model",
+    configSnapshot: { atlasPageId: "one", handoffPending: true, conversationSettings: { model: "other-model", config: {} } } };
+  mocks.handoff.mockResolvedValue({ success: true, data: updated });
+  return { ...setup(true), updated };
+}
+
 describe("Atlas floating page chat", () => {
+  it("browses active models on an archived Page chat and only hands off on send", async () => {
+    const view = existingPageChat();
+    mocks.spaces = mocks.spaces.map((space) => ({ ...space, isArchived: space.providerId === "codex" }));
+    view.switchPage("one");
+    typeInstruction("Continue the outline");
+    const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send page instruction" });
+    expect(send().disabled).toBe(true);
+    expect(screen.queryByText(/disabled/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    expect(screen.queryByRole("button", { name: "Codex" })).toBeNull();
+    expect(screen.getByRole("menuitemradio", { name: "Other Model" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Claude" }));
+    expect(send().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Other Model" }));
+    expect(send().disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: "Permission mode" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fast" }));
+    expect(mocks.handoff).not.toHaveBeenCalled();
+    expect(mocks.beforeSend).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    mocks.beforeSend.mockResolvedValueOnce(false);
+    await act(async () => fireEvent.click(send()));
+    expect(mocks.handoff).not.toHaveBeenCalled();
+    fireEvent.click(send());
+    await waitFor(() => expect(mocks.continue).toHaveBeenCalledOnce());
+    expect(mocks.handoff).toHaveBeenCalledExactlyOnceWith({
+      runId: "saved-run", sourceProviderId: "codex", targetSpaceId: "claude-work",
+      selection: { model: "other-model", effort: "medium", thinkingMode: true, config: { fastMode: true } },
+    });
+    expect(mocks.continue.mock.calls[0].slice(0, 3)).toEqual(["saved-run", "Continue the outline", "other-model"]);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("offers a provider settings shortcut when no Page chat target is enabled", () => {
+    const view = existingPageChat();
+    mocks.spaces = mocks.spaces.map((space) => ({ ...space, isArchived: true }));
+    view.switchPage("one");
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    expect(screen.getByRole("link", { name: "Enable a provider" }).getAttribute("href")).toBe("/settings?section=codex");
+    expect(mocks.handoff).not.toHaveBeenCalled();
+  });
+
+  it("hands off an existing Page chat in place and sends the draft only on the next message", async () => {
+    const view = existingPageChat();
+    typeInstruction("Shorten the outline");
+    fireEvent.click(screen.getByRole("button", { name: "Upload file" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Documents" }));
+    const file = new File(["intro"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Upload files"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    fireEvent.click(screen.getByRole("button", { name: "Handoff to Claude" }));
+    await waitFor(() => expect(mocks.handoff).toHaveBeenCalledWith({
+      runId: "saved-run", sourceProviderId: "codex", targetSpaceId: "claude-work",
+    }));
+    expect((await screen.findByRole("button", { name: "Claude" })).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Handoff to Codex" })).toBeTruthy();
+    expect(view.store.getState().atlas.byOwner['["local","account"]'].chats.one).toMatchObject({
+      draft: "Shorten the outline", runId: "saved-run", spaceId: "claude-work",
+    });
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+    expect(mocks.beforeSend).not.toHaveBeenCalled();
+    expect(mocks.continue).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
+    await waitFor(() => expect(mocks.continue).toHaveBeenCalledOnce());
+    const args = mocks.continue.mock.calls[0];
+    expect(args.slice(0, 3)).toEqual(["saved-run", "Shorten the outline", "other-model"]);
+    expect(args[3][0].name).toBe("notes.txt");
+    expect(args[8]).toBe("one");
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("moves only the originating Page's attachments when handoff finishes on another Page", async () => {
+    const view = existingPageChat();
+    let finish!: () => void;
+    mocks.handoff.mockImplementation(() => new Promise((resolve) => {
+      finish = () => resolve({ success: true, data: view.updated });
+    }));
+    const file = { kind: "file" as const, type: "file" as const, name: "first.txt", fullPath: "/first.txt" };
+    const app = { kind: "mcp-app" as const, id: "context", sessionId: "app", appName: "App", updateId: "update", label: "App context", hidden: false };
+    act(() => {
+      view.store.dispatch(addContextItem(file));
+      view.store.dispatch(addContextItem(app));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    fireEvent.click(screen.getByRole("button", { name: "Handoff to Claude" }));
+    await waitFor(() => expect(mocks.handoff).toHaveBeenCalledOnce());
+    view.switchPage("two");
+    const otherFile = { ...file, name: "second.txt", fullPath: "/second.txt" };
+    act(() => view.store.dispatch(addContextItem(otherFile)));
+    await act(async () => finish());
+    const { workspace } = view.store.getState();
+    expect(workspace.contextItems).toEqual([otherFile]);
+    expect(workspace.contextItemsByKey['["local","atlas-page","account","one","work-space"]']).toEqual([app]);
+    mocks.pageRuns = [view.updated];
+    view.switchPage("one");
+    expect(view.store.getState().workspace.contextItems).toEqual([file]);
+    expect(mocks.chatProvider).toHaveBeenLastCalledWith("claude_code");
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.continue).not.toHaveBeenCalled();
+  });
+
+  it("follows a handoff made elsewhere without opening a new Page chat", async () => {
+    const view = existingPageChat();
+    typeInstruction("Resume on Claude");
+    mocks.pageRuns = [view.updated];
+    view.switchPage("one");
+    expect(mocks.chatProvider).toHaveBeenLastCalledWith("claude_code");
+    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
+    await waitFor(() => expect(mocks.continue.mock.calls[0]?.slice(0, 3)).toEqual(["saved-run", "Resume on Claude", "other-model"]));
+    expect(mocks.handoff).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("blocks sending during handoff and keeps the previous provider and draft on failure", async () => {
+    const view = existingPageChat();
+    let rejectHandoff!: () => void;
+    mocks.handoff.mockImplementation(() => new Promise((resolve) => {
+      rejectHandoff = () => resolve({ success: false, error: "Provider unavailable" });
+    }));
+    typeInstruction("Keep this draft");
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    fireEvent.click(screen.getByRole("button", { name: "Handoff to Claude" }));
+    await waitFor(() => expect(mocks.handoff).toHaveBeenCalledOnce());
+    const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send page instruction" });
+    expect(send.disabled).toBe(true);
+    fireEvent.click(send);
+    expect(mocks.beforeSend).not.toHaveBeenCalled();
+    await act(async () => rejectHandoff());
+    expect(view.store.getState().atlas.byOwner['["local","account"]'].chats.one).toMatchObject({
+      draft: "Keep this draft", runId: "saved-run", spaceId: "work-space",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
+    await waitFor(() => expect(mocks.continue.mock.calls[0]?.slice(0, 3)).toEqual(["saved-run", "Keep this draft", "test-model"]));
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(["running", "queued"])("disables provider handoff while the Page chat is %s", (status) => {
+    existingPageChat(status);
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    const target = screen.getByRole<HTMLButtonElement>("button", { name: "Handoff to Claude" });
+    expect(target.disabled).toBe(true);
+    fireEvent.click(target);
+    expect(mocks.handoff).not.toHaveBeenCalled();
+  });
+
   it("restores a saved Page conversation after opening with fresh renderer state", async () => {
     mocks.pageRuns = [{ id: "saved-run", accountId: "account", providerId: "codex", spaceId: "work-space", mode: "work",
       title: "Saved page chat", configSnapshot: { atlasPageId: "one", conversationSettings: mocks.settings } }];
@@ -313,46 +488,89 @@ describe("Atlas floating page chat", () => {
     expect(mocks.continue).not.toHaveBeenCalled();
   });
 
-  it("uses the active Space's provider instead of a remembered page-specific Space", async () => {
+  it("restores and switches between both agents' Page chats from a Code-only Space", async () => {
+    mocks.spaces.push(
+      { ...mocks.spaces[0], id: "claude-work", name: "Claude", providerId: "claude_code" },
+      { ...mocks.spaces[0], id: "cursor", name: "Cursor", providerId: "cursor", mode: "developer" },
+    );
+    mocks.activeSpaceId = "cursor";
+    mocks.pageRuns = [
+      { id: "one-claude", accountId: "account", providerId: "claude_code", spaceId: "claude-work", mode: "work",
+        title: "Page outline", configSnapshot: { atlasPageId: "one", conversationSettings: mocks.settings } },
+      { id: "one-codex", accountId: "account", providerId: "codex", spaceId: "work-space", mode: "work",
+        title: "Page research", configSnapshot: { atlasPageId: "one", conversationSettings: mocks.settings } },
+    ];
+    const view = setup(true);
+    expect(mocks.listPageRuns).toHaveBeenCalledWith({ accountId: "account", mode: "work", atlasPageId: "one", limit: 100 });
+    expect(mocks.chatProvider).toHaveBeenLastCalledWith("claude_code");
+    fireEvent.click(await screen.findByRole("button", { name: "Page outline" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Page research" }));
+    expect(mocks.chatProvider).toHaveBeenLastCalledWith("codex");
+    mocks.activeSpaceId = "claude-work";
+    view.switchPage("one");
+    typeInstruction("Keep working");
+    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
+    await waitFor(() => expect(mocks.continue.mock.calls[0]?.[0]).toBe("one-codex"));
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.chatProvider).toHaveBeenLastCalledWith("codex");
+  });
+
+  it("leaves the Page available with chat disabled when only a Code-only agent exists", () => {
+    mocks.spaces = [{ ...mocks.spaces[0], id: "cursor", providerId: "cursor", mode: "developer" }];
+    setup(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send page instruction" }).disabled).toBe(true);
+    expect(screen.getByText("Enable Claude or Codex to chat about this page.")).toBeTruthy();
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("selects a provider inside the new Page model menu and carries the draft and uploads with it", async () => {
+    mocks.spaces.push(
+      { ...mocks.spaces[0], id: "claude-chat", name: "Claude", providerId: "claude_code", mode: "chat" },
+      { ...mocks.spaces[0], id: "cursor", name: "Cursor", providerId: "cursor", mode: "developer" },
+    );
+    mocks.activeSpaceId = "cursor";
+    const view = setup();
+    typeInstruction("Draft the introduction");
+    fireEvent.click(screen.getByRole("button", { name: "Upload file" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Documents" }));
+    const file = new File(["intro"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Upload files"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Model and effort" }));
+    expect(screen.queryByRole("button", { name: "Cursor" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Claude" }));
+    expect(screen.getByRole("button", { name: "Claude" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+    expect(screen.getByTestId("saved-space-mode").textContent).toBe("developer");
+    expect(mocks.chatMode).toHaveBeenLastCalledWith("work");
+    expect(view.store.getState().atlas.byOwner['["local","account"]'].chats.one).toMatchObject({
+      draft: "Draft the introduction", spaceId: "claude-chat", runId: null,
+    });
+    expect(mocks.execute).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Other Model/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
+    await waitFor(() => expect(mocks.execute).toHaveBeenCalledOnce());
+    expect(mocks.execute.mock.calls[0].slice(0, 4)).toEqual(["Draft the introduction", undefined, "claude_code", "other-model"]);
+    expect(mocks.execute.mock.calls[0][4][0].name).toBe("notes.txt");
+    expect(mocks.continue).not.toHaveBeenCalled();
+  });
+
+  it("preserves an explicitly opened Page conversation and its draft across global Space changes", async () => {
     mocks.spaces.push({ ...mocks.spaces[0], id: "claude-work", name: "Claude Work", providerId: "claude_code" });
     mocks.runId = "old-claude-run";
     mocks.runProviderId = "claude_code";
     mocks.runSpaceId = "claude-work";
-    const { store } = setup(true);
-    act(() => store.dispatch(updateAtlasPageChat({ ownerKey: '["local","account"]', id: "one",
-      patch: { spaceId: "claude-work", runId: "old-claude-run" } })));
-    expect(mocks.chatProvider).toHaveBeenLastCalledWith("codex");
-    expect(screen.queryByText("Page conversation")).toBeNull();
-    typeInstruction("Keep this instruction");
-    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
-    await waitFor(() => expect(mocks.execute).toHaveBeenCalledOnce());
-    expect(mocks.execute.mock.calls[0][2]).toBe("codex");
-    expect(mocks.continue).not.toHaveBeenCalled();
-    expect(store.getState().atlas.byOwner['["local","account"]'].chats.one.spaceId).toBe("work-space");
-    expect(screen.queryByText("Claude Work")).toBeNull();
-  });
-
-  it("follows active Space changes without continuing the previous provider's run or losing the draft", async () => {
-    mocks.spaces.push({ ...mocks.spaces[0], id: "claude-work", name: "Claude Work", providerId: "claude_code" });
     const view = setup(true);
-    typeInstruction("Start in Codex");
-    fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
-    await screen.findByText("Page conversation");
+    act(() => view.store.dispatch(updateAtlasPageChat({ ownerKey: '["local","account"]', id: "one",
+      patch: { spaceId: "claude-work", runId: "old-claude-run" } })));
     typeInstruction("Keep this instruction");
-    mocks.activeSpaceId = "claude-work";
+    mocks.activeSpaceId = "work-space";
     view.switchPage("one");
     expect(mocks.chatProvider).toHaveBeenLastCalledWith("claude_code");
-    expect(screen.queryByText("Page conversation")).toBeNull();
     expect(screen.getByRole("textbox", { name: "Page instruction" }).textContent).toBe("Keep this instruction");
     fireEvent.click(screen.getByRole("button", { name: "Send page instruction" }));
-    await waitFor(() => expect(mocks.execute).toHaveBeenCalledTimes(2));
-    expect(mocks.execute.mock.calls[1][2]).toBe("claude_code");
-    expect(mocks.continue).not.toHaveBeenCalled();
-    expect(mocks.abort).not.toHaveBeenCalled();
-    const store = view.store;
-    expect(store.getState().atlas.byOwner['["local","account"]'].chats.one).toMatchObject({
-      runId: "page-run", spaceId: "claude-work", mode: "details",
-    });
+    await waitFor(() => expect(mocks.continue.mock.calls[0]?.[0]).toBe("old-claude-run"));
+    expect(mocks.execute).not.toHaveBeenCalled();
   });
 
   it("keeps the draft and does not start a run when the page cannot be saved", async () => {
@@ -418,4 +636,11 @@ describe("Atlas floating page chat", () => {
     cleanup();
     expect(view.store.getState().workspace.composerContextKey).toBe("another-workspace");
   });
+});
+
+it("keeps the workspace composer active while a companion page changes", () => {
+  const view = setup(false, true);
+  expect(view.store.getState().workspace.composerContextKey).toBe("primary");
+  view.switchPage("two");
+  expect(view.store.getState().workspace.composerContextKey).toBe("primary");
 });

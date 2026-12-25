@@ -9,7 +9,7 @@ import { toolsService } from "../../modules/tools";
 let db: DatabaseInstance;
 let cleanup: () => void;
 vi.mock("../../db/client", () => ({ getDb: () => db }));
-const CONFIG = { accountId: "default", providerId: "copilot_cli", runId: "writeback-run" };
+const CONFIG = { accountId: "default", providerId: "claude_code", runId: "writeback-run" };
 beforeEach(() => {
   ({ db, cleanup } = createTestDb());
   createAccount(db, { id: CONFIG.accountId });

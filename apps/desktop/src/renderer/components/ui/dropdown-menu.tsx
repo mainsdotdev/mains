@@ -40,6 +40,8 @@ type MenuSideAnchor = Pick<DOMRect, "top" | "right" | "left">;
 type MenuPoint = {
   x: number;
   y: number;
+  /** Anchor the menu's right edge at x. */
+  alignRight?: boolean;
   /** Top edge of the trigger, used when the menu needs to open upward. */
   anchorTop?: number;
 };
@@ -86,10 +88,11 @@ function placeDropdown(
   const opensUpward = openUpward || (size.placementHeight > spaceBelow && spaceAbove > spaceBelow);
   const desiredTop = opensUpward ? upwardAnchor - size.height : position.y;
   const verticalOrigin = opensUpward ? "bottom" : "top";
-  const horizontalOrigin = origin === "right" || position.x > viewport.width / 2 ? "right" : "left";
+  const horizontalOrigin = position.alignRight || origin === "right" || position.x > viewport.width / 2 ? "right" : "left";
+  const desiredLeft = position.alignRight ? position.x - size.width : position.x;
 
   return {
-    left: clampToViewport(position.x, size.width, viewport.width),
+    left: clampToViewport(desiredLeft, size.width, viewport.width),
     top: clampToViewport(desiredTop, size.height, viewport.height),
     transformOrigin: origin === "auto" || origin === "right"
       ? `${verticalOrigin} ${horizontalOrigin}`
@@ -108,7 +111,7 @@ function getEnabledMenuItems(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
-function moveMenuFocus(
+export function moveMenuFocus(
   event: KeyboardEvent<HTMLElement>,
   container: HTMLElement | null,
 ): boolean {
@@ -162,6 +165,8 @@ interface DropdownMenuBaseProps {
   /** Side anchors prefer the right edge and stay beside the trigger as space allows. */
   position: MenuPoint | { sideAnchor: MenuSideAnchor };
   onClose: () => void;
+  /** Supplying the trigger allows outside presses to be captured before a canvas consumes them. */
+  triggerRef?: React.RefObject<HTMLElement | null>;
   // Optional like its siblings (DropdownMenuSub, DropdownMenuItem): a menu
   // whose every row is conditional can legitimately render none of them.
   children?: ReactNode;
@@ -194,6 +199,7 @@ export function DropdownMenu({
   isOpen,
   position,
   onClose,
+  triggerRef,
   children,
   minWidth = 144,
   className = "",
@@ -313,7 +319,7 @@ export function DropdownMenu({
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (menuRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
       if (target instanceof Element) {
         const dropdownPortal = target.closest<HTMLElement>(
           '[data-dropdown-portal="true"]',
@@ -337,13 +343,14 @@ export function DropdownMenu({
       onClose();
     };
 
-    document.addEventListener("mousedown", handleClickOutside);
+    const capture = !!triggerRef;
+    document.addEventListener("mousedown", handleClickOutside, capture);
     document.addEventListener("keydown", handleDocumentKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("mousedown", handleClickOutside, capture);
       document.removeEventListener("keydown", handleDocumentKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, triggerRef]);
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Home/End move the caret in a menu's search input. Arrow keys still move
@@ -696,7 +703,9 @@ export function DropdownMenuItem({
           className={cn("size-4", selected ? "opacity-100" : "opacity-0")}
         />
       )}
-      {selected !== undefined && indicator === "checkbox" && <CheckboxMark checked={selected} />}
+      {selected !== undefined && indicator === "checkbox" && (
+        <CheckboxMark checked={selected} className={selected ? undefined : "border border-primary-300 dark:border-primary-600"} />
+      )}
       {children}
     </Button>
   );

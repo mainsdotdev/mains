@@ -3,13 +3,16 @@ export type AtlasPageAction =
   | { type: "export"; format: "markdown" | "json" }
   | { type: "move"; collectionId: string | null };
 
-export interface AtlasPageRequest {
+interface ExistingPageRequest {
   ownerKey: string;
   id: string;
+  title?: string;
   action?: AtlasPageAction;
 }
 
-export interface AtlasPendingPageAction extends AtlasPageRequest {
+export type AtlasPageRequest = ExistingPageRequest | { ownerKey: string; create: true };
+
+export interface AtlasPendingPageAction extends ExistingPageRequest {
   token: string;
   action: AtlasPageAction;
 }

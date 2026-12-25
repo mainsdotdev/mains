@@ -1,0 +1,520 @@
+.playbook-board {
+  container: playbook / size;
+  --playbook-dots: color-mix(in srgb, var(--color-primary-500) 32%, transparent);
+  --playbook-edge: var(--color-primary-400);
+  --playbook-surface: var(--color-primary);
+}
+.dark .playbook-board {
+  --playbook-edge: var(--color-primary-500);
+  --playbook-surface: color-mix(in srgb, var(--color-primary-800) 60%, var(--color-primary-900));
+}
+.playbook-top-controls,
+.playbook-dock,
+.playbook-history-panel {
+  position: absolute;
+  z-index: var(--z-base);
+}
+.playbook-tools,
+.playbook-history-panel,
+.playbook-notice {
+  border-radius: 1.125rem;
+  background: var(--playbook-surface);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-primary-950) 6%, transparent);
+}
+.playbook-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  pointer-events: auto;
+}
+.playbook-run-controls,
+.playbook-view-controls > .playbook-tools {
+  padding: 4px;
+  border-radius: 14px;
+}
+.playbook-top-controls {
+  inset: 1rem 1rem auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+.playbook-run-controls {
+  flex-shrink: 0;
+  margin-left: auto;
+  gap: 4px;
+}
+.playbook-dock {
+  /* Keep the view controls beyond the fixed avatar when the rail overlays the canvas. */
+  --playbook-view-offset: calc(var(--nav-rail-size) - var(--nav-rail-width));
+  inset: auto 1rem 1rem;
+  display: grid;
+  /* Reserve room for Undo and Redo so the editing tools stay put on the first edit. */
+  grid-template-columns: minmax(calc(17rem + var(--playbook-view-offset)), 1fr) max-content 1fr;
+  justify-items: start;
+  align-items: end;
+  gap: 0.75rem;
+  pointer-events: none;
+}
+.playbook-view-controls {
+  display: flex;
+  gap: 0.5rem;
+  margin-inline-start: var(--playbook-view-offset);
+}
+.playbook-edit-stack {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.playbook-edit-tools {
+  gap: 4px;
+  padding-inline: 8px;
+  border-radius: 15px;
+  overflow: clip;
+  box-shadow:
+    0 2px 5px color-mix(in srgb, var(--color-primary-950) 8%, transparent),
+    0 5px 20px color-mix(in srgb, var(--color-primary-950) 9%, transparent);
+}
+/* Compensate for the different amounts of whitespace in the step icons. */
+.playbook-edit-tools :is([data-step="mate"], [data-step="parallel"]) > svg {
+  scale: 1.1;
+}
+.playbook-edit-tools :is([data-step="condition"], [data-step="output"]) > svg {
+  scale: 1.05;
+}
+/* Give the arrows more height without stretching the circle. */
+.playbook-edit-tools [data-step="condition"] circle {
+  cy: 18px;
+}
+.playbook-edit-tools [data-step="condition"] path {
+  transform-origin: 50% 5px;
+  transform: translateY(-2px) scaleY(1.3);
+}
+.playbook-tool-divider {
+  align-self: stretch;
+  margin: 4px 6px;
+  width: 1px;
+  background: color-mix(in srgb, var(--color-primary-500) 23%, transparent);
+}
+.playbook-edit-tools .playbook-art-tool {
+  position: relative;
+  width: 3rem;
+}
+.playbook-art-tool svg {
+  position: absolute;
+  top: 8px;
+  width: 87.5%;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px color-mix(in srgb, var(--color-primary-950) 19%, transparent));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .playbook-art-tool svg {
+    transition: transform 180ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  .playbook-art-tool:enabled:is(:hover, :focus-visible) svg {
+    transform: translateY(-6px);
+  }
+  .playbook-art-tool:enabled:active svg {
+    transform: translateY(-3px);
+  }
+}
+.playbook-art-tool[aria-pressed="true"] {
+  background-color: transparent;
+}
+.playbook-art-tool[aria-pressed="true"]:enabled svg {
+  transform: translateY(-8px);
+}
+.playbook-drawing-tools {
+  width: min(29rem, 100cqw - 1.5rem);
+  border-radius: 14px;
+  padding: 5px 7px;
+}
+.playbook-drawing-tools button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 0;
+  height: 32px;
+  border-radius: 8px;
+  overflow: clip;
+}
+.playbook-drawing-tools button:hover {
+  background: color-mix(in srgb, var(--color-primary-500) 12%, transparent);
+}
+.playbook-drawing-tools button:not(.playbook-ink-color)[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  color: var(--color-accent);
+}
+.playbook-brush svg {
+  width: 38px;
+  max-width: 115%;
+  margin-top: 3px;
+}
+.playbook-ink-color[aria-pressed="true"] .playbook-swatch {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.playbook-history-panel {
+  --history-height: clamp(26rem, 48cqw, 36rem);
+  inset-block: 0;
+  margin-block: auto;
+  right: 1rem;
+  width: clamp(22rem, 44cqw, 33rem);
+  height: fit-content;
+  max-height: min(var(--history-height), 100% - 10rem);
+}
+.playbook-notice {
+  order: -1;
+  pointer-events: auto;
+  max-width: min(24rem, 100%);
+  max-height: 30cqh;
+  overflow: auto;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.875rem;
+}
+/* On narrower screens, place the run history above the canvas controls. */
+@container playbook (width < 40rem) or ((width < 50rem) and (height >= 30rem)) {
+  .playbook-history-panel {
+    inset: auto 0.75rem 5rem;
+    margin-block: 0;
+    width: auto;
+    max-height: min(55%, 100% - 9.5rem);
+  }
+  .playbook-top-controls {
+    inset: 0.75rem 0.75rem auto;
+    flex-direction: column;
+  }
+  .playbook-notice {
+    order: 0;
+  }
+}
+@container playbook (width < 66.5rem) {
+  .playbook-dock {
+    inset-inline: 0.75rem;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+  .playbook-edit-stack {
+    justify-self: center;
+  }
+}
+@container playbook (width < 46.5rem) {
+  .playbook-edit-tools {
+    padding-inline: 6px;
+    gap: 0;
+  }
+  .playbook-tool-divider {
+    margin-inline: 4px;
+  }
+  .playbook-edit-tools button {
+    width: 2rem;
+  }
+  .playbook-edit-tools .playbook-art-tool {
+    width: 2.25rem;
+  }
+  .playbook-art-tool svg {
+    top: 12px;
+  }
+}
+/* Keep a single row. All steps remain available from the + menu. */
+@container playbook (width < 35rem) {
+  .playbook-drawing-tools {
+    gap: 0;
+    padding-inline: 5px;
+  }
+  .playbook-drawing-tools .playbook-swatch {
+    width: min(16px, 4cqw);
+    height: min(16px, 4cqw);
+  }
+  .playbook-edit-tools :is([data-step="condition"], [data-step="parallel"], [data-step="approval"]) {
+    display: none;
+  }
+}
+@container playbook (width < 29rem) {
+  .playbook-edit-tools :is([data-step="entry"], [data-step="output"]) {
+    display: none;
+  }
+}
+@container playbook (width < 25rem) {
+  .playbook-edit-tools :is([data-step="image"], [data-step="document"]) {
+    display: none;
+  }
+}
+.playbook-board .react-flow {
+  --xy-resize-background-color: var(--color-accent);
+  --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --xy-selection-border: 1px solid var(--color-accent);
+  --xy-edge-stroke: var(--playbook-edge);
+  --xy-edge-stroke-width: 1.8;
+  --xy-connectionline-stroke: var(--color-accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-attribution-background-color: transparent;
+}
+.playbook-link-used {
+  --xy-edge-stroke: var(--color-success);
+}
+.playbook-link {
+  --disconnect-color: color-mix(in srgb, var(--color-warning) 55%, var(--viz-cat-2));
+}
+.playbook-link .react-flow__edge-interaction {
+  vector-effect: non-scaling-stroke;
+}
+.playbook-link:not(:hover, :focus-within) .react-flow__edge-path {
+  clip-path: none;
+}
+.playbook-link:is(:hover, :focus-within) .react-flow__edge-path {
+  stroke: var(--disconnect-color);
+  marker-end: none;
+}
+.playbook-disconnect {
+  color: var(--disconnect-color);
+  opacity: 0;
+  pointer-events: none;
+}
+.playbook-link:is(:hover, :focus-within) .playbook-disconnect {
+  opacity: 1;
+  pointer-events: all;
+}
+.playbook-board .playbook-disconnect svg {
+  position: static;
+}
+.playbook-board .react-flow__attribution {
+  color: var(--color-primary-500);
+}
+.playbook-board[data-pan="true"] .react-flow__node {
+  cursor: grab;
+}
+/* Keep each selected item reachable for Shift-click and context menus after a box drag. */
+.playbook-board .react-flow__nodesselection-rect {
+  pointer-events: none;
+  border: 0;
+  background: transparent;
+}
+.playbook-board .playbook-group-member:not(.selected) .playbook-step-body > .nodrag,
+.playbook-board[data-multiple="true"] .react-flow__node.selected .playbook-step-body > .nodrag {
+  pointer-events: none;
+}
+.playbook-board[data-multiple="true"] .react-flow__node-annotation.selected,
+.playbook-board .react-flow__node-annotation.selected:not(.draggable) {
+  outline: 1.5px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.playbook-board[data-history="false"][data-multiple="false"]:not([inert]) .react-flow__node.selected .playbook-step {
+  view-transition-name: playbook-step;
+}
+.playbook-board[inert] .react-flow__node.selected .playbook-step {
+  visibility: hidden;
+}
+.playbook-step :is(input, textarea) {
+  user-select: text;
+  cursor: text;
+}
+.playbook-added .playbook-step-body {
+  outline-offset: 3px;
+  animation: playbook-added 1.1s ease-out;
+}
+@keyframes playbook-added {
+  0%, 40% { outline: 2px solid var(--color-accent); }
+  100% { outline: 2px solid transparent; }
+}
+.playbook-board .react-flow__node:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+  border-radius: 1rem;
+}
+.playbook-step .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--color-primary);
+  background: var(--playbook-edge);
+}
+.dark .playbook-step .react-flow__handle {
+  border-color: var(--color-primary-900);
+}
+.playbook-step .react-flow__handle:is(:hover, .valid, .connectingfrom) {
+  background: var(--color-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+/* Canvas annotations are independent of the workflow cards and their ports. */
+.playbook-drawing-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  touch-action: none;
+  cursor: crosshair;
+}
+.playbook-drawing-layer[data-tool="eraser"] {
+  cursor: cell;
+}
+.playbook-ink {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: var(--ink);
+}
+.playbook-ink[data-brush="highlighter"] {
+  opacity: 0.4;
+}
+.playbook-ink [data-drawing-id] {
+  pointer-events: all;
+}
+.playbook-board .react-flow__node-drawing.selected {
+  outline: 1.5px solid var(--color-accent);
+  border-radius: 6px;
+}
+.playbook-board[data-placing="drawing"] .react-flow__viewport-portal {
+  z-index: 2;
+}
+.playbook-ink-preview {
+  position: absolute;
+  inset: 0;
+}
+.playbook-board[data-placing="text"] .react-flow__pane {
+  cursor: text;
+}
+.playbook-board[data-placing="sticky"] .react-flow__pane {
+  cursor: crosshair;
+}
+.playbook-annotation-preview {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.55;
+  visibility: hidden;
+}
+.playbook-annotation-preview .playbook-annotation {
+  transform-origin: top left;
+}
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink) {
+  --ink: var(--color-primary-900);
+  --paper: var(--color-primary);
+}
+.dark :is(.playbook-annotation, .playbook-swatch, .playbook-ink) {
+  --ink: var(--color-primary-100);
+}
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="yellow"] { --pigment: var(--viz-cat-4); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="orange"] { --pigment: var(--viz-cat-2); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="pink"] { --pigment: var(--viz-cat-5); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="blue"] { --pigment: var(--viz-cat-1); }
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink, .playbook-group-frame)[data-color="green"] { --pigment: var(--viz-cat-3); }
+:is(.playbook-swatch, .playbook-group-frame)[data-color="purple"] {
+  --pigment: color-mix(in oklch, var(--viz-cat-1), var(--viz-cat-5));
+}
+.playbook-group-frame {
+  --group-color: var(--pigment, var(--color-primary-500));
+  border-color: color-mix(in srgb, var(--group-color) 35%, transparent);
+  background: color-mix(in srgb, var(--group-color) 5%, transparent);
+}
+.playbook-group-frame[data-active="true"] {
+  --group-color: var(--pigment, var(--color-accent));
+  border-color: color-mix(in srgb, var(--group-color) 70%, transparent);
+}
+:is(.playbook-annotation, .playbook-swatch, .playbook-ink):not([data-color="default"]) {
+  --ink: color-mix(in srgb, var(--pigment) 72%, var(--color-primary-950));
+  --paper: color-mix(in srgb, var(--pigment) 39%, var(--color-primary));
+}
+.dark :is(.playbook-annotation, .playbook-swatch, .playbook-ink):not([data-color="default"]) {
+  --ink: color-mix(in srgb, var(--pigment) 65%, var(--color-primary));
+}
+.playbook-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary-500) 40%, transparent);
+}
+.playbook-swatch[data-kind="sticky"] {
+  background: var(--paper);
+}
+.playbook-swatch[data-kind="group"] {
+  background: var(--pigment, var(--color-primary-500));
+}
+.playbook-annotation {
+  width: 100%;
+  height: 100%;
+  color: var(--ink);
+  font-size: 20px;
+  line-height: 1.35;
+  padding: 8px;
+  text-align: left;
+}
+.playbook-annotation[data-kind="sticky"] {
+  color: var(--color-primary-900);
+  background: var(--paper);
+  padding: 20px;
+  border-radius: 2px;
+  box-shadow: 0 2px 3px color-mix(in srgb, var(--color-primary-950) 10%, transparent),
+    0 5px 14px color-mix(in srgb, var(--color-primary-950) 12%, transparent);
+}
+.playbook-annotation[data-size="small"] { font-size: 15px; }
+.playbook-annotation[data-size="large"] { font-size: 28px; }
+.playbook-annotation[data-size="title"] { font-size: 40px; }
+.playbook-annotation[data-bold="true"] { font-weight: 700; }
+.playbook-annotation[data-strike="true"] :is(div, textarea) { text-decoration: line-through; }
+.playbook-annotation textarea {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: none;
+  cursor: text;
+  user-select: text;
+  overflow-wrap: anywhere;
+  transition: none;
+}
+.playbook-annotation textarea::placeholder {
+  color: currentColor;
+  opacity: 0.5;
+}
+.playbook-board .react-flow__node-annotation .react-flow__resize-control {
+  z-index: 1;
+}
+.playbook-board .react-flow__node-annotation .react-flow__resize-control.line {
+  background: var(--color-accent);
+}
+.playbook-board .react-flow__node-annotation .react-flow__resize-control.handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 2px solid var(--color-accent);
+  background: var(--color-primary);
+}
+.playbook-board .react-flow__node-annotation:focus-visible {
+  border-radius: 1px;
+}
+.playbook-annotation-tools {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--color-primary-800);
+  color: var(--color-primary);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--color-primary-950) 20%, transparent);
+}
+.playbook-annotation-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 32px;
+  height: 32px;
+  padding-inline: 6px;
+  border-radius: 7px;
+}
+.playbook-annotation-tools button:hover,
+.playbook-annotation-tools button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.playbook-annotation-tools button[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-accent-foreground);
+}

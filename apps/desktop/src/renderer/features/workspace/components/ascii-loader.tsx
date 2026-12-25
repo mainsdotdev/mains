@@ -66,20 +66,22 @@ export function AsciiLoader({
   className,
   thinkingText,
   activeTool,
+  sleeping = false,
 }: {
   className?: string;
   variant?: ProviderVariant;
   thinkingText?: string;
   activeTool?: RunEvent;
+  sleeping?: boolean;
 }) {
   const toolVisible = useIsToolVisible(activeTool?.id);
   const thought = thinkingText && plainActivityText(thinkingText);
-  if (toolVisible && !thought) return null;
+  if (!sleeping && toolVisible && !thought) return null;
   return (
-    <div className={`flex min-w-0 items-center gap-2 ${className || ""}`}>
-      {!thought && activeTool ? <ToolActivity event={activeTool} /> : (
-        <Text as="span" size="sm" tone="inherit" className="shine-text truncate max-w-120">
-          {thought || "Thinking"}
+    <div role={sleeping ? "status" : undefined} className={`flex min-w-0 items-center gap-2 ${className || ""}`}>
+      {!sleeping && !thought && activeTool ? <ToolActivity event={activeTool} /> : (
+        <Text as="span" size="sm" tone="inherit" className={sleeping ? "truncate max-w-120" : "shine-text truncate max-w-120"}>
+          {sleeping ? "Sleeping" : thought || "Thinking"}
         </Text>
       )}
     </div>

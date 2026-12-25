@@ -6,6 +6,24 @@ import { rememberTranscriptPosition, type TranscriptViewState } from "../lib/tra
 
 interface Anchor { id: string; top: number; revision: symbol }
 
+function captureAnchor(element: HTMLDivElement, revision: symbol): Anchor | null {
+  const top = element.getBoundingClientRect().top;
+  const rows = element.querySelectorAll<HTMLElement>("[data-history-id]");
+  // TranscriptList stacks non-overlapping rows in DOM order. Check the first
+  // row for paging at the top, then bisect using the measured bottom edges.
+  let first = 0, end = rows.length, rowTop = 0;
+  for (let index = 0; first < end; index = Math.floor((first + end) / 2)) {
+    const rect = rows[index].getBoundingClientRect();
+    if (rect.bottom <= top) first = index + 1;
+    else {
+      end = index;
+      rowTop = rect.top;
+    }
+  }
+  const row = rows[first];
+  return row ? { id: row.dataset.historyId!, top: rowTop - top, revision } : null;
+}
+
 export function useTranscriptScroll(
   runId: string,
   events: RunEvent[], visible: boolean, history?: TranscriptHistory, view?: TranscriptViewState | null,
@@ -32,14 +50,9 @@ export function useTranscriptScroll(
 
   const page = useCallback(async (direction: "older" | "newer" | "latest" | "refresh") => {
     const element = container.current;
-    if (!element || !history || history.loading || scope.current !== runId) return;
+    if (!element || !history || history.loading || paging.loading || scope.current !== runId) return;
     const toLatest = direction === "latest" || (direction === "refresh" && !history.latestRevision);
-    const top = element.getBoundingClientRect().top;
-    const row = Array.from(element.querySelectorAll<HTMLElement>("[data-history-id]"))
-      .find((candidate) => candidate.getBoundingClientRect().bottom > top);
-    const lease = paging.begin(!toLatest && row
-      ? { id: row.dataset.historyId!, top: row.getBoundingClientRect().top - top, revision: eventRevision }
-      : null, toLatest);
+    const lease = paging.begin(toLatest ? null : captureAnchor(element, eventRevision), toLatest);
     if (!lease) return;
     history.setFollowing(toLatest);
     try {
@@ -51,6 +64,24 @@ export function useTranscriptScroll(
       lease.finish();
     }
   }, [container, eventRevision, history, paging, runId]);
+
+  const pinToTail = useCallback((source: "content" | "viewport") => {
+    const element = container.current;
+    if (scope.current !== runId || !intent.pinned || !element) return;
+    const height = element.scrollHeight;
+    // Streaming revisions and the list observer can report the same layout.
+    // A viewport resize still needs an immediate pin before paint.
+    if (source === "content") {
+      const top = element.scrollTop;
+      // scrollTop can be fractional at non-integer zoom levels.
+      if (Math.abs(height - element.clientHeight - top) < 1) {
+        offset.current = top;
+        return;
+      }
+    }
+    element.scrollTop = height;
+    offset.current = element.scrollTop;
+  }, [intent, runId]);
 
   useLayoutEffect(() => {
     const element = container.current;
@@ -73,54 +104,48 @@ export function useTranscriptScroll(
     if (history?.error) paging.clearAnchor();
     const saved = paging.anchor;
     if (saved && saved.revision !== eventRevision) {
-      const row = Array.from(element.querySelectorAll<HTMLElement>("[data-history-id]"))
-        .find((candidate) => candidate.dataset.historyId === saved.id);
-      if (row) element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - saved.top;
+      for (const row of element.querySelectorAll<HTMLElement>("[data-history-id]")) {
+        if (row.dataset.historyId !== saved.id) continue;
+        element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - saved.top;
+        break;
+      }
       paging.clearAnchor();
       offset.current = element.scrollTop;
-    } else if (!saved && intent.pinned) {
-      element.scrollTop = element.scrollHeight;
-      offset.current = element.scrollTop;
+    } else if (!saved) {
+      pinToTail("content");
     }
-  }, [container, runId, eventRevision, visible, history?.error, history?.latestRevision, history?.historical, history?.following, view, intent, paging]);
-
-  const pinToTail = useCallback(() => {
-    const element = container.current;
-    if (scope.current !== runId || !intent.pinned || !element) return;
-    element.scrollTop = element.scrollHeight;
-    offset.current = element.scrollTop;
-  }, [intent, runId]);
+  }, [container, runId, eventRevision, visible, history?.error, history?.latestRevision, history?.historical, history?.following, view, intent, paging, pinToTail]);
 
   // The terminal changes the viewport height even when every row stays the
   // same size. Keep the tail in view before the resized viewport is painted.
   useLayoutEffect(() => {
     const element = container.current;
     if (!visible || !element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(pinToTail);
+    const observer = new ResizeObserver(() => pinToTail("viewport"));
     observer.observe(element);
     return () => observer.disconnect();
   }, [pinToTail, visible]);
 
   const onResize = useCallback(() => {
-    if (scope.current !== runId) return;
-    if (resizeFrame.current !== null) cancelAnimationFrame(resizeFrame.current);
+    if (scope.current !== runId || resizeFrame.current !== null) return;
     resizeFrame.current = requestAnimationFrame(() => {
       resizeFrame.current = null;
-      pinToTail();
+      pinToTail("content");
     });
   }, [pinToTail, runId]);
 
   const onScroll = useCallback(() => {
     const element = container.current;
     if (!element || paging.loading || landed.current !== runId || scope.current !== runId) return;
-    const movement = offset.current === null ? 0 : element.scrollTop - offset.current;
-    offset.current = element.scrollTop;
+    const top = element.scrollTop;
+    const movement = offset.current === null ? 0 : top - offset.current;
+    offset.current = top;
     if (Math.abs(movement) < 1) return;
-    const atEnd = element.scrollHeight - element.clientHeight - element.scrollTop < PIN_DISTANCE;
+    const atEnd = element.scrollHeight - element.clientHeight - top < PIN_DISTANCE;
     if (atEnd && !history?.hasNewer) intent.follow(); else intent.pause();
-    if (view) rememberTranscriptPosition(view, { scrollOffset: element.scrollTop, followTail: intent.pinned });
+    if (view) rememberTranscriptPosition(view, { scrollOffset: top, followTail: intent.pinned });
     history?.setFollowing(intent.pinned);
-    if (movement < 0 && element.scrollTop < 200 && !atEnd && history?.hasOlder) void page("older");
+    if (movement < 0 && top < 200 && !atEnd && history?.hasOlder) void page("older");
     else if (movement > 0 && atEnd && history?.hasNewer) void page("newer");
   }, [container, runId, history, page, view, intent, paging]);
   return { container, onScroll, page, onResize };

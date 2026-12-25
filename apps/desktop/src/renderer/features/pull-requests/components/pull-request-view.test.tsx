@@ -9,6 +9,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 import type { AssistantPullRequestReview } from "@mains/contracts/assistants";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { useGetPrDiffQuery, type PrRefInput } from "@/lib/redux/api/pullRequestsApi";
+import * as platform from "@/lib/platform";
 import { getTransport, resetTransport, setTransport, type Transport, type TransportStatus } from "@/lib/transport";
 import { toastStore } from "@/components/ui";
 import { PullRequestView } from "./pull-request-view";
@@ -69,7 +70,7 @@ afterEach(() => {
   cleanup();
   document.documentElement.style.removeProperty("font-size");
   for (const state of stores.splice(0)) state.dispatch(baseApi.util.resetApiState());
-  resetTransport(); toastStore.dismissAll(); vi.unstubAllGlobals(); vi.clearAllMocks();
+  resetTransport(); toastStore.dismissAll(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks();
 });
 
 describe("shared pull request view", () => {
@@ -469,6 +470,24 @@ describe("shared pull request view", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.pullRequests.merge,
       [{ provider: "github", owner: "acme", repo: "widget", number: 176, method: "squash" }]));
     await waitFor(() => expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.pullRequests.getDetail).length).toBeGreaterThan(1));
+  });
+  it("uses the native menu to choose a method without merging the pull request", async () => {
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 2 });
+    vi.stubGlobal("api", { ...window.api, app: { ...window.api.app, showDropdown } });
+    harness();
+    await screen.findByRole("heading", { name: prFixture.title });
+    fireEvent.click(screen.getByRole("button", { name: "Choose merge method" }));
+    const mergeButton = await screen.findByRole("button", { name: "Rebase and merge" });
+    expect(showDropdown.mock.calls[0][0].items).toMatchObject([
+      { label: "Merge", selected: true }, { label: "Squash and merge", selected: false },
+      { label: "Rebase and merge", selected: false },
+    ]);
+    expect(invoke).not.toHaveBeenCalledWith(CHANNELS.pullRequests.merge, expect.anything());
+    fireEvent.click(mergeButton);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(CHANNELS.pullRequests.merge,
+      [{ provider: "github", owner: "acme", repo: "widget", number: 176, method: "rebase" }]));
   });
   it("refreshes the diff as well as the summary after an external push", async () => {
     harness();

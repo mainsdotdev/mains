@@ -14,8 +14,8 @@ it("adds the final Antigravity defaults in the v4-to-v5 upgrade", async () => {
 
     await runSeeds(db);
 
-    expect(CURRENT_SEED_VERSION).toBe(5);
-    expect(db.select().from(appSettings).get()).toMatchObject({ seedVersion: 5 });
+    expect(CURRENT_SEED_VERSION).toBeGreaterThanOrEqual(5);
+    expect(db.select().from(appSettings).get()).toMatchObject({ seedVersion: CURRENT_SEED_VERSION });
     expect(db.select().from(providers).where(eq(providers.id, "antigravity")).get())
       .toMatchObject({ displayName: "Antigravity", config: JSON.stringify({ mode: "auto" }) });
     expect(db.select().from(spaces).where(eq(spaces.id, "antigravity")).get())

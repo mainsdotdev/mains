@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from "react";
 
 /** UI-only state. Never retain events, output strings, DOM nodes or React trees. */
 export interface TranscriptViewState {
@@ -32,12 +32,14 @@ export function rememberTranscriptPosition(view: TranscriptViewState, update: Pa
 
 const Context = createContext<{ view: TranscriptViewState; scope: string } | null>(null);
 export function TranscriptViewProvider({ view, children }: { view: TranscriptViewState | null; children: ReactNode }) {
-  return <Context.Provider value={view ? { view, scope: "" } : null}>{children}</Context.Provider>;
+  const value = useMemo(() => view ? { view, scope: "" } : null, [view]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export function TranscriptItemScope({ id, children }: { id: string; children: ReactNode }) {
-  const parent = useContext(Context);
-  return <Context.Provider value={parent ? { view: parent.view, scope: id } : null}>{children}</Context.Provider>;
+  const view = useContext(Context)?.view;
+  const value = useMemo(() => view ? { view, scope: id } : null, [view, id]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 /** Retain small interaction values across transcript tab switches. */

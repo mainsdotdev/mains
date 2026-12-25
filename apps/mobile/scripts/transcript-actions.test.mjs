@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { transcriptActionState } from "../src/lib/transcript-actions.ts";
+import { codexForkTargets, transcriptActionState } from "../src/lib/transcript-actions.ts";
+
+test("fork targets select each completed reply, including inherited history, and ignore unverified turns", () => {
+  const item = (key, turnId) => ({ key, kind: "response", turnId, forkableReply: true });
+  const targets = codexForkTargets([
+    { ...item("inherited"), forkTurnId: "original" }, item("progress", 1), item("first", 1),
+    item("second", 2), item("unverified", 3), item("active", 4),
+  ], [1, 2, 3, 4].map((id) => ({ id, status: id === 4 ? "active" : "completed",
+    metadata: id === 3 ? {} : { providerTurnId: `turn-${id}` } })));
+  assert.deepEqual([...targets], [["inherited", "original"], ["first", "turn-1"], ["second", "turn-2"]]);
+});
 
 const settledTurn = [
   { kind: "prompt", key: "prompt-1" },

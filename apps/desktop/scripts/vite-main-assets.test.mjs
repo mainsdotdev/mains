@@ -26,16 +26,16 @@ async function verifyRuntimeAssets(command) {
     write(path.join(migrations, '0000_initial.sql'), 'SELECT 1;');
     write(path.join(migrations, 'meta/_journal.json'), '{"entries":[]}');
     write(path.join(fixture, 'packages/backend/assets/atlas-covers/aurora.png'), 'png');
-    write(path.join(fixture, 'packages/backend/assets/home-card-style/editor.png'), 'png');
+    write(path.join(fixture, 'packages/backend/assets/home-card-style/mains.png'), 'png');
 
     // Small packages exercise the actual copy hooks without copying installed
     // SDK binaries or touching the development app's build or database.
     for (const name of [
       '@blocknote/server-util', 'y-prosemirror', 'converter-dependency', 'electron-squirrel-startup',
       'better-sqlite3', 'node-addon-api', 'node-pty', 'vscode-jsonrpc', 'zod', 'ws',
-      '@anthropic-ai/claude-agent-sdk', '@github/copilot-sdk', '@github/copilot', '@vscode/ripgrep',
-      '@anthropic-ai/claude-agent-sdk-win32-x64', '@github/copilot-sdk-win32-x64',
-      '@github/copilot-win32-x64', '@vscode/ripgrep-win32-x64',
+      '@anthropic-ai/claude-agent-sdk', '@vscode/ripgrep',
+      '@anthropic-ai/claude-agent-sdk-win32-x64',
+      '@vscode/ripgrep-win32-x64',
     ]) {
       const directory = path.join(desktop, 'node_modules', name);
       write(path.join(directory, 'package.json'), JSON.stringify({
@@ -52,14 +52,14 @@ async function verifyRuntimeAssets(command) {
     const requiredAssets = [
       'bootstrap.cjs',
       'main.cjs',
+      ...(process.platform === 'darwin' ? ['new-menu.node', 'dictation-helper'] : []),
       'db/migrations/0000_initial.sql',
       'db/migrations/meta/_journal.json',
       'atlas-covers/aurora.png',
-      'home-card-style/editor.png',
+      'home-card-style/mains.png',
       ...['better-sqlite3', 'node-pty', 'ws', '@blocknote/server-util', 'converter-dependency', 'electron-squirrel-startup',
-        '@github/copilot-sdk',
-        '@anthropic-ai/claude-agent-sdk-win32-x64', '@github/copilot-sdk-win32-x64',
-        '@github/copilot-win32-x64', '@vscode/ripgrep-win32-x64']
+        '@anthropic-ai/claude-agent-sdk-win32-x64',
+        '@vscode/ripgrep-win32-x64']
         .map(name => `node_modules/${name}/index.js`),
     ];
 

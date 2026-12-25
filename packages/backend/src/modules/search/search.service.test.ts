@@ -1,14 +1,20 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { accountService, DEFAULT_ACCOUNT } from "../account";
+import { atlasService } from "../atlas";
 import { fileExplorerService } from "../fileExplorer";
 import { workspaceService } from "../workspace";
 import { searchRepo } from "./search.repo";
 import { searchService, searchSnippet } from "./search.service";
 
 describe("searchService", () => {
+  beforeEach(() => {
+    vi.spyOn(atlasService, "searchLibrary").mockReturnValue([]);
+    vi.spyOn(searchRepo, "findMates").mockReturnValue([]);
+    vi.spyOn(searchRepo, "findPlaybooks").mockReturnValue([]);
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it("returns relative matches and permits folder mentions only when requested", async () => {
@@ -99,6 +105,9 @@ describe("searchService", () => {
     expect(runs).toHaveBeenCalledWith(expected);
     expect(messages).toHaveBeenCalledWith(expected);
     expect(documents).toHaveBeenCalledWith(expected);
+    expect(atlasService.searchLibrary).toHaveBeenCalledWith(expected);
+    expect(searchRepo.findMates).toHaveBeenCalledWith(expected);
+    expect(searchRepo.findPlaybooks).toHaveBeenCalledWith(expected);
   });
 
   it("returns a compact navigation projection for runs and documents", async () => {

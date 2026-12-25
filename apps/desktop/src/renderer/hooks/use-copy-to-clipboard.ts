@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useLayoutEffect } from "react";
 import { createCopyFeedbackLifecycle, type CopyStatus } from "@/lib/copy-feedback-lifecycle";
 
-const DEFAULT_FEEDBACK_DURATION_MS = 1500;
+export const COPY_FEEDBACK_DURATION_MS = 1500;
 
 interface UseCopyToClipboardOptions {
   feedbackDuration?: number;
@@ -29,7 +29,7 @@ export function useCopyToClipboard(options: UseCopyToClipboardOptions = {}): Use
         return navigator.clipboard.writeText(text);
       },
       publish: setStatus,
-      duration: () => latest.current.feedbackDuration ?? DEFAULT_FEEDBACK_DURATION_MS,
+      duration: () => latest.current.feedbackDuration ?? COPY_FEEDBACK_DURATION_MS,
       success: (text) => latest.current.onSuccess?.(text),
       error: (error) => latest.current.onError?.(error),
     });

@@ -5,21 +5,17 @@ and Xcode 26+ with Swift 6. Controls and the composer use native Liquid Glass;
 the system Reduce Transparency preference retains an opaque accessible surface.
 The native app supports on-device microphone dictation and GPT Live. The Xcode
 project pins WebRTC 157.0.0 and bundles its license.
-The portable MainsCore package remains dependency-free. Math messages use the bundled KaTeX
-0.18.7 assets already used by the Expo app, inside an offline WebKit surface.
-`apps/mobile` remains the separate Expo/React Native app for iOS and Android.
+The portable MainsCore package remains dependency-free. Math messages use the
+bundled KaTeX 0.18.10 assets inside an offline WebKit surface.
 
 ## Run
 
 Open `Mains.xcodeproj`, select the **Mains** scheme and an iPhone simulator or
-connected iPhone, and Run. The checked-in development team matches the existing
-mobile configuration; choose your own team if necessary.
+connected iPhone, and Run. Choose your own development team if necessary.
 
-Debug installs as `dev.mains.ios.dev`, named **Mains Native**, alongside the
-existing app. Release installs as `dev.mains.mobile`, named **Mains**, and continues
-the existing Expo app's App Store Connect/TestFlight record (`6808557372`). A
-Release update replaces the Expo installation. Native storage does not import
-Expo credentials, cache or drafts; testers must pair with the computer again.
+Debug installs as `dev.mains.ios.dev`, named **Mains Native**. Release installs
+as `dev.mains.mobile`, named **Mains**, and uses the App Store Connect and
+TestFlight record `6808557372`.
 
 In Mains on the computer, create a pairing code in device settings. Scan its QR
 code in this app, or paste the complete `mains://pair#…` link. The in-app scanner
@@ -71,8 +67,8 @@ appear at once, and all three can come from the same plugin.
 The backend queries the chosen plugins through read-only MCP tools. Adding a
 plugin checks that source without rescanning the existing selection. For a
 generated card, Codex draws an original illustration from a short visual description
-and the bundled style references. Up to three missing images generate in
-parallel. The feed includes the installed plugin's logo thumbnail when the
+and the bundled nine-icon style reference, `mains.png`. Up to three missing images
+generate in parallel. The feed includes the installed plugin's logo thumbnail when the
 catalog has local artwork. The iPhone caches it with the cards and uses it until
 the generated illustration is ready. Each ready illustration is sent and saved independently.
 After a Done-triggered scan, cards that stay in the deck keep their artwork.
@@ -229,8 +225,7 @@ for project regeneration as well as Fastlane.
 Before the first upload:
 
 1. Use the existing app `dev.mains.mobile` in App Store Connect (Apple ID
-   `6808557372`) for Developer team `Y4MVJ7JSH6`. Do not create a new app record:
-   native Release continues the previous Expo app. The Developer membership and
+   `6808557372`) for Developer team `Y4MVJ7JSH6`. The Developer membership and
    required Apple agreements must be active.
 2. Create an App Store Connect **Team API key** with **App Manager** access.
    Put its key ID, issuer ID and an absolute path to the downloaded `.p8` into
@@ -243,7 +238,7 @@ Before the first upload:
    or create a **Mains Native App Store** provisioning profile backed by a local
    signing identity. Archive uses automatic signing; export explicitly uses
    this profile and the local Apple Distribution certificate, avoiding a
-   dependency on cloud-managed signing permissions. Expo's profiles are separate.
+   dependency on cloud-managed signing permissions.
    During export, macOS may ask for your login Keychain password so Apple's
    `codesign` can use the Distribution private key. Enter it in the local macOS
    dialog; the command waits until you grant access.
@@ -439,6 +434,9 @@ underlying tooling.
   expired requests cannot return from stale responses. Offline/error views label
   last-known work, hide decisions and disable Stop. The inbox never changes the
   selected transcript or persists decision evidence. Demo uses the same reader.
+  Activity, the sidebar, and project chat lists show each provider's
+  logo once, in last-use order, with the current provider in front. VoiceOver
+  reads the provider names in that order.
 - The unpaired home keeps its sidebar and shows a centered QR scanning control.
   Tapping it opens a dismissible scanner with manual link entry available.
   Review the detected computer and confirm pairing in the sheet. The app shows
@@ -492,7 +490,7 @@ underlying tooling.
   Paired discovery limits optional artwork and avoids sending both icon sizes;
   skills use the desktop Sparkles icon by default; commands use Slash, and plugins
   without usable artwork use Box. The same defaults appear in inline mentions.
-- In-conversation decision cards match the React Native flows: allow/deny (including
+- In-conversation decision cards support allow/deny (including
   Codex's explicit Allow for this run), option/custom/secret question answers,
   flat MCP schema forms with defaults and field validation, HTTP(S) URL elicitation,
   and step-by-step Codex async answers/dismissal. Request incarnation tokens, expiry,
@@ -502,13 +500,20 @@ underlying tooling.
   Decisions and secret drafts are memory-only; replicas remain read-only.
   Tool approvals use desktop-style shell/directory and file-diff previews, bounded
   scrollable content, compact Cancel/Allow actions, and curated connector fields.
+  When Claude cannot run its Auto check in an interactive Work or Developer
+  conversation, open **Activity** and select the conversation under **Needs you**.
+  Review the tool and its inputs, then choose **Deny** or **Allow once**.
+  Answering on either the phone or the computer closes the request on both.
+  Unanswered requests expire after five minutes. Pulse and scheduled runs keep
+  this fallback disabled.
 - Completed Code/Work turns show a read-only changed-files card outside folded
   messages, with additions/deletions, shared/binary/renamed files, and a compact
   expandable list. Selecting a file opens a native diff page with numbered,
   wrapped rows and word emphasis. Previous/Next keeps only one bounded page;
   stored patches are read through `runs:readHistoryContent` (`turn-diff`) on demand,
-  never loaded into the snapshot cache. Historical cutoffs, unavailable/truncated
-  changes and undone changes follow Expo. `runs:diffUpdated` refreshes the summary.
+  never loaded into the snapshot cache. The summary preserves historical cutoffs
+  and indicates unavailable, truncated and undone changes. `runs:diffUpdated`
+  refreshes the summary.
   Diff reads are fenced by computer ownership, connection and conversation;
   returning preserves the transcript position. Demo's **Try file changes** replays
   a prepared patch; **Explore Mains** also includes modified, paged added,
@@ -525,21 +530,35 @@ underlying tooling.
   as their rows appear. The complete text stays out of the cache and main transcript.
   **Try subagents** replays working/completed Security
   and Tests agents; **Explore Mains** includes their prepared completed reports.
-- A sidebar with provider/space discs, Code workspaces and branch
-  information, and Work/Chat project groups and recent conversations.
-- The sidebar header places the filled Mains vector logo beside Code / Work / Chat.
-  Only the selected mode has a text label, with icon-only controls in narrow
-  layouts and accessibility text sizes. The fixed-height footer holds the selected
-  provider, Search and Settings. Tapping the selected provider reveals the other
-  spaces to its right in a bounded horizontal scroller; Search becomes an icon
-  below its 110-point, text-scaled label threshold, while Settings stays at the edge.
-  Provider selection, Search and Settings close the strip. Controls retain 44-point
-  hit targets and respect Reduce Motion and Reduce Transparency.
-- Code / Work / Chat selection is saved on this iPhone for each paired backend
-  and Space. The computer's Space mode supplies the initial default. New chats
-  carry the selected mode. Opening an existing chat uses its saved mode, and
-  returning to Home restores the iPhone's selection. Unsupported experiences
-  are hidden for code-only providers.
+- The sidebar lists projects and conversations for Code, Work and Chat. The
+  header shows the available modes beside the Mains logo. The fixed footer holds
+  **New**, Search and Settings.
+- In Code, chats are grouped by project. The phone remembers collapsed groups
+  for each pairing. Pinned chats appear first,
+  followed by the computer's custom sections and projects. Long-press a chat to
+  pin or unpin it. Unpinning restores its original section or project. Manage
+  custom sections on the computer.
+  Each project combines its checkouts, worktrees and matching Bridge replicas,
+  with five rows initially. Tap **Show more** for older chats. The compose
+  icon opens a new draft with the local workspace and branch shown. Long-press
+  the project to choose a checkout or access its workspace actions.
+  Computers with `mobileCodeSidebar` provide section names and independent pages
+  of chat metadata. Older versions group available chats by project.
+- **New** recalls the provider, model and effort of the last accepted send
+  on this iPhone for the paired computer. Browsing a conversation or picking a
+  model without sending leaves that preference intact. Goal and Plan start off.
+  An enabled Code-only provider leaves Work/Chat on a compatible active profile.
+  If a provider was disabled, the most recent compatible send takes precedence.
+- The iPhone remembers the mode per computer and Space. **Model & effort** opens
+  the provider picker from its leading logo. A new draft keeps the selected mode,
+  destination, text and attachments when switching providers. Provider-specific
+  context is cleared and an existing destination draft is protected.
+- In eligible conversations, the same picker offers the computer's available
+  handoff targets. A switch keeps the conversation ID. Prompts use the provider
+  recorded on their turn. A compact **Handoff** divider shows the two logos and
+  recorded model names when space permits. Older computers may omit the previous
+  providers or supply only a prior-session flag. In that case the phone uses a
+  single known previous provider and skips ambiguous handoff dividers.
 - Home and conversation headers share a centered capsule showing the computer
   name and connection state while disconnected or syncing. It opens Settings and
   hides once live; conversation headers then restore their title. Connection changes
@@ -571,8 +590,8 @@ underlying tooling.
   Chats started in place from Home or a workspace also offer New in the toolbar.
 - Live model catalogues, model-specific effort and provider-specific permissions.
   All providers share model brand icons in the wheel and composer.
-  Unknown models use their provider's logo; Copilot Auto uses Copilot
-  and Cursor Auto/Composer uses Cursor. Icons stay in one consistent 16-point slot.
+  Unknown models use their provider's logo. Cursor Auto and Composer use Cursor.
+  Icons stay in one consistent 16-point slot.
   OpenCode preserves desktop's provider grouping/order, model brand icons and
   display names. The composer and wheel show only the model name and brand icon;
   provider provenance remains in accessibility labels for ambiguous model names.
@@ -646,18 +665,27 @@ underlying tooling.
   attachment budget; file imports retain their data. The composer shows fixed
   104-point square image previews in one horizontal strip and documents separately.
 - Text continuation, stop, cumulative live replies and durable stream acknowledgement.
+- A foreground Codex compaction shows **Compacting context…** during the operation.
+  When it finishes, the same row becomes a dashed **Context compacted** divider
+  between activity groups. It stays visible when details are collapsed. A stopped
+  turn or a later prompt leaves an unfinished operation marked as interrupted.
+  Mate chats and subagent activity omit this divider.
 - Completed answers expose Copy beside Fork, using the desktop's sideways fork
   glyph. Copy works offline, takes the loaded turn's raw Markdown (including folded
   assistant prose), and acknowledges with a checkmark for two seconds. Tool output
   is excluded; truncated answers are labeled as previews. Long-press message and
   code-block copy remain available.
-- Fork a completed local conversation from the last settled response or the
-  conversation menu. The computer branches its provider session and inherits the
-  source's workspace, space, mode, model and policy; the new conversation opens
-  with the same continuation message as desktop. The original draft, files,
-  reading position and queued messages stay with their source. Historical pages
-  do not label an old response as a fork point. Running/replica/offline conversations
-  cannot fork. Provider support and session expiry are checked by the computer.
+- **Fork from here** opens a separate conversation through a completed Codex
+  or Claude reply, including replies on older pages and in inherited history.
+  Claude requires a host with `claudeMessageFork` and a saved message ID.
+  If the host cannot verify the selected reply in Claude’s transcript, the
+  original chat stays open. The conversation menu forks the whole session.
+  Providers and hosts supporting only whole sessions offer that action at
+  the latest reply. The new chat shows the inherited
+  messages and waits for you to write. Nothing is sent automatically.
+  The workspace, mode and settings carry over. Drafts, reading position and
+  queued messages stay in the original. Forking requires a connected computer
+  with `idleConversationFork` and a local conversation without an active turn.
   Forks use the normal provider-sharing disclosure. An unconfirmed fork blocks
   fresh sends and exposes an app-wide **Check fork** action that reuses its
   original command identity, including after reconnection. Pending fork receipts
@@ -890,7 +918,7 @@ test follows pairing → conversation → send → live reply → durable reply 
 The chat interaction test also checks refusal recovery, a draft written during a
 reply, stopping without losing the reading position, Latest, draft navigation and
 a real socket interruption/recovery against the fixture. The home UI test opens
-both sidebar layouts, changes all three modes, selects a workspace/model/effort/
+the project sidebar, changes all three modes, selects a workspace/model/effort/
 permission, starts a conversation, checks its actual wire payload and relaunches
 to verify saved preferences.
 The home recovery test interrupts the socket, checks Reconnecting → Syncing → Live,
@@ -905,8 +933,8 @@ Use a dedicated simulator
 
 ## Source layout
 
-The native demo resource is generated from the sanitized Expo fixture, with the
-native model/provider catalogue applied. Regenerate or verify it from apps/ios:
+The native demo uses a sanitized snapshot with the native model and provider
+catalogue applied. Regenerate or verify the bundled fixture from `apps/ios`.
 
 ```sh
 node scripts/sync-demo.mjs
@@ -940,10 +968,15 @@ files, update them in Xcode or regenerate with `npm run project:generate`
 directly from desktop's current `iconRegistry` into the asset catalogue with
 `node scripts/sync-icons.mjs`. This includes new names, strokes and masks;
 full-viewport SVG wrappers are flattened for native template rendering.
-Mate robot thumbnails come from the desktop asset directory. After changing a
-robot preset, mesh, shader or motion, run `node scripts/export-ios-mate-avatars.mjs`
-from `apps/desktop` to regenerate the bundled preview renderer and preset catalogue.
-Add `--check` to verify both generated files.
+The colour Antigravity/Gemini mark uses SVG blur filters that CoreSVG skips.
+The same script uses desktop's headless Electron to render transparent PNGs
+at 1×, 2× and 3× for that mark.
+Mate robot thumbnails and the motion player are shared with desktop.
+From `apps/desktop`, run `node scripts/generate-mate-thumbnails.cjs` after
+changing a robot preset, mesh or shader. This updates the bundled preview,
+catalogue and WebP thumbnails using Electron with WebGL. For motion-only
+changes, run `node scripts/export-ios-mate-avatars.mjs`. Add `--check` to the
+export command to verify the renderer and catalogue without rewriting them.
 
 The filled Mains mark, Bridge status mark, Atlas navigation icons and model brand marks are included from their desktop components as well.
 Current-colour alpha masks use white mask paint so native luminance rendering

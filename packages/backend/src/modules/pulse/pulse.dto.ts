@@ -1,7 +1,10 @@
 import type { pulses } from "../../db/schema";
 import type { ModeId } from "@mains/contracts/modes";
 
-export type Pulse = typeof pulses.$inferSelect & { lastAssignmentStatus?: string | null };
+export type Pulse = typeof pulses.$inferSelect & {
+  lastAssignmentStatus?: string | null;
+  hasWebhook?: boolean;
+};
 export type PulseFrequency = Pulse["frequency"];
 
 export type CreatePulseInput = {
@@ -22,6 +25,7 @@ export type CreatePulseInput = {
   hour: number;
   minute: number;
   timezone: string;
+  schedule?: Pulse["schedule"];
   thinkingMode?: boolean;
   effortLevel?: string | null;
   isActive?: boolean;
@@ -42,6 +46,7 @@ export type UpdatePulseInput = Partial<
     | "hour"
     | "minute"
     | "timezone"
+    | "schedule"
     | "thinkingMode"
     | "effortLevel"
     | "isActive"

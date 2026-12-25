@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useEffect, useImperativeHandle, useRef } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
@@ -9,6 +9,8 @@ import atlasReducer, { closeAtlasPageTab, openAtlasPageTab } from "@/lib/redux/s
 import { MainHeaderProvider, useMainHeader } from "@/hooks/use-main-header";
 import type { AtlasPageEditorHandle } from "@/features/atlas/components/atlas-page-editor";
 import Atlas from "./Atlas";
+import { OpenSplitContext, PaneChromeContext } from "@/components/layout/split/context";
+import { AtlasPageToolbar } from "@/features/atlas/components/atlas-page-toolbar";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { requestAtlasPage, type AtlasPageAction, type AtlasPendingPageAction } from "@/features/atlas/lib/page-actions";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -25,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: { activeSpaceId: "active-space" }, isLoading: false }),
-  useGetSpacesQuery: () => ({ data: [{ id: "active-space", accountId: "account-1", providerId: "codex", mode: mocks.spaceMode }], isLoading: false }),
+  useGetSpacesQuery: () => ({ data: [{ id: "active-space", accountId: "account-1", providerId: mocks.providerVariant === "claude" ? "claude_code" : mocks.providerVariant, mode: mocks.spaceMode }], isLoading: false }),
   useGetAccountQuery: () => {
   mocks.readAccount();
   return { data: { id: "account-1" } };
@@ -55,9 +57,11 @@ vi.mock("@/features/atlas/components/atlas-page-editor", () => ({
       onActionHandled?.(requestedAction.token);
       mocks.performAction(id, requestedAction.action);
     }, [id, requestedAction, onActionHandled]);
-    useEffect(() => { onTitleChange(mocks.items.find((item) => item.id === id)?.title ?? "Untitled page"); }, [id, onTitleChange]);
+    const [title, setTitle] = useState(mocks.items.find(item => item.id === id)?.title ?? "Untitled page");
+    useEffect(() => { onTitleChange(title); }, [title, onTitleChange]);
     const mode = useModeConfig().mode;
-    return <><div data-testid="editor">{id}</div><output data-testid="editor-mode">{mode}</output><button onClick={() => onTitleChange("Edited title")}>Rename page</button></>;
+    return <><AtlasPageToolbar title={title} isFavorite={false} trashed={false} collectionId={null}
+      collections={[]} onFavorite={vi.fn()} onAction={vi.fn()} /><div data-testid="editor">{id}</div><output data-testid="editor-mode">{mode}</output><button onClick={() => setTitle("Edited title")}>Rename page</button></>;
   },
 }));
 vi.mock("@/features/atlas/components/atlas-library", () => ({ AtlasLibrary: function Library() {
@@ -70,25 +74,36 @@ function Home() { return <output data-testid="home-mode">{useModeConfig().mode}<
 vi.mock("@/features/atlas/components/atlas-image-creator", () => ({ default: () => <div>Image creator</div> }));
 
 function HeaderHost() {
-  const { header } = useMainHeader();
+  const { header, trailingAction } = useMainHeader();
   const location = useLocation();
   const navigate = useNavigate();
-  return <><div>{header}</div><output data-testid="route">{location.pathname}{location.search}</output>
+  return <><div data-testid="main-header">{header}{trailingAction}</div><output data-testid="route">{location.pathname}{location.search}</output>
     <output data-testid="pending-action">{location.state?.atlasPageAction?.token ?? ""}</output>
     <button onClick={() => navigate("/atlas?type=page")}>Pages library</button>
     <button onClick={() => navigate("/")}>Home</button></>;
 }
-function setup(path = "/atlas/one") {
+const ownerKey = '["local","account-1"]';
+function createPage() {
+  act(() => requestAtlasPage({ ownerKey, create: true }));
+}
+
+function setup(
+  path = "/atlas/one",
+  open: React.ContextType<typeof OpenSplitContext> = null,
+  prepareNextEditor?: NonNullable<React.ContextType<typeof PaneChromeContext>>["prepareNextEditor"],
+) {
   const store = configureStore({ reducer: {
     atlas: atlasReducer,
     appSettings: () => ({ sidebarCollapsed: false }),
     backends: () => ({ activeBackendId: null }),
   } });
   render(<Provider store={store}><MemoryRouter initialEntries={[path]}>
-    <MainHeaderProvider><HeaderHost /><Routes>
+    <PaneChromeContext.Provider value={prepareNextEditor ? { position: 0, grip: null, minimize: null, prepareNextEditor } : null}>
+    <OpenSplitContext.Provider value={open}><MainHeaderProvider><HeaderHost /><Routes>
       <Route path="/atlas/images/new" element={<Atlas imageCreation />} />
       <Route path="/atlas/images/runs/:runId" element={<Atlas imageCreation />} />
-      <Route path="/atlas/:itemId?" element={<Atlas />} /><Route path="/" element={<Home />} /></Routes></MainHeaderProvider>
+      <Route path="/atlas/:itemId?" element={<Atlas />} /><Route path="/" element={<Home />} /></Routes></MainHeaderProvider></OpenSplitContext.Provider>
+    </PaneChromeContext.Provider>
   </MemoryRouter></Provider>);
   return store;
 }
@@ -110,12 +125,23 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("Atlas page tabs", () => {
+describe("Atlas page panels", () => {
   it.each(["/atlas/images/new", "/atlas/images/runs/image-run"])("opens %s without creating a Page tab", async (path) => {
     setup(path);
     expect(await screen.findByText("Image creator")).toBeTruthy();
+    expect(screen.getByTestId("main-header").textContent).toBe("New image");
     expect(screen.queryByTestId("editor")).toBeNull();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  });
+  it("starts another image in the current project from the shell header", async () => {
+    setup("/atlas/images/runs/image-run?project=project");
+    const newImage = await screen.findByRole("button", { name: "New image" });
+    const header = screen.getByTestId("main-header");
+    expect(header.contains(newImage)).toBe(true);
+    fireEvent.click(newImage);
+    expect(screen.getByTestId("route").textContent).toBe("/atlas/images/new?project=project");
+    expect(screen.getByText("New image")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New image" })).toBeNull();
   });
   it.each(["chat", "developer"] as const)("uses Work throughout Atlas and restores %s when returning Home", async (mode) => {
     mocks.spaceMode = mode;
@@ -129,65 +155,90 @@ describe("Atlas page tabs", () => {
     expect(screen.getByTestId("home-mode").textContent).toBe(mode);
     expect(mocks.spaceMode).toBe(mode);
   });
-  it.each(["copilot", "cursor"] as const)("blocks direct Page URLs for %s before mounting Atlas data and tabs", (provider) => {
+  it.each(["opencode", "cursor", "claude"] as const)("opens direct Page URLs for %s", async (provider) => {
     mocks.providerVariant = provider;
     setup();
-    expect(screen.getByText("Atlas isn't available for this agent yet.")).toBeTruthy();
-    expect(mocks.readAccount).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("editor")).toBeNull();
-    expect(screen.queryAllByRole("tab")).toHaveLength(0);
-  });
-
-  it("allows Claude to open an existing Atlas Page", async () => {
-    mocks.providerVariant = "claude";
-    setup();
     expect(await screen.findByTestId("editor")).toBeTruthy();
-    expect(screen.queryByText("Atlas isn't available for this agent yet.")).toBeNull();
+    expect(screen.getByText("Page One")).toBeTruthy();
   });
 
-  it("opens existing pages once, keeps the strip in the library, and switches between them", async () => {
+  it("renders one title with its actions in the shell and leaves the library free of page tabs", async () => {
     setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    const title = await screen.findByText("Page One");
+    const header = screen.getByTestId("main-header");
+    expect(header.contains(title)).toBe(true);
+    for (const name of ["Add page to favorites", "Page options"]) {
+      expect(header.contains(screen.getByRole("button", { name }))).toBe(true);
+    }
+    expect(screen.queryByRole("navigation", { name: "Page breadcrumb" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New Atlas page tab" })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Pages library" }));
     await screen.findByText("Library");
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(header.childElementCount).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Open Page Two" }));
-    await screen.findByRole("tab", { name: "Page Two" });
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("tab", { name: "Page One" }));
-    await waitFor(() => expect(screen.getByTestId("editor").textContent).toBe("one"));
-    expect(screen.getByRole("tab", { name: "Page One" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(await screen.findByText("Page Two")).toBeTruthy();
+    expect(screen.queryByText("Page One")).toBeNull();
   });
 
-  it("creates a page with the plus button and opens it beside the current page", async () => {
-    setup();
-    await screen.findByRole("tab", { name: "Page One" });
-    fireEvent.click(screen.getByRole("button", { name: "New Atlas page tab" }));
-    await waitFor(() => expect(screen.getByTestId("editor").textContent).toBe("new-page"));
+  it("closes the last open page to All even if another page is in history", async () => {
+    const store = setup();
+    const close = await screen.findByRole("button", { name: "Close Page One" });
+    act(() => { store.dispatch(openAtlasPageTab({ ownerKey, id: "two" })); });
+    fireEvent.click(close);
+    await screen.findByText("Library");
+    expect(mocks.flush).toHaveBeenCalledWith("one");
+    expect(screen.getByTestId("route").textContent).toBe("/atlas");
+    expect(screen.queryByRole("button", { name: /^Close / })).toBeNull();
+  });
+
+  it("saves both editors before promoting a companion, then closes it to All", async () => {
+    const prepare = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce("two").mockResolvedValue(null);
+    setup("/atlas/one", null, prepare);
+    const close = await screen.findByRole("button", { name: "Close Page One" });
+    mocks.flush.mockResolvedValueOnce(false);
+    await act(async () => { fireEvent.click(close); });
+    expect(prepare).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(close); });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("route").textContent).toBe("/atlas/one");
+    fireEvent.click(close);
+    const next = await screen.findByRole("button", { name: "Close Page Two" });
+    expect(screen.getByTestId("route").textContent).toBe("/atlas/two");
+    fireEvent.click(next);
+    await screen.findByText("Library");
+    expect(screen.getByTestId("route").textContent).toBe("/atlas");
+    expect(mocks.flush).toHaveBeenLastCalledWith("two");
+    expect(screen.getByTestId("main-header").textContent).toBe("Atlas");
+    expect(screen.queryByRole("button", { name: /^Close / })).toBeNull();
+  });
+
+  it("creates a companion in the same project without replacing the primary editor", async () => {
+    const open = vi.fn();
+    setup("/atlas/one", open);
+    const editor = await screen.findByTestId("editor");
+    createPage();
+    await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith({ kind: "page", id: "new-page", title: "Untitled page" }));
     expect(mocks.flush).toHaveBeenCalledWith("one");
     expect(mocks.create).toHaveBeenCalledWith({ accountId: "account-1", title: "Untitled page", collectionId: "project-1" });
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByTestId("editor")).toBe(editor);
+    expect(screen.getByTestId("route").textContent).toBe("/atlas/one");
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 
-  it("closes an inactive tab without changing the current page, then returns to Pages when the last tab closes", async () => {
-    const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
-    fireEvent.click(screen.getByRole("button", { name: "New Atlas page tab" }));
-    await screen.findByRole("tab", { name: "Untitled page" });
-    fireEvent.click(screen.getByRole("button", { name: "Close Page One" }));
-    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
-    expect(screen.getByTestId("editor").textContent).toBe("new-page");
-    fireEvent.click(screen.getByRole("button", { name: "Close Untitled page" }));
-    await screen.findByText("Library");
-    expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(store.getState().atlas.byOwner['["local","account-1"]'].tabs).toEqual([]);
+  it("uses the split for a recent page and leaves the primary editor mounted", async () => {
+    const open = vi.fn();
+    setup("/atlas/one", open);
+    const editor = await screen.findByTestId("editor");
+    act(() => requestAtlasPage({ ownerKey, id: "two", title: "Page Two" }));
+    expect(open).toHaveBeenCalledWith({ kind: "page", id: "two", title: "Page Two" });
+    expect(screen.getByTestId("editor")).toBe(editor);
   });
 
   it("removes stale trashed and permanently deleted tabs while keeping other owners intact", async () => {
     mocks.items = [...mocks.items, { id: "trashed", title: "Deleted page", kind: "page", trashedAt: "2026-10-07" }];
     const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    await screen.findByText("Page One");
     act(() => {
       for (const id of ["trashed", "missing", "two"]) store.dispatch(openAtlasPageTab({ ownerKey: '["local","account-1"]', id }));
       store.dispatch(openAtlasPageTab({ ownerKey: '["remote","account-1"]', id: "missing" }));
@@ -200,9 +251,9 @@ describe("Atlas page tabs", () => {
 
   it("selects a remaining tab when a mutation removes the active Page tab", async () => {
     const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
-    fireEvent.click(screen.getByRole("button", { name: "New Atlas page tab" }));
-    await screen.findByRole("tab", { name: "Untitled page" });
+    await screen.findByText("Page One");
+    createPage();
+    await screen.findByText("Untitled page");
 
     act(() => {
       mocks.items = mocks.items.map((item) => item.id === "new-page" ? { ...item, trashedAt: "2026-10-07" } : item);
@@ -215,7 +266,7 @@ describe("Atlas page tabs", () => {
 
   it("returns to Pages when the final Page is trashed and can still open it from Trash without a tab", async () => {
     const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    await screen.findByText("Page One");
     act(() => {
       mocks.items = mocks.items.map((item) => item.id === "one" ? { ...item, trashedAt: "2026-10-07" } : item);
       store.dispatch(closeAtlasPageTab({ ownerKey: '["local","account-1"]', id: "one" }));
@@ -230,7 +281,7 @@ describe("Atlas page tabs", () => {
 
   it("selects a remaining tab when a refreshed library no longer contains the active Page", async () => {
     const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    await screen.findByText("Page One");
     act(() => {
       mocks.items = mocks.items.filter((item) => item.id !== "one");
       store.dispatch(openAtlasPageTab({ ownerKey: '["local","account-1"]', id: "two" }));
@@ -242,36 +293,36 @@ describe("Atlas page tabs", () => {
   it.each(["fetching", "listError"] as const)("retains unknown tabs when the library is %s", async (state) => {
     mocks[state] = true;
     const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    await screen.findByText("Page One");
     act(() => store.dispatch(openAtlasPageTab({ ownerKey: '["local","account-1"]', id: "not-loaded-yet" })));
     expect(store.getState().atlas.byOwner['["local","account-1"]'].tabs.map((tab) => tab.id)).toEqual(["one", "not-loaded-yet"]);
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 
   it("waits for saving before switching and keeps the page open if saving fails", async () => {
     setup();
-    await screen.findByRole("tab", { name: "Page One" });
-    fireEvent.click(screen.getByRole("button", { name: "New Atlas page tab" }));
-    await screen.findByRole("tab", { name: "Untitled page" });
+    await screen.findByText("Page One");
+    createPage();
+    await screen.findByText("Untitled page");
     let finish!: (saved: boolean) => void;
     mocks.flush.mockReturnValue(new Promise<boolean>((resolve) => { finish = resolve; }));
-    fireEvent.click(screen.getByRole("tab", { name: "Page One" }));
+    act(() => requestAtlasPage({ ownerKey, id: "one" }));
     expect(screen.getByTestId("editor").textContent).toBe("new-page");
     await act(async () => finish(false));
     expect(screen.getByTestId("editor").textContent).toBe("new-page");
     mocks.flush.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole("tab", { name: "Page One" }));
+    act(() => requestAtlasPage({ ownerKey, id: "one" }));
     await waitFor(() => expect(screen.getByTestId("editor").textContent).toBe("one"));
   });
 
-  it.each(["select", "close", "create"])("drops a pending %s when the backend changes during saving", async (action) => {
+  it.each(["select", "create"])("drops a pending %s when the backend changes during saving", async (action) => {
     const store = setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    await screen.findByText("Page One");
     act(() => store.dispatch(openAtlasPageTab({ ownerKey: '["local","account-1"]', id: "two" })));
     let finish!: (saved: boolean) => void;
     mocks.flush.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
-    fireEvent.click(action === "select" ? screen.getByRole("tab", { name: "Page Two" })
-      : screen.getByRole("button", { name: action === "close" ? "Close Page One" : "New Atlas page tab" }));
+    if (action === "create") createPage();
+    else act(() => requestAtlasPage({ ownerKey, id: "two" }));
     await waitFor(() => expect(mocks.flush).toHaveBeenCalledOnce());
     mocks.transport = "backend-b";
     await act(async () => finish(true));
@@ -282,12 +333,12 @@ describe("Atlas page tabs", () => {
 
   it.each(["backend", "route"])("ignores a late Page creation after its %s owner changes", async (change) => {
     setup();
-    await screen.findByRole("tab", { name: "Page One" });
+    await screen.findByText("Page One");
     let finish!: (page: { item: { id: string } }) => void;
     const creation = new Promise((resolve) => { finish = resolve; });
     mocks.create.mockImplementationOnce(() => ({ unwrap: () => creation }));
-    const create = screen.getByRole("button", { name: "New Atlas page tab" });
-    fireEvent.click(create); fireEvent.click(create);
+    createPage();
+    createPage();
     await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
     if (change === "backend") mocks.transport = "backend-b";
     else fireEvent.click(screen.getByRole("button", { name: "Home" }));
@@ -296,15 +347,12 @@ describe("Atlas page tabs", () => {
     expect(mocks.create).toHaveBeenCalledOnce();
   });
 
-  it("updates the active tab title and supports arrow-key navigation", async () => {
-    setup();
-    await screen.findByRole("tab", { name: "Page One" });
-    fireEvent.click(screen.getByRole("button", { name: "New Atlas page tab" }));
-    const tab = await screen.findByRole("tab", { name: "Untitled page" });
+  it("updates the header and group title without replacing the editor", async () => {
+    const store = setup();
+    const title = await screen.findByText("Page One");
     fireEvent.click(screen.getByRole("button", { name: "Rename page" }));
-    expect(screen.getByRole("tab", { name: "Edited title" })).toBe(tab);
-    fireEvent.keyDown(tab, { key: "ArrowLeft" });
-    await waitFor(() => expect(screen.getByTestId("editor").textContent).toBe("one"));
+    expect(screen.getByText("Edited title")).toBe(title);
+    expect(store.getState().atlas.byOwner[ownerKey].tabs[0].title).toBe("Edited title");
   });
 
   it("performs a sidebar action against the active editor without switching or losing its draft", async () => {
@@ -327,7 +375,7 @@ describe("Atlas page tabs", () => {
     await act(async () => finish(true));
     await waitFor(() => expect(mocks.performAction).toHaveBeenCalledExactlyOnceWith("two", { type: "history" }));
     expect(screen.getByTestId("pending-action").textContent).toBe("");
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.queryByRole("tab")).toBeNull();
   });
 
   it("keeps the current Page and skips the action if its draft cannot save", async () => {

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_MATE_SKILLS, type Assistant, type AssistantSkill, type AssistantSkillDraft } from "@mains/contracts/assistants";
 import { Button, Input, Modal, ModalHeader, Text, Textarea } from "@/components/ui";
-import { ChevronLeft, Import, Maximize, Minimize, Plus, Sparkles, Warning } from "@/components/ui/icons";
+import { ChevronLeft, Generate, Import, Maximize, Minimize, Plus, Sparkles, Warning } from "@/components/ui/icons";
 import { useModalViewTransition } from "@/hooks/use-modal-view-transition";
 import { useAssistantSkillCatalogQuery, useGenerateAssistantSkillMutation, useSaveAssistantSkillMutation, useUpdateAssistantProfileMutation } from "@/lib/redux/api/assistantsApi";
 import { errorText } from "../lib/assistant-ui";
@@ -41,6 +41,7 @@ export function AssistantSkillsFields({ assistant, canManage, disabled = false }
   const selectedIds = [...saved.keys()];
   const pluginSkillIds = new Set(catalog.currentData?.pluginSkillIds ?? []);
   const assignedSkills = [...saved.values()].filter(skill => !pluginSkillIds.has(skill.id));
+  const hasAssignedSkills = assignedSkills.length > 0;
   const summaryNames = assignedSkills.slice(0, 2).map(skill => available.get(skill.id)?.name ?? skill.name);
   const summaryLabel = summaryNames.join(", ");
   const remaining = assignedSkills.length - summaryNames.length;
@@ -125,21 +126,21 @@ export function AssistantSkillsFields({ assistant, canManage, disabled = false }
   }
 
   const minimize = () => { if (!savingSelection) closeSkills(); };
+  const summaryClassName = hasAssignedSkills ? "flex items-center gap-2 rounded-2xl glass-card p-3.5" : "flex flex-col items-center gap-3 py-3 text-center";
+  const expandLabel = hasAssignedSkills ? "Expand Skills" : undefined;
 
   return <>
     <Text as="h3" weight="medium">Skills</Text>
-    <section aria-label="Skills" className={`flex items-center gap-2 rounded-2xl glass-card p-3.5 text-sm ${expanded ? "invisible" : ""}`}
+    <section aria-label="Skills" className={`${summaryClassName} ${expanded ? "invisible" : ""}`}
       style={{ viewTransitionName: expanded ? undefined : SKILLS_VIEW_TRANSITION_NAME }}>
-      <div className="flex min-w-0 flex-1 items-baseline gap-1">
-        <Text as="span" tone={summaryLabel ? "default" : "subtle"} className="min-w-0 truncate" title={summaryLabel || undefined}>
-          {summaryLabel || "No skills assigned"}
-        </Text>
+      {hasAssignedSkills ? <div className="flex min-w-0 flex-1 items-baseline gap-1">
+        <Text as="span" className="min-w-0 truncate" title={summaryLabel}>{summaryLabel}</Text>
         {remaining > 0 && <Text as="span" tone="subtle" className="shrink-0 whitespace-nowrap">{" "}and {remaining} more</Text>}
-      </div>
-      <Button type="button" ref={expandButton} variant="icon" iconSize="sm" aria-label="Expand Skills"
-        aria-haspopup="dialog" disabled={disabled} tooltip="Expand Skills" tooltipPosition="top-left" onClick={expand}>
-        <Maximize aria-hidden="true" className="size-4" />
-      </Button>
+      </div> : <Text tone="subtle">No skills assigned</Text>}
+      {(hasAssignedSkills || canManage) && <Button ref={expandButton} variant={hasAssignedSkills ? "icon" : "secondary"} iconSize="sm"
+        aria-label={expandLabel} aria-haspopup="dialog" disabled={disabled} tooltip={expandLabel} tooltipPosition="top-left" onClick={expand}>
+        {hasAssignedSkills ? <Maximize aria-hidden="true" className="size-4" /> : "Setup skills"}
+      </Button>}
     </section>
     <Modal {...modalProps} onClose={minimize} returnFocusRef={expandButton} aria-label="Skills"
       viewTransitionName={SKILLS_VIEW_TRANSITION_NAME}
@@ -197,7 +198,7 @@ export function AssistantSkillsFields({ assistant, canManage, disabled = false }
               </label>
               <div className="flex justify-end">
                 <Button variant="primary" disabled={busy || !prompt.trim()} isLoading={generating}
-                  leftIcon={<Sparkles aria-hidden="true" className="size-3.5" />} onClick={() => void generateDraft()}>Generate draft</Button>
+                  leftIcon={<Generate aria-hidden="true" className="size-3.5" />} onClick={() => void generateDraft()}>Generate draft</Button>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <Input aria-label="Skill title" placeholder="Title" value={draft.title} maxLength={100} disabled={busy}
@@ -221,7 +222,7 @@ export function AssistantSkillsFields({ assistant, canManage, disabled = false }
                   <Sparkles aria-hidden="true" className="size-5" />
                 </div>
                 <p className="font-medium">{hasUnavailable ? "No active skills" : "No skills assigned"}</p>
-                {canManage && !showNewSkill && <Button variant="secondary" disabled={busy || full} leftIcon={<Sparkles aria-hidden="true" className="size-3.5" />}
+                {canManage && !showNewSkill && <Button variant="secondary" disabled={busy || full} leftIcon={<Generate aria-hidden="true" className="size-3.5" />}
                   onClick={startDraft}>Create with Mains</Button>}
               </div>}
           </>}

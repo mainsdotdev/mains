@@ -11,20 +11,16 @@ import { ArrowUp, Box, Slash, Sparkles } from "@/components/ui/icons";
 import { useDropdownKeyboardNavigation } from "@/features/workspace/hooks/use-dropdown-keyboard-navigation";
 import { FileIconComponent } from "@/components/ui/icons";
 import type { DirEntry, FileNode } from "@/features/workspace/types/file-explorer";
-import type { IssueWithEntity } from "@/lib/redux/api/entitiesApi";
-import { useListProjectIssuesQuery } from "@/lib/redux/api";
 import { useGetMentionableAppsQuery } from "@/lib/redux/api/shellApi";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { getProviderVariantById } from "@/lib/provider-variants";
-import { ProviderIcon } from "./provider-icon";
 import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { isAbsoluteFilePath, isWindowsAbsolutePath } from "@/lib/file-path";
 
 /**
- * "@" and "/" open the full combined menu (skills, files, issues, commands);
- * "$" narrows to skills only and "#" to issues only.
+ * "@" and "/" open the combined menu. "$" narrows it to skills.
  */
-export type UnifiedContextTrigger = "@" | "/" | "$" | "#";
+export type UnifiedContextTrigger = "@" | "/" | "$";
 
 interface FetchState {
   entries: DirEntry[];
@@ -107,7 +103,8 @@ const ADD_DIRECTORY_COMMAND: CommandInfo = {
 function bucketSkill(skill: SkillInfo): "plugins" | "mac_apps" | "skills" | null {
   if (skill.userInvokable === false) return null;
   const sc = (skill.scope || "").toLowerCase();
-  if (sc === "plugin") return "plugins";
+  if (sc === "plugin") return skill.path ? null : "plugins";
+  if (skill.pluginId) return null;
   if (sc === "mac" || sc === "mac_app" || sc === "computer") return "mac_apps";
   return "skills";
 }
@@ -195,7 +192,6 @@ type FlatRow =
   | { kind: "atlas-page"; page: AtlasPageMention }
   | { kind: "skill"; skill: SkillInfo; bucket: "plugins" | "mac_apps" | "skills" }
   | { kind: "file"; entry: DirEntry; dirPath: string }
-  | { kind: "issue"; item: IssueWithEntity }
   | { kind: "command"; command: CommandInfo };
 
 interface UnifiedContextDropdownProps {
@@ -204,7 +200,6 @@ interface UnifiedContextDropdownProps {
   providerId?: string;
   filterText: string;
   workspacePath?: string;
-  projectId?: string;
   commands: CommandInfo[];
   assistantOverview?: Pick<AssistantOverview, "assistants" | "welcomes">;
   onSelectAssistant?: (assistant: Assistant) => void;
@@ -217,7 +212,6 @@ interface UnifiedContextDropdownProps {
   onSelectSkill: (skill: SkillInfo) => void;
   onSelectFile: (node: FileNode) => void;
   onNavigateFile: (dirPath: string) => void;
-  onSelectIssue: (issue: IssueWithEntity) => void;
   onClose: () => void;
   dropdownRef: RefObject<HTMLDivElement | null>;
 }
@@ -229,7 +223,6 @@ function buildSections(
   sortedFiles: DirEntry[],
   fileDirPath: string,
   includeFilesSection: boolean,
-  filteredIssues: IssueWithEntity[],
   filteredCommands: CommandInfo[],
 ): { title: string; rows: FlatRow[] }[] {
   const out: { title: string; rows: FlatRow[] }[] = [];
@@ -255,12 +248,6 @@ function buildSections(
     out.push({
       title: "Files",
       rows: sortedFiles.map((entry) => ({ kind: "file" as const, entry, dirPath: fileDirPath })),
-    });
-  }
-  if (filteredIssues.length > 0) {
-    out.push({
-      title: "Issues",
-      rows: filteredIssues.map((item) => ({ kind: "issue" as const, item })),
     });
   }
   if (filteredCommands.length > 0) {
@@ -299,7 +286,6 @@ export function UnifiedContextDropdown({
   providerId,
   filterText,
   workspacePath,
-  projectId,
   commands,
   skills,
   assistantOverview,
@@ -312,15 +298,11 @@ export function UnifiedContextDropdown({
   onSelectSkill,
   onSelectFile,
   onNavigateFile,
-  onSelectIssue,
   onClose,
   dropdownRef,
 }: UnifiedContextDropdownProps) {
   const isCombined = trigger === "@" || trigger === "/";
-  const wantsSkills = isCombined || trigger === "$";
   const wantsFiles = isCombined && Boolean(workspacePath);
-  const wantsIssues = isCombined || trigger === "#";
-  const wantsCommands = isCombined;
   const wantsMacApps = providerId === PROVIDER_IDS.codex && trigger === "@" && filterText.trim().length > 0;
 
   const { currentData: mentionableApps = [], isFetching: isSearchingMacApps } = useGetMentionableAppsQuery(filterText, {
@@ -409,19 +391,6 @@ export function UnifiedContextDropdown({
     };
   }, [isOpen, workspacePath, dirPath, nameFilter, isWorkspaceFileSearch, wantsFiles]);
 
-  const { data: issues = [], isLoading: isLoadingIssues } = useListProjectIssuesQuery(projectId ?? "", {
-    skip: !isOpen || !projectId || !wantsIssues,
-  });
-
-  const filteredIssues = useMemo(() => {
-    if (!filterText) return issues;
-    const lower = filterText.toLowerCase();
-    return issues.filter((item) => {
-      const num = item.issue.number != null ? String(item.issue.number) : "";
-      return item.entity.title.toLowerCase().includes(lower) || num.includes(lower);
-    });
-  }, [issues, filterText]);
-
   const filteredCommands = useMemo(() => {
     const userFacing = commands.filter((cmd) => cmd.userFacing !== false);
     if (
@@ -509,18 +478,16 @@ export function UnifiedContextDropdown({
     const pageRows: FlatRow[] = atlasPages?.map((page) => ({ kind: "atlas-page", page })) ?? [];
     return [...(pageRows.length ? [{ title: "Atlas Pages", rows: pageRows }] : []),
       ...(assistantRows.length ? [{ title: "Mates", rows: assistantRows }] : []), ...buildSections(
-      wantsSkills ? pluginSkills : [],
-      wantsSkills ? [...matchingMacApps, ...macSkills] : [],
-      wantsSkills ? regularSkills : [],
+      pluginSkills,
+      [...matchingMacApps, ...macSkills],
+      regularSkills,
       wantsFiles ? sortedFiles : [],
       dirPath,
       wantsFiles,
-      wantsIssues ? filteredIssues : [],
-      wantsCommands ? filteredCommands : [],
+      isCombined ? filteredCommands : [],
     )];
   }, [
-    assistantOverview, atlasPages, trigger, filterText,
-    wantsSkills,
+    assistantOverview, atlasPages, trigger, filterText, isCombined,
     pluginSkills,
     macSkills,
     matchingMacApps,
@@ -528,9 +495,6 @@ export function UnifiedContextDropdown({
     wantsFiles,
     sortedFiles,
     dirPath,
-    wantsIssues,
-    filteredIssues,
-    wantsCommands,
     filteredCommands,
   ]);
 
@@ -567,10 +531,6 @@ export function UnifiedContextDropdown({
           onSelectSkill(row.skill);
           onClose();
           break;
-        case "issue":
-          onSelectIssue(row.item);
-          onClose();
-          break;
         case "file": {
           const { entry } = row;
           onSelectFile({
@@ -586,7 +546,7 @@ export function UnifiedContextDropdown({
         }
       }
     },
-    [flatRows, onSelectAssistant, onSelectAtlasPage, onClose, onSelectCommand, onSelectFile, onSelectIssue, onSelectSkill],
+    [flatRows, onSelectAssistant, onSelectAtlasPage, onClose, onSelectCommand, onSelectFile, onSelectSkill],
   );
 
   const navigateToDirectory = useCallback(
@@ -611,23 +571,11 @@ export function UnifiedContextDropdown({
 
   if (!isOpen) return null;
 
+  const isLoadingFiles = wantsFiles && fetchState.loading;
   const isLoading =
     flatRows.length === 0 &&
-    (isLoadingAtlasPages || (wantsSkills && isLoadingSkills) || (wantsMacApps && isSearchingMacApps
-      ? true
-      : trigger === "$"
-      ? isLoadingSkills
-      : trigger === "#"
-        ? Boolean(projectId) && isLoadingIssues
-        : fetchState.loading || (Boolean(projectId) && isLoadingIssues)));
-
-  const emptyText = trigger === "$"
-    ? "No skills available"
-    : trigger === "#"
-      ? projectId
-        ? "No matching issues"
-        : "No project linked"
-      : "No matches";
+    (isLoadingAtlasPages || isLoadingSkills || (wantsMacApps && isSearchingMacApps) || isLoadingFiles);
+  const emptyText = trigger === "$" ? "No skills available" : "No matches";
 
   return (
     <div ref={dropdownRef} >
@@ -648,9 +596,7 @@ export function UnifiedContextDropdown({
               Loading...
             </Text>
           ) : flatRows.length === 0 &&
-            !fetchState.loading &&
-            !isLoadingIssues &&
-            (wantsFiles ? !fetchState.error : true) ? (
+            (!wantsFiles || !fetchState.error) ? (
             <Text as="div" tone="subtle" className="px-4 py-3">
               {emptyText}
             </Text>
@@ -796,28 +742,6 @@ export function UnifiedContextDropdown({
                             </Button>
                           )}
                         </div>
-                      );
-                    }
-                    if (row.kind === "issue") {
-                      const item = row.item;
-                      return (
-                        <RowButton key={item.issue.entityId} {...rowProps}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <ProviderIcon
-                              provider={item.issue.provider}
-                              className="w-3.5 h-3.5 shrink-0"
-                              fallback="text"
-                            />
-                            {item.issue.number != null && (
-                              <Text as="span" size="xs" tone="subtle" className="shrink-0">
-                                #{item.issue.number}
-                              </Text>
-                            )}
-                            <Text as="span" size="xs" className="truncate">
-                              {item.entity.title}
-                            </Text>
-                          </div>
-                        </RowButton>
                       );
                     }
                     const cmd = row.command;

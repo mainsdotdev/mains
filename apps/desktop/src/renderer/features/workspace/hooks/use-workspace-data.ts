@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { useParams } from "react-router-dom";
+import { useAppNavigation } from "@/hooks/use-app-navigation";
 import { useAppSelector } from "@/lib/redux/hooks";
 import {
   useListWorkspacesQuery,
@@ -10,11 +11,13 @@ import type { ModeId } from "../../../../shared/modes";
 
 const EMPTY_PROVIDERS: never[] = [];
 
-export function useWorkspaceData(providerId?: string, mode?: ModeId) {
+export function useWorkspaceData(providerId?: string, mode?: ModeId, paneWorkspaceId?: string) {
   const { workspaceId } = useParams<{ workspaceId?: string }>();
+  const restoredWorkspaceId = useAppNavigation().restore?.workspaceId;
 
-  const savedWorkspaceIdByProvider = useAppSelector(
-    (state) => state.workspace.activeWorkspaceIdByProvider,
+  const savedWorkspaceId = useAppSelector((state) =>
+    state.workspace.lastWorkspaceByBackend?.[state.backends?.activeBackendId ?? "local"] ??
+      (providerId ? state.workspace.activeWorkspaceIdByProvider[providerId] : undefined),
   );
 
   const [userSelectedProvider, setSelectedProvider] =
@@ -22,7 +25,7 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
 
   const { data: workspaces = [], isLoading: loadingWorkspaces } = useListWorkspacesQuery();
 
-  const { data: allProviders = EMPTY_PROVIDERS } =
+  const { data: allProviders = EMPTY_PROVIDERS, isLoading: loadingProviders } =
     useGetProvidersByKindQuery("agent_runtime");
 
   const providers = useMemo(
@@ -33,13 +36,11 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
   // Replicas require an explicit workspace URL. The home route restores an owned workspace.
   const effectiveWorkspaceId = useMemo(() => {
     if (mode && mode !== "developer") return undefined;
-    if (workspaceId) return workspaceId;
-    if (providerId) {
-      const saved = savedWorkspaceIdByProvider[providerId];
-      if (saved && workspaces.some((w) => w.id === saved && !w.isReplica)) return saved;
-    }
+    if (paneWorkspaceId || workspaceId) return paneWorkspaceId ?? workspaceId;
+    if (restoredWorkspaceId && workspaces.some((w) => w.id === restoredWorkspaceId && !w.isReplica)) return restoredWorkspaceId;
+    if (savedWorkspaceId && workspaces.some((w) => w.id === savedWorkspaceId && !w.isReplica)) return savedWorkspaceId;
     return workspaces.find((workspace) => !workspace.isReplica)?.id;
-  }, [mode, workspaceId, providerId, savedWorkspaceIdByProvider, workspaces]);
+  }, [mode, workspaceId, paneWorkspaceId, restoredWorkspaceId, savedWorkspaceId, workspaces]);
 
   const { currentData: fetchedWorkspace, isLoading: loadingWorkspace, isFetching: fetchingWorkspace } = useGetWorkspaceQuery(effectiveWorkspaceId!, {
     skip: !effectiveWorkspaceId,
@@ -66,6 +67,7 @@ export function useWorkspaceData(providerId?: string, mode?: ModeId) {
 
   return {
     loading: loadingWorkspaces || (!!effectiveWorkspaceId && !currentWorkspace && (loadingWorkspace || fetchingWorkspace)),
+    loadingProviders,
     workspaceId: effectiveWorkspaceId,
     workspaces,
     providers,

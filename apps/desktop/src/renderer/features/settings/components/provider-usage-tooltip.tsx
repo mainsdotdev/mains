@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import type { ProviderId } from "@mains/contracts/provider-ids";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { ProviderId, StoredProviderId } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import {
   Text,
   Tooltip,
@@ -12,6 +12,7 @@ import { buildClaudeUsageRows } from "../lib/claude-usage";
 import { buildCodexUsageRows } from "../lib/codex-usage";
 import {
   formatResetDate,
+  formatUsageRemaining,
   type ProviderUsageRow,
 } from "./provider-settings-shared";
 
@@ -29,6 +30,7 @@ function ProviderUsageContent({
     {
       refetchOnMountOrArgChange: 30,
       pollingInterval: 60000,
+      skipPollingIfUnfocused: true,
     },
   );
   const rows: ProviderUsageRow[] =
@@ -39,7 +41,7 @@ function ProviderUsageContent({
         : [data?.primary, data?.secondary].flatMap((window) =>
             window ? [{ ...window, label: window.label ?? "Usage limit" }] : [],
           );
-  const validRows = rows.filter((row) => Number.isFinite(row.usedPercent));
+  const validRows = rows.filter((row) => row.usedPercent === null || Number.isFinite(row.usedPercent));
 
   return (
     <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3">
@@ -53,9 +55,7 @@ function ProviderUsageContent({
       </div>
       {validRows.length > 0 ? (
         validRows.map((row, index) => {
-          const remaining = Math.round(
-            100 - Math.min(100, Math.max(0, row.usedPercent)),
-          );
+          const remaining = formatUsageRemaining(row);
           const counts =
             Number.isFinite(row.used) && Number.isFinite(row.total);
           return (
@@ -76,16 +76,25 @@ function ProviderUsageContent({
                   as="span"
                   size="xs"
                   weight="medium"
+                  tone={row.reached ? "warning" : undefined}
                   className="shrink-0 tabular-nums"
                 >
-                  {remaining}% left
+                  {remaining === null ? "Unlimited" : row.reached ? "Limit reached" : `${remaining}% left`}
                 </Text>
               </div>
-              <UsageTicks
-                usedPercent={row.usedPercent}
-                label={row.label}
-                className="justify-between gap-0"
-              />
+              {row.usedPercent !== null && (
+                <UsageTicks
+                  usedPercent={row.usedPercent}
+                  percentDigits={row.percentDigits}
+                  label={row.label}
+                  className="justify-between gap-0"
+                />
+              )}
+              {row.amount && (
+                <Text as="div" size="xxs" tone="subtle" className="tabular-nums [overflow-wrap:anywhere]">
+                  {row.amount}
+                </Text>
+              )}
               <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
                 {row.resetsAt && Number.isFinite(row.resetsAt) ? (
                   <Text as="span" size="xxs" tone="subtle">
@@ -128,7 +137,7 @@ export function ProviderUsageTooltip({
   children,
 }: {
   id: string;
-  providerId: ProviderId;
+  providerId: StoredProviderId;
   name: string;
   position: TooltipPosition;
   children: ReactNode;
@@ -136,14 +145,16 @@ export function ProviderUsageTooltip({
   return (
     <Tooltip
       id={id}
-      content={<ProviderUsageContent providerId={providerId} name={name} />}
+      content={providerId === LEGACY_COPILOT_PROVIDER_ID
+        ? <div className="px-3 py-2 text-xs">{name} · Read-only history</div>
+        : <ProviderUsageContent providerId={providerId} name={name} />}
       position={position}
       delay={250}
       hideOnClick
       constrainToViewport
       interactive
       surface="bare"
-      className="max-h-[calc(100vh-1rem)] overflow-y-auto rounded-2xl bg-primary-50 dark:bg-primary-950"
+      className="max-h-[calc(100vh-1rem)] overflow-y-auto rounded-2xl border-[0.5px] border-primary-950/8 bg-primary-50 dark:border-primary/10 dark:bg-primary-950"
     >
       {children}
     </Tooltip>

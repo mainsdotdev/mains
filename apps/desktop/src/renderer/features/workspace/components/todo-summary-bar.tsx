@@ -240,7 +240,7 @@ export function TodoSummaryBar({
               ? `translateY(${Math.min(activeToasts.length, 3) * 54}px)`
               : undefined,
         }}
-        className={`pointer-events-auto w-full overflow-hidden glass-outline bg-primary dark:bg-primary-950 text-primary-950 dark:text-primary transition-all duration-200 ease-out ${
+        className={`pointer-events-auto w-full overflow-hidden border border-primary-200 dark:border-primary-800 bg-primary dark:bg-primary-950 text-primary-950 dark:text-primary transition-all duration-200 ease-out ${
           isExpanded ? "max-w-130 rounded-3xl" : "max-w-80 rounded-3xl"
         }`}
       >

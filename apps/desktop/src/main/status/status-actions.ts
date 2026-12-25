@@ -1,7 +1,7 @@
 import { Notification } from "electron";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "@mains/backend/ipc-kit";
-import { reopenMainWindow, requestWindow } from "../windows";
+import { getMainWindow, reopenMainWindow, requestWindow } from "../windows";
 import { appSettingsService } from "@mains/backend/modules/appSettings";
 import { appshotsService } from "../modules/appshots";
 import {
@@ -62,6 +62,11 @@ export const statusActions: TrayActions = {
       .catch(warnOnFailure("updating the sleep setting"));
   },
   installUpdate() {
+    // An open window saves its drafts first; with none there is nothing to save.
+    if (getMainWindow()) {
+      requestWindow({ kind: "installUpdate" });
+      return;
+    }
     try {
       updatesService.quitAndInstall();
     } catch (error) {

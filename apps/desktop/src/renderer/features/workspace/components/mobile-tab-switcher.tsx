@@ -4,11 +4,11 @@ import { ArrowUp, Check, Close, Pin, PinFilled, Plus } from "@/components/ui/ico
 import { useClickOutside } from "@/hooks/use-click-outside";
 
 export interface MobileTab {
-  /** Matches `activeTab` (run id, "editor", "issue:<id>", "note:<id>", …). */
+  /** Matches `activeTab` (run id, "editor", "issue:<id>", …). */
   id: string;
   label: string;
   icon: ReactNode;
-  group: "Editor" | "Issues" | "Signals" | "Notes" | "Review" | "Runs";
+  group: "Editor" | "Issues" | "Notes" | "Review" | "Runs";
   onSelect: () => void;
   isPinned?: boolean;
   onTogglePin?: () => void;
@@ -18,7 +18,6 @@ export interface MobileTab {
 const GROUP_ORDER: MobileTab["group"][] = [
   "Editor",
   "Issues",
-  "Signals",
   "Notes",
   "Review",
   "Runs",
@@ -26,7 +25,7 @@ const GROUP_ORDER: MobileTab["group"][] = [
 
 /**
  * Mobile replacement for the horizontal tab strip: a single "active tab" button
- * that opens a grouped list of all open tabs to switch between (plus New run).
+ * that opens a grouped list of all open tabs to switch between (plus New chat).
  * A scrolling tab strip is unintuitive on a phone; this collapses it to one
  * control. Desktop keeps the strip (see WorkspaceTabs).
  */
@@ -47,11 +46,11 @@ export function MobileTabSwitcher({
 
   return (
     // ml-2 clears the fixed sidebar hamburger (top-left) on mobile.
-    <div className="relative ml-2" ref={containerRef}>
+    <div className="relative ml-2 min-w-0" ref={containerRef}>
       <Button
         type="button"
         onClick={() => setIsOpen((o) => !o)}
-        className="inline-flex max-w-[50vw] items-center gap-2 px-2.5 py-2 rounded-xl text-s cursor-pointer text-primary-950 dark:text-primary hover:bg-primary/10 transition-colors"
+        className="inline-flex max-w-[min(50vw,100%)] items-center gap-2 px-2.5 py-2 rounded-xl text-s cursor-pointer text-primary-950 dark:text-primary hover:bg-primary/10 transition-colors"
         aria-haspopup="menu"
         aria-expanded={isOpen}
       >
@@ -147,7 +146,7 @@ export function MobileTabSwitcher({
               className="flex w-full items-center gap-2 px-2.5 py-2 text-sm cursor-pointer text-primary-700 hover:bg-primary-200/30 dark:text-primary-300 dark:hover:bg-primary-800"
             >
               <Plus className="size-4 shrink-0" />
-              <span className="flex-1 text-left">New run</span>
+              <span className="flex-1 text-left">New chat</span>
             </Button>
           </div>}
         </div>

@@ -284,6 +284,7 @@ export function createCodexRealtime(options: {
 
   return {
     start, stop, handleNotification,
+    get hasSession() { return Boolean(active || closing.size); },
     serverClosed() {
       if (!active) return;
       publish(active, { type: "error", message: "Codex disconnected. Voice chat ended." });

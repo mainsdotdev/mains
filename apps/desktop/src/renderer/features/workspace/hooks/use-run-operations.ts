@@ -20,6 +20,7 @@ import { REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import { appApi, getTransport } from "@/lib/transport";
 import { waitForConversationSettings } from "../lib/conversation-settings-writer";
+import { forkConversation, type ForkTarget } from "../lib/fork-conversation";
 import { toast } from "@/components/ui";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { workspaceApi } from "@/lib/redux/api";
@@ -252,25 +253,10 @@ export function useRunOperations({
   }, [runOperation, dispatch, loadRunDetails, onRunUpdated]);
 
   const forkRun = useCallback(
-    async (sourceRunId: string, message: string): Promise<string | null> => {
-      if (!message.trim()) {
-        setError("Please enter a message");
-        return null;
-      }
-
-      return runOperation(async (accountId) => {
-        await waitForConversationSettings(getTransport(), sourceRunId);
-        const result = await appApi.runs.fork({
-          sourceRunId,
-          accountId,
-          message: message.trim(),
-        });
-
-        if (!result.success) {
-          throw new Error(result.error || "Failed to fork run");
-        }
-
-        return registerNewRun(result.data.runId);
+    async (sourceRunId: string, target?: ForkTarget): Promise<string | null> => {
+      return runOperation(async (accountId, assertCurrent) => {
+        const id = await forkConversation(sourceRunId, accountId, target, assertCurrent);
+        return registerNewRun(id);
       }, null, "Failed to fork run");
     },
     [runOperation, registerNewRun],

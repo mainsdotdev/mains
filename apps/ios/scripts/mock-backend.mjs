@@ -155,13 +155,14 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
   completedHomeCards.clear(); homeCardRevision = randomUUID(); homeCardUpdatedAt = new Date().toISOString();
   completedClaudeHomeCards.clear(); claudeHomeCardSettings = null; claudeHomeCardRevision = randomUUID();
   descriptor.backendId = 'ios-fixture';
-  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings'];
+  descriptor.capabilities = ['runs', 'space', 'workspace', 'assistants', 'mobileGoalSummary', 'mobileGoalControls', 'mobileProviderSettings', 'idleConversationFork', 'claudeMessageFork'];
   queueProjections.clear();
   tools = new Map();
   spaces = [{ id: 'fixture-space', name: 'Codex', providerId: 'codex', icon: 'icon:codex', mode: 'chat', model: null, isArchived: false },
     { id: 'fixture-code', name: 'Code', providerId: 'codex', icon: 'icon:codex', mode: 'developer', model: null, isArchived: false }];
   if (home) spaces.push(
     { id: 'fixture-claude', name: 'Claude', providerId: 'claude_code', icon: 'icon:claude', mode: 'developer', model: null, isArchived: false },
+    // An older computer can still send a retired Space alongside enabled providers.
     { id: 'fixture-copilot', name: 'Copilot', providerId: 'copilot_cli', icon: 'icon:copilot', mode: 'developer', model: null, isArchived: false },
     { id: 'fixture-cursor', name: 'Cursor', providerId: 'cursor', icon: 'icon:cursor', mode: 'developer', model: null, isArchived: false });
   const date = new Date('2026-11-09T09:00:00Z');
@@ -225,7 +226,8 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
     const ages = [52 * 60000, 11 * 3600000, 3 * 86400000];
     for (const [index, suffix] of ['first', 'second', 'third'].entries()) {
       const id = `workspace-${suffix}`, at = new Date(Date.now() - ages[index]);
-      runs.push({ ...runs[0], id, title: titles[index], spaceId: 'fixture-code', workspaceId: 'fixture-workspace', mode: 'developer', createdAt: at, updatedAt: at });
+      runs.push({ ...runs[0], id, title: titles[index], spaceId: 'fixture-code', workspaceId: 'fixture-workspace', mode: 'developer',
+        ...(suffix === 'second' ? { previousProviderIds: ['claude_code', 'antigravity'] } : {}), createdAt: at, updatedAt: at });
       artifacts.set(id, [
         { id: 1, runId: id, kind: 'user-prompt', content: 'Hello', metadata: { source: 'user' }, createdAt: at },
         { id: 2, runId: id, kind: 'report', content: 'Hello from this workspace.', metadata: {}, createdAt: new Date(at.getTime() + 1) },
@@ -240,7 +242,7 @@ function reset(longHistory = false, home = false, design = false, workspaceList 
 }
 reset();
 const workspaces = [{ id: 'fixture-workspace', name: 'mains', projectId: 'fixture-project', rootPath: '/fixture/mains', status: 'in_progress', updatedAt: new Date(), isArchived: false, isReplica: false },
-  { id: 'fixture-docs', name: 'docs', projectId: 'fixture-project', rootPath: '/fixture/docs', status: 'todo', updatedAt: new Date(), isArchived: false, isReplica: false }];
+  { id: 'fixture-docs', name: 'docs', projectId: 'fixture-project', rootPath: '/fixture/docs', status: 'todo', updatedAt: new Date(Date.now() - 60000), isArchived: false, isReplica: false }];
 const collections = [{ id: 'fixture-kitchen', name: 'Kitchen Notes', icon: 'icon:heart|amber', isArchived: false },
   { id: 'fixture-life', name: 'Life', icon: 'icon:heart|red', isArchived: false },
   { id: 'fixture-trips', name: 'Trips & Things', icon: 'icon:globe|green', isArchived: false }];
@@ -370,10 +372,10 @@ const server = http.createServer(async (request, response) => {
     response.end('{}'); return;
   }
   if (request.method === 'POST' && request.url === '/test/inbox') {
-    const { older = false } = JSON.parse(Buffer.concat(parts).toString() || '{}');
+    const { older = false, autoModeUnchecked = false } = JSON.parse(Buffer.concat(parts).toString() || '{}');
     const original = runs[0], now = Date.now();
     for (const [id, title, status, providerId, age] of [
-      ['inbox-waiting', 'Review deployment request', 'running', 'codex', older ? 90 * 86400000 : 60000],
+      ['inbox-waiting', 'Review deployment request', 'running', autoModeUnchecked ? 'claude_code' : 'codex', older ? 90 * 86400000 : 60000],
       ['inbox-running', 'Run the test suite', 'running', 'claude_code', older ? 90 * 86400000 : 120000],
       ['inbox-failed', 'Fix the failing build', 'failed', 'codex', 180000],
       ['inbox-finished', 'Prepare release notes', 'succeeded', 'claude_code', 240000],
@@ -389,6 +391,10 @@ const server = http.createServer(async (request, response) => {
     const pending = { requestId: 'inbox-decision', approvalToken: 'inbox-incarnation', runId: 'inbox-waiting', kind: 'tool_approval',
       toolName: 'Bash', question: 'Run the deployment checks?', toolInput: { command: 'npm test', cwd: '/fixture/mains' },
       timestamp: now, expiresAt: now + 300000 };
+    if (autoModeUnchecked) Object.assign(pending, {
+      autoModeUnchecked: true, defaultToNo: true, suppressAlwaysAllowRule: true, header: 'Bash',
+      question: 'Auto mode couldn’t check this action. Allow it once?',
+    });
     pendingDecisions.set(pending.requestId, pending);
     event(CHANNELS.runs.toolApprovalRequest, pending.runId, pending);
     event(CHANNELS.runs.statusChanged, 'inbox-running', { status: 'running' });
@@ -419,6 +425,20 @@ const server = http.createServer(async (request, response) => {
   if (request.method === 'POST' && request.url === '/test/fork') {
     const body = JSON.parse(Buffer.concat(parts).toString());
     forkBehavior = ['disconnect', 'unknown', 'refuse'].includes(body.behavior) ? body.behavior : null;
+    if (body.behavior === 'two-replies') {
+      const runId = 'fixture-run', at = seconds => new Date(1780000000000 + seconds * 1000);
+      const claude = runs.find(run => run.id === runId)?.providerId === 'claude_code';
+      const turns = [1, 2].map(id => ({ id, turnIndex: id - 1, runId, status: 'completed',
+        startedAt: at(2 * id), endedAt: at(2 * id + 1), metadata: claude ? {} : { providerTurnId: 'native-' + id } }));
+      storedTurns.set(runId, turns);
+      artifacts.set(runId, turns.flatMap(({ id, startedAt, endedAt }) => [
+        { id: nextID++, runId, kind: 'user-prompt', content: 'Question ' + id, createdAt: startedAt, metadata: { source: 'user', turnId: id } },
+        { id: nextID++, runId, kind: 'report', content: 'Answer ' + id, createdAt: endedAt, metadata: claude
+          ? { source: 'assistant.message', providerMessageId: 'message-' + id, messagePhase: 'final_answer', turnId: id }
+          : { source: 'agent_message', turnId: id } },
+      ]));
+      response.end(JSON.stringify({ firstReplyId: artifacts.get(runId)[1].id })); return;
+    }
     response.end('{}'); return;
   }
   if (request.method === 'POST' && request.url === '/test/long-activity') {
@@ -523,12 +543,16 @@ const server = http.createServer(async (request, response) => {
   }
   if (request.method === 'POST' && request.url === '/pair') {
     const body = JSON.parse(Buffer.concat(parts).toString());
-    if (!['ios-test', 'ios-test-antigravity', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
+    if (!['ios-test', 'ios-test-claude-fork', 'ios-test-antigravity', 'ios-test-chat', 'ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards', 'ios-test-design', 'ios-test-workspace', 'ios-test-media', 'ios-test-paging', 'ios-test-paging-disjoint', 'ios-test-archived-mate', 'ios-test-restore-mate', 'ios-test-mate-info', 'ios-test-mate-consent', 'ios-test-mate-team', 'ios-test-mate-request', 'ios-test-mate-scroll', 'ios-test-mate-voice', 'ios-test-mate-pinning', 'ios-test-mate-skills', 'ios-test-reply-interrupted', 'ios-test-goal-controls', 'ios-test-live-spacing', 'ios-test-empty-conversation', 'ios-test-large-sync'].includes(body.code) || body.platform !== 'ios' || !body.deviceName) {
       response.writeHead(403); response.end(JSON.stringify({ error: 'Invalid pairing code' })); return;
     }
     const paging = body.code.startsWith('ios-test-paging');
     reset(body.code === 'ios-test-chat' || paging, ['ios-test-home', 'ios-test-home-cards', 'ios-test-claude-home-cards'].includes(body.code), body.code === 'ios-test-design', body.code === 'ios-test-workspace', body.code === 'ios-test-media', paging, body.code === 'ios-test-paging-disjoint');
     goalControlsFixture = body.code === 'ios-test-goal-controls';
+    if (body.code === 'ios-test-claude-fork') {
+      Object.assign(spaces[0], { name: 'Claude', providerId: 'claude_code', icon: 'icon:claude' });
+      runs[0].providerId = 'claude_code';
+    }
     if (body.code === 'ios-test-antigravity') {
       spaces.push({ id: 'antigravity', name: 'Antigravity', providerId: 'antigravity', mode: 'developer', icon: 'icon:gemini', sortOrder: 5 });
     }
@@ -584,6 +608,7 @@ const server = http.createServer(async (request, response) => {
       descriptor.capabilities.push('mateRealtimeConversation');
     }
     if (body.code === 'ios-test-mate-info') {
+      descriptor.capabilities.push('mobileRoutineCalendar');
       const source = runs[0], id = 'fixture-retired-mate-chat';
       runs.push({ ...source, id, mode: 'work', title: 'Archived release check', assistantId: 'fixture-retired-mate' });
       artifacts.set(id, [{ id: nextID++, runId: id, kind: 'report', content: 'Archived release checklist.', createdAt: source.createdAt }]);
@@ -797,13 +822,20 @@ wss.on('connection', (socket, request) => {
           if (!result) throw new Error('Assignment not found');
           break;
         }
-        case CHANNELS.assistants.mobileRoutines:
-          result = args[2] === fixtureRoutine.id ? fixtureRoutine : { items: [fixtureRoutine], nextOffset: null };
+        case CHANNELS.assistants.mobileRoutines: {
+          const items = args[3] === true ? [
+            { ...fixtureRoutine, scheduleEnabled: true, hasWebhook: false, canEditSchedule: true, schedule: null },
+            { ...fixtureRoutine, id: 'fixture-monthly', title: 'Monthly review', frequency: 'monthly', isActive: true,
+              scheduleEnabled: false, hasWebhook: true, canEditSchedule: false, lastRunId: null, lastAssignmentStatus: null,
+              schedule: { startDate: '2026-12-15', interval: 2, daysOfWeek: [] } },
+          ] : [fixtureRoutine];
+          result = typeof args[2] === 'string' ? items.find(item => item.id === args[2]) : { items, nextOffset: null };
           if (mateRoutinesDelayMs && typeof args[2] !== 'string') {
             later(mateRoutinesDelayMs, () => send(socket, { kind: 'response', id, result: { success: true, data: result } }));
             return;
           }
           break;
+        }
         case CHANNELS.assistants.mobileManage: {
           const [account, mateID, change] = args;
           const pinChange = change.action === 'setPinned' && descriptor.capabilities.includes('matePinning') &&
@@ -1033,12 +1065,12 @@ wss.on('connection', (socket, request) => {
           result = collections; break;
         }
         case CHANNELS.projects.list: result = [{ id: 'fixture-project', name: 'Mains', icon: 'icon:folder' }]; break;
-        case CHANNELS.providers.getEnabled: result = ['codex', 'claude_code', 'copilot_cli', 'cursor'].map(id => ({ id, config: { modelReasoningEffort: 'medium', effortLevel: 'medium', permissionMode: id === 'claude_code' ? 'auto' : 'default', sandboxMode: 'workspace-write', ...(id === 'codex' && { realtimeVoice }) } })); break;
+        case CHANNELS.providers.getEnabled: result = ['codex', 'claude_code', 'cursor'].map(id => ({ id, config: { modelReasoningEffort: 'medium', effortLevel: 'medium', permissionMode: id === 'claude_code' ? 'auto' : 'default', sandboxMode: 'workspace-write', ...(id === 'codex' && { realtimeVoice }) } })); break;
         case CHANNELS.providers.getMobileSettings: {
           const id = args[0];
-          const versions = { claude_code: '2.3.45', codex: '0.188.0', copilot_cli: '1.0.90', cursor: '2026.11.30', opencode: '1.1.2' };
+          const versions = { claude_code: '2.3.45', codex: '0.188.0', cursor: '2026.11.30', opencode: '1.1.2' };
           if (!Object.hasOwn(versions, id)) throw new Error('Unknown provider');
-          result = { id, enabled: true, cli: { installed: true, version: versions[id], updatesWithMains: id === 'claude_code' || id === 'copilot_cli' } };
+          result = { id, enabled: true, cli: { installed: true, version: versions[id], updatesWithMains: id === 'claude_code' } };
           if (id === 'claude_code') Object.assign(result, { account: { title: 'claude@example.test', plan: 'Max' }, outputStyle: claudeOutputStyle });
           if (id === 'codex') result.account = { title: 'codex@example.test', detail: 'Fixture workspace', plan: 'Pro' };
           if (id === 'cursor') result.account = { title: 'cursor@example.test', plan: 'Pro' };
@@ -1046,9 +1078,9 @@ wss.on('connection', (socket, request) => {
           if (id === 'claude_code') result.usage = { windows: [{ label: '5 hour usage limit', usedPercent: 30 }] };
           if (id === 'codex') result.usage = {
             windows: [{ group: 'Advanced usage', label: 'Weekly usage limit', usedPercent: 96, resetsAt: Date.UTC(2026, 11, 9, 12) / 1000 }],
+            spending: [{ group: 'Advanced usage', label: 'Spending limit', amount: '$25.00 of $100.00 used', usedPercent: 25 }],
             resetCredits: 2, resetCreditsExpireAt: Date.UTC(2026, 11, 13, 12) / 1000,
           };
-          if (id === 'copilot_cli') result.usage = { windows: [{ label: 'Premium requests', usedPercent: 25, used: 50, total: 200 }] };
           break;
         }
         case CHANNELS.providers.setMobileClaudeOutputStyle:
@@ -1156,7 +1188,8 @@ wss.on('connection', (socket, request) => {
         case CHANNELS.runs.toolApprovalResponse: {
           const input = args[0], pending = pendingDecisions.get(input.requestId);
           if (!commandId || !pending || pending.approvalToken !== input.approvalToken) throw new Error('Stale decision identity');
-          if (typeof input.approved !== 'boolean' || input.approved && !input.answer) throw new Error('Missing decision answer');
+          if (typeof input.approved !== 'boolean' || input.approved && pending.kind !== 'tool_approval' && !input.answer) throw new Error('Missing decision answer');
+          if (pending.autoModeUnchecked && input.answer !== undefined) throw new Error('Only a one-call decision is allowed');
           pendingDecisions.delete(input.requestId); result = null;
           receipts.set(commandId, { success: true, data: result });
           broadcast(CHANNELS.runs.toolApprovalResolved, { requestId: input.requestId, approvalToken: input.approvalToken }); break;
@@ -1294,12 +1327,21 @@ wss.on('connection', (socket, request) => {
           if (!commandId || !source || input.accountId !== source.accountId) throw new Error('Missing fork identity or account');
           if (behavior === 'refuse') throw new Error('Provider does not support session forking');
           if (source.isReplica || source.isArchived || ['running', 'queued'].includes(source.status)) throw new Error('Fork a finished local conversation');
+          if ("message" in input && input.message !== "Continue from where this session left off.") throw new Error("A fork must wait for the user's message");
+          const history = artifacts.get(source.id) ?? [];
+          const turns = storedTurns.get(source.id) ?? [];
+          const nativeID = row => row.metadata?.forkTurnId ?? turns.find(turn => turn.id === row.metadata?.turnId)?.metadata?.providerTurnId;
+          const end = input.lastMessageArtifactId !== undefined
+            ? history.findIndex(row => row.id === input.lastMessageArtifactId && row.kind === 'report' && row.metadata?.providerMessageId)
+            : input.lastTurnId ? history.findLastIndex(row => nativeID(row) === input.lastTurnId) : history.length - 1;
+          if (end < 0 && (input.lastTurnId || input.lastMessageArtifactId !== undefined)) throw new Error('Unknown reply');
           const runId = `fixture-run-${nextID++}`;
           runs.push({ ...source, id: runId, title: 'Fork of ' + source.title, status: 'succeeded', createdAt: new Date(), updatedAt: new Date() });
-          artifacts.set(runId, []);
+          artifacts.set(runId, history.slice(0, end + 1).filter(row => ['report', 'user-prompt'].includes(row.kind))
+            .map(row => ({ ...row, id: nextID++, runId, metadata: { source: row.metadata?.source, forkHistory: true,
+              forkTurnId: nativeID(row), providerMessageId: row.metadata?.providerMessageId, messagePhase: row.metadata?.messagePhase } })));
           result = { runId, sourceRunId: source.id };
           receipts.set(commandId, { success: true, data: result });
-          startReply(runId, input.message, commandId, input);
           if (behavior === 'disconnect') { socket.terminate(); return; }
           if (behavior === 'unknown') {
             send(socket, { kind: 'response', id, result: { success: false, error: 'Command outcome is unknown. Check the original fork.' } }); return;

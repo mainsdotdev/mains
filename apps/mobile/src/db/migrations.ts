@@ -342,6 +342,13 @@ export const MIGRATIONS: readonly (string | ((database: MigrationDatabase) => vo
   `,
   // v22 — correlate answers with one broker approval incarnation
   `ALTER TABLE pending_approvals ADD COLUMN approval_token TEXT;`,
+  // v23 — Pi used to cache Ask for every new chat. Keep drafts and runs intact.
+  `
+  UPDATE composer_settings
+  SET settings_json = json_set(settings_json, '$.config.permissionMode', 'full-access')
+  WHERE provider_id = 'pi' AND kind = 'defaults'
+    AND CASE WHEN json_valid(settings_json) THEN json_extract(settings_json, '$.config.permissionMode') = 'default' ELSE 0 END;
+  `,
 ];
 
 export function migrateDatabase(database: MigrationDatabase): void {

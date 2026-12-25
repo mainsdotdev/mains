@@ -48,12 +48,4 @@ export const connectionStatesData = [
     imageAlt: "Trello",
     category: "issues",
   },
-  {
-    id: "sentry",
-    name: "Sentry",
-    description: "Errors, alerts, and performance",
-    imageSrc: "connections/sentry.png",
-    imageAlt: "Sentry",
-    category: "monitoring",
-  },
 ];

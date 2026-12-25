@@ -3,20 +3,18 @@ import type { SkillInfo } from "@/lib/redux/api/providersApi";
 import { allowsImageSubmission, availableImageSkill, createImageCreatorLifecycle } from "./image-creator-lifecycle";
 
 const skill: SkillInfo = { name: "imagegen", path: "/skills/imagegen/SKILL.md", scope: "system", enabled: true, userInvokable: true };
-const eligible = { providerId: "codex" as const, skill, prompt: "$imagegen A mountain", runsLoaded: true, settingsReady: true, loading: false };
+const eligible = { skill, prompt: "$imagegen A mountain", runsLoaded: true, settingsReady: true, loading: false };
 describe("image creator submission policy", () => {
   it.each([
     ["missing skill", { skill: undefined }], ["empty instruction", { prompt: " $imagegen \n" }],
     ["history still loading", { runsLoaded: false }], ["settings still loading", { settingsReady: false }],
-    ["native request pending", { loading: true }], ["running turn", { activeRun: { id: "run", status: "running" } }],
-    ["queued turn", { activeRun: { id: "run", status: "queued" } }], ["wrong routed run", { runId: "other", activeRun: { id: "run", status: "succeeded" } }],
-    ["missing routed run", { runId: "run" }],
+    ["native request pending", { loading: true }], ["running turn", { activeRun: { status: "running" } }],
+    ["queued turn", { activeRun: { status: "queued" } }],
   ])("does not submit with %s", (_name, patch) => {
     expect(allowsImageSubmission({ ...eligible, ...patch })).toBe(false);
   });
-  it("allows an idle new run and a follow-up for the actual completed run", () => {
+  it("allows an idle new run", () => {
     expect(allowsImageSubmission(eligible)).toBe(true);
-    expect(allowsImageSubmission({ ...eligible, runId: "run", activeRun: { id: "run", status: "succeeded" } })).toBe(true);
   });
   it("does not trust disabled, non-invokable, loading or failed skill discovery", () => {
     expect(availableImageSkill(skill, false, null)).toBe(skill);
@@ -58,13 +56,8 @@ describe("image creator operation ownership", () => {
   });
   it("retains a new-conversation acceptance barrier if later handoff fails", () => {
     const { life } = owner(); const first = life.beginSubmission(true)!;
-    first.submit(); expect(first.accept(true)).toBe(true); first.finish();
+    first.submit(); expect(first.accept()).toBe(true); first.finish();
     expect(life.beginSubmission(true)).toBeUndefined();
-  });
-  it("permits a new follow-up after its prior accepted submission finishes", () => {
-    const { life } = owner(); const first = life.beginSubmission(true)!;
-    first.submit(); first.accept(false); first.finish();
-    expect(life.beginSubmission(true)).toBeTruthy();
   });
   it("does not acknowledge an edited draft, including A-B-A edits", () => {
     const { life } = owner(); const first = life.beginSubmission(true)!;
@@ -73,7 +66,7 @@ describe("image creator operation ownership", () => {
   it("does not revive old tickets through Strict Mode attachment or transport retirement", () => {
     const { life, detach } = owner(); const first = life.beginSubmission(true)!; const release = vi.fn(); first.own(release);
     detach(); life.attach(); const next = life.beginSubmission(true)!;
-    expect(first.accept(true)).toBe(false); first.finish(); expect(next.current()).toBe(true);
+    expect(first.accept()).toBe(false); first.finish(); expect(next.current()).toBe(true);
     life.retire(); life.attach(); expect(next.current()).toBe(false); expect(life.beginSubmission(true)).toBeUndefined();
     expect(release).toHaveBeenCalledOnce();
   });

@@ -1,0 +1,147 @@
+.artifact-card {
+  color-scheme: light;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  inline-size: 100%;
+  max-inline-size: 36rem;
+  block-size: 4rem;
+  margin-block-end: .5rem;
+  padding-inline-end: .75rem;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: light-dark(var(--color-primary-50), color-mix(in oklab, var(--color-primary-900) 85%, transparent));
+  color: light-dark(var(--color-primary-950), var(--color-primary));
+  box-shadow: var(--shadow-sm, 0 1px 3px rgb(0 0 0 / .1), 0 1px 2px -1px rgb(0 0 0 / .1));
+}
+
+.dark .artifact-card { color-scheme: dark; }
+
+.artifact-card-identity {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 1rem;
+  min-inline-size: 0;
+  block-size: 100%;
+  border-radius: 1rem;
+  text-align: start;
+}
+
+button.artifact-card-identity {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.artifact-card-details { flex: 1; min-inline-size: 0; }
+
+.artifact-card-name,
+.artifact-card-subtitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-card-name { font-size: .875rem; line-height: 1.25rem; font-weight: 500; }
+
+.artifact-card-subtitle {
+  margin-block-start: .125rem;
+  color: light-dark(var(--color-primary-600), var(--color-primary-400));
+  font-size: .75rem;
+  line-height: 1rem;
+}
+
+.artifact-card-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: .25rem;
+  padding: .375rem .625rem;
+  border: 0;
+  border-radius: .75rem;
+  background: light-dark(
+    color-mix(in oklab, var(--color-primary-100) 80%, transparent),
+    color-mix(in oklab, var(--color-primary-800) 40%, transparent)
+  );
+  color: light-dark(var(--color-primary-800), var(--color-primary-200));
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 500;
+  line-height: 1rem;
+  cursor: pointer;
+  transition: background-color 150ms, color 150ms;
+}
+
+.artifact-card-action:enabled:hover {
+  background: light-dark(
+    color-mix(in oklab, var(--color-primary-200) 60%, transparent),
+    color-mix(in oklab, var(--color-primary-700) 35%, transparent)
+  );
+}
+
+.artifact-card-identity:focus-visible,
+.artifact-card-action:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.artifact-thumbnail {
+  position: relative;
+  flex: none;
+  inline-size: 3.75rem;
+  block-size: 100%;
+}
+
+.artifact-thumbnail-sheet {
+  position: absolute;
+  inset-block-start: .625rem;
+  inset-inline-start: .75rem;
+  box-sizing: border-box;
+  inline-size: 3rem;
+  block-size: 4rem;
+  overflow: hidden;
+  border: .5px solid light-dark(
+    color-mix(in oklab, var(--color-primary-200) 60%, transparent),
+    color-mix(in oklab, var(--color-primary-700) 40%, transparent)
+  );
+  border-radius: .375rem;
+  background: light-dark(var(--color-primary), var(--color-primary-800));
+  box-shadow: var(--shadow-sm, 0 1px 3px rgb(0 0 0 / .1));
+  rotate: -5deg;
+  transition: translate 200ms ease-out;
+}
+
+button.artifact-card-identity:hover .artifact-thumbnail-sheet { translate: 0 -.125rem; }
+.artifact-thumbnail-sheet > svg { display: block; inline-size: 100%; }
+.artifact-thumbnail-lines { color: light-dark(var(--color-primary-200), var(--color-primary-700)); }
+.artifact-thumbnail-dots { color: light-dark(var(--color-primary-300), var(--color-primary-600)); }
+.artifact-thumbnail-mark { color: var(--color-primary-500); }
+[data-kind="docx"] > svg > .artifact-thumbnail-mark { color: var(--viz-cat-1); }
+[data-kind="xlsx"] > svg > .artifact-thumbnail-mark { color: var(--viz-cat-3); }
+[data-kind="pptx"] > svg > .artifact-thumbnail-mark { color: var(--viz-cat-2); }
+[data-kind="pdf"] > svg > .artifact-thumbnail-mark { color: var(--color-danger); }
+[data-kind="audio"] > svg > .artifact-thumbnail-mark { color: color-mix(in oklch, var(--viz-cat-1) 55%, var(--viz-cat-3)); }
+[data-kind="video"] > svg > .artifact-thumbnail-mark { color: color-mix(in oklch, var(--color-action) 62%, var(--viz-cat-5)); }
+[data-kind="app"] > svg > .artifact-thumbnail-mark { color: var(--color-accent); }
+
+.artifact-thumbnail-window { position: absolute; inset: 0; }
+
+.artifact-thumbnail-app-icon {
+  position: absolute;
+  inset: 1.125rem 0 auto;
+  inline-size: 1.875rem;
+  block-size: 1.875rem;
+  margin-inline: auto;
+  object-fit: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artifact-card-action,
+  .artifact-thumbnail-sheet { transition: none; }
+}

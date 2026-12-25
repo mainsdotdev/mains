@@ -6,6 +6,8 @@ import type { ConversationSettings } from "@mains/contracts/run-settings";
 
 export interface QueuedRunMessage {
   id: string;
+  /** Only accepted deliveries can become the default for the next chat. */
+  source?: { providerId: string; spaceId: string; order: number };
   text: string;
   contextItems: ContextItem[];
   uploadOwnerKey: string;

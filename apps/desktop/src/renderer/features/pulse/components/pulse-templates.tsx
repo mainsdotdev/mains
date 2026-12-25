@@ -21,7 +21,7 @@ export function PulseTemplates({
   if (groups.length === 0) return null;
 
   return (
-    <section>
+    <section className="@container">
       <Body weight="medium" className="mb-4 px-1">
         Suggestions
       </Body>
@@ -38,7 +38,7 @@ export function PulseTemplates({
             >
               {group.label}
             </Text>
-            <ul>
+            <ul className="grid grid-cols-1 gap-x-6 @4xl:grid-cols-2">
               {group.items.map((tpl) => (
                 <li key={tpl.id}>
                   <TemplateRow template={tpl} onSelect={() => onSelect(tpl)} />
@@ -70,7 +70,7 @@ function TemplateRow({
   return (
     <Button
       onClick={onSelect}
-      className="group flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left hover:bg-primary-200/40 dark:hover:bg-primary-800/40 focus-visible:ring-2 focus-visible:ring-accent"
+      className="group flex h-full w-full items-center gap-3 rounded-2xl px-3 py-3 text-left hover:bg-primary-200/40 dark:hover:bg-primary-800/40 focus-visible:ring-2 focus-visible:ring-accent"
     >
       {/* The plus takes the icon's place on hover/focus — same slot, crossfaded. */}
       <span aria-hidden className="relative size-4 shrink-0">
@@ -83,11 +83,9 @@ function TemplateRow({
         <Plus className="absolute inset-0 size-4 text-primary-700 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-primary-200" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <Text as="span" className="truncate">
-            {template.title}
-          </Text>
-          <Caption as="span" tone="faint" className="shrink-0 whitespace-nowrap">
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <Text as="span">{template.title}</Text>
+          <Caption as="span" tone="faint">
             {schedule}
           </Caption>
         </span>

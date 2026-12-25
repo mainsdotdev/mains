@@ -5,14 +5,15 @@ const TRIGGERS = [
   { value: "webhook", label: "Webhook" },
 ] as const;
 
-export function PulseTriggerPicker({ scheduleEnabled, disabled, onChange }: {
+export function PulseTriggerPicker({ scheduleEnabled, disabled, onChange, className = "ml-auto w-fit" }: {
   scheduleEnabled: boolean;
   disabled?: boolean;
+  className?: string;
   onChange(scheduleEnabled: boolean): void;
 }) {
   return <SegmentedTabs
     aria-label="Trigger"
-    className="ml-auto w-fit"
+    className={className}
     semantics="radiogroup"
     value={scheduleEnabled ? "scheduled" : "webhook"}
     options={TRIGGERS}

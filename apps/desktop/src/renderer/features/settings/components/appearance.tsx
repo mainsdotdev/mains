@@ -16,8 +16,7 @@ import {
   setFontFamily,
   setGlassEffects,
   setInterfaceFontSize,
-  setTabStyle,
-  type TabStyle,
+  setNavRailAutoHide,
 } from "@/lib/redux/slices/appSettingsSlice";
 import {
   CODE_FONT_OPTIONS,
@@ -25,10 +24,10 @@ import {
   MAX_INTERFACE_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
-  UI_FONT_OPTIONS,
   fontFamilyLabel,
   fontFamilyOptions,
   loadInstalledFontFamilies,
+  uiFontOptions,
 } from "@/lib/appearance-fonts";
 import {
   GLASS_EFFECTS_AVAILABLE,
@@ -48,6 +47,7 @@ import { useActiveSpace } from "@/hooks/use-active-space";
 import { useAppThemeSettings } from "@/hooks/use-app-theme";
 import { useDarkMode } from "@/hooks/use-dark-mode";
 import { useCapabilities, useIsMobile } from "@/lib/platform";
+import { isMacDesktop } from "@/lib/platform/platform";
 import {
   SettingsDivider,
   SettingsPageShell,
@@ -78,10 +78,6 @@ const APPEARANCE_TABS_ID = "appearance-colors-tabs";
 const APPEARANCE_PANEL_ID = "appearance-colors-panel";
 const COLORS_TAB_LIST_CLASS = "bg-primary-50 dark:bg-primary/6";
 const COLORS_TAB_INDICATOR_CLASS = "bg-primary-200/50 dark:bg-primary/14";
-const TAB_STYLE_OPTIONS: { value: TabStyle; label: string }[] = [
-  { value: "rectangular", label: "Rectangular" },
-  { value: "rounded", label: "Rounded" },
-];
 
 /** A small reset beside a field that holds an edit. */
 function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -309,7 +305,7 @@ function FontFamilySelect({ target }: { target: "ui" | "code" }) {
     target === "ui" ? s.appSettings.uiFontFamily : s.appSettings.codeFontFamily,
   );
   const [installed, setInstalled] = useState<string[]>([]);
-  const curated = target === "ui" ? UI_FONT_OPTIONS : CODE_FONT_OPTIONS;
+  const curated = target === "ui" ? uiFontOptions(isMacDesktop) : CODE_FONT_OPTIONS;
   const options = fontFamilyOptions(curated, installed);
   if (!options.some((option) => option.value === family)) {
     options.push({ value: family, label: fontFamilyLabel(family, curated) });
@@ -379,12 +375,12 @@ function CodeFontSizeSlider() {
 /**
  * Settings › Appearance: the colour mode, the app theme per appearance —
  * for every provider, or one provider's own (`lib/app-themes.ts`) — and the
- * app-wide tab style and fonts.
+ * app-wide fonts.
  */
 export default function AppearanceSettings() {
   const dispatch = useAppDispatch();
   const glassEffects = useAppSelector((s) => s.appSettings.glassEffects === true);
-  const tabStyle = useAppSelector((s) => s.appSettings.tabStyle);
+  const navRailAutoHide = useAppSelector((s) => s.appSettings.navRailAutoHide === true);
   const isMobile = useIsMobile();
   const { dockIcon } = useCapabilities();
   const { spaces } = useActiveSpace();
@@ -403,7 +399,7 @@ export default function AppearanceSettings() {
 
   const providers = spaces.flatMap((space) => {
     const descriptor = getProviderVariantById(space.providerId);
-    return descriptor ? [descriptor] : [];
+    return descriptor && descriptor.variant !== "history" ? [descriptor] : [];
   });
   // A provider whose space was hidden since drops back to the default scope.
   const provider = providers.find((p) => p.providerId === scope) ?? null;
@@ -435,13 +431,11 @@ export default function AppearanceSettings() {
           </SettingsRow>
         </>}
         <SettingsDivider />
-        <SettingsRow {...search.tabStyle}>
-          <SegmentedTabs
-            semantics="radiogroup"
-            aria-label="Tab style"
-            value={tabStyle}
-            options={TAB_STYLE_OPTIONS}
-            onChange={(style) => dispatch(setTabStyle(style))}
+        <SettingsRow {...search.navRailAutoHide} description="Show the rail only when the pointer reaches the left edge of the window">
+          <Toggle
+            enabled={navRailAutoHide}
+            aria-label="Auto-hide navigation rail"
+            onChange={(enabled) => dispatch(setNavRailAutoHide(enabled))}
           />
         </SettingsRow>
       </SettingsSection>

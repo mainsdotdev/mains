@@ -53,6 +53,22 @@ it("opens the iOS Home Cards panel for Claude", () => {
 });
 
 describe("Claude usage settings", () => {
+  it("shows tenths in the remaining allowance and accessible meter, including the last tenth", () => {
+    const limits: RateLimitInfo = { rateLimitsByLimitId: {
+      five_hour: { primary: { label: "5 hour usage limit", usedPercent: 99.4 } },
+      seven_day: { primary: { label: "Weekly usage limit", usedPercent: 65.3 } },
+      seven_day_opus: { primary: { label: "Opus weekly usage limit", usedPercent: 87.7 } },
+      "model:fable": { primary: { label: "Fable weekly usage limit", usedPercent: 99.9 } },
+    } };
+    mocks.rateLimits.mockReturnValue({ data: limits, isLoading: false });
+    render(<ClaudeSettings />);
+    for (const left of [0.6, 34.7, 12.3, 0.1]) {
+      expect(screen.getByText(`${left.toLocaleString()}% left`)).toBeTruthy();
+    }
+    expect(screen.getAllByRole("progressbar").map(bar => bar.getAttribute("aria-valuenow")))
+      .toEqual(["0.6", "34.7", "12.3", "0.1"]);
+  });
+
   it("shows every allowance once, with remaining percentages and reset times", () => {
     const primary = { label: "5 hour usage limit", usedPercent: 25, resetsAt: 1791828000 };
     const secondary = { label: "Weekly usage limit", usedPercent: 60 };

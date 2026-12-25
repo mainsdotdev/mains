@@ -1,6 +1,11 @@
 export const OUTPUT_FILE_MAX_BYTES = 100 * 1024 * 1024;
 export const DOCUMENT_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 export const TEXT_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
+
+export function isArchiveFilePath(filePath: string): boolean {
+  return /\.(?:zip|tar|gz|tgz|bz2|xz|rar|7z)$/i.test(filePath);
+}
+
 export type OutputRole = "deliverable" | "working" | "preview";
 export type OutputDocumentType = "md" | "txt" | "pdf" | "docx" | "pptx" | "xlsx";
 export const OUTPUT_DOCUMENT_TYPES: Readonly<Record<string, OutputDocumentType>> = {

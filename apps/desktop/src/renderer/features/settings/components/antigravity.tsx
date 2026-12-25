@@ -54,7 +54,7 @@ export default function AntigravitySettings() {
                 <Text as="code" size="s" className="min-w-0 truncate select-all font-mono" title={loginCommand}>
                   {loginCommand}
                 </Text>
-                <CopyButton text={loginCommand} tooltip="Copy sign-in command" />
+                <CopyButton text={loginCommand} tooltip="Copy command" />
               </div>
             )}
             <Button variant="secondary" isLoading={account.isFetching} onClick={() => void account.refetch()}>

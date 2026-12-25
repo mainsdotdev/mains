@@ -1,4 +1,5 @@
 import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { RunEvent } from "../types";
 import { previewParams } from "./parse-tool-content";
 
@@ -109,7 +110,7 @@ function eventNumericId(e: RunEvent): number {
 }
 
 /** Compare JSON-like payloads without allocating two full serialized copies. */
-function stableEqual(a: unknown, b: unknown, depth = 0): boolean {
+export function stableEqual(a: unknown, b: unknown, depth = 0): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || depth > 100) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -230,15 +231,44 @@ export interface MappableToolCall {
   createdAt?: unknown;
 }
 
+function antigravityToolDisplay(kind: unknown, input: Record<string, unknown> | undefined) {
+  if (!input) return;
+  if (kind === "execute" && typeof input.CommandLine === "string" && input.CommandLine.trim()) {
+    return { toolName: "Bash", input: { ...input, command: input.CommandLine } };
+  }
+  // These tools use `Path`. Keep the display alias as `path` so separate
+  // replacements in the same file aren't collapsed into a single snapshot diff.
+  if (typeof input.Path !== "string" || !input.Path.trim()) return;
+  const path = input.Path;
+  if (kind === "read") return { toolName: "Read", input: { ...input, path } };
+  if (kind !== "edit") return;
+  if (typeof input.Content === "string") {
+    return { toolName: "Write", input: { ...input, path, content: input.Content } };
+  }
+
+  const edits: unknown[] = Array.isArray(input.Edits) ? input.Edits : [input];
+  if (!edits.length) return;
+  const replacements = [];
+  for (const edit of edits) {
+    const { Target, Replacement } = (edit ?? {}) as Record<string, unknown>;
+    if (typeof Target !== "string" || typeof Replacement !== "string") return;
+    replacements.push({ before: Target, after: Replacement });
+  }
+  return { toolName: "Edit", input: { ...input, path, replacements } };
+}
+
 /** Convert a ToolCall to a displayable RunEvent. Returns null on parse error. */
 export function mapToolCallToEvent(tc: MappableToolCall): RunEvent | null {
   try {
-    const input = parseRawInput(tc.input);
     const persistedMetadata = parseMetadata(tc.metadata);
+    const rawInput = parseRawInput(tc.input);
+    const display = tc.providerId === PROVIDER_IDS.antigravity ? antigravityToolDisplay(persistedMetadata?.kind, rawInput) : undefined;
+    const toolName = display?.toolName ?? tc.toolName;
+    const input = display?.input ?? rawInput;
     // Raw input/output have a single home. The content field is only a bounded
     // header preview, never a second serialized copy of the tool payload.
     const summary = previewParams(input);
-    const content = `${tc.toolName}: ${summary}`;
+    const content = `${toolName}: ${summary}`;
 
     return {
       id: `tool-${tc.id}`,
@@ -250,7 +280,7 @@ export function mapToolCallToEvent(tc: MappableToolCall): RunEvent | null {
         runId: tc.runId ?? undefined,
         providerId: tc.providerId ?? undefined,
         status: tc.status,
-        toolName: tc.toolName,
+        toolName,
         // Set from the row's column (present from insert), unlike the
         // persisted metadata's parentToolUseId which only lands on completion.
         // The transcript grouping keys on it to keep subagent children out.

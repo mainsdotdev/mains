@@ -33,6 +33,18 @@ describe("resolveTool — Atlas Page tools", () => {
   });
 });
 
+describe("resolveTool — registration tools", () => {
+  it.each([
+    ["RegisterApp", "RegisterApp", "registerapp"],
+    ["RegisterDeliverable", "Registered file", "registerdeliverable"],
+  ])("resolves %s identically for dynamic tools and MCP", (name, displayName, groupKey) => {
+    for (const wireName of [name, `mcp__mains__${name}`]) {
+      expect(resolveTool(wireName)).toMatchObject({ displayName, groupKey, isBuiltin: true });
+      expect(resolveTool(wireName).vendorId).toBeUndefined();
+    }
+  });
+});
+
 describe("resolveTool — legacy Copilot permission labels", () => {
   it.each([["write", "Edit"], ["shell", "Bash"], ["read", "Read"], ["url", "WebFetch"]])("recognizes %s with and without a JSON payload", (kind, displayName) => {
       for (const name of [`[permission:${kind}]`, `[permission:${kind}]: {"toolCallId":"internal"}`]) {

@@ -1,4 +1,5 @@
 import type { SVGProps } from "react";
+import { Notion } from "@/components/ui/icons";
 
 type MarkProps = SVGProps<SVGSVGElement>;
 
@@ -34,6 +35,7 @@ export function mcpAppRailMark(tool: string | undefined, props: MarkProps) {
   switch (tool?.split(".", 1)[0]) {
     case "figma": return <FigmaMark {...props} />;
     case "canva": return <CanvaMark {...props} />;
+    case "notion": return <Notion {...props} monochrome />;
     case "tldraw": return <TldrawMark {...props} />;
     case "shopify": return <ShopifyMark {...props} />;
     default: return null;

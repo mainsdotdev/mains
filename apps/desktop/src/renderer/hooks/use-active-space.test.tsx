@@ -7,9 +7,10 @@ import { Provider } from "react-redux";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { Space } from "@/lib/redux/api/spaceApi";
+import workspace, { setComposerRunSpace } from "@/lib/redux/slices/workspaceSlice";
 import appSettings from "@/lib/redux/slices/appSettingsSlice";
 import backends, { setActiveBackend } from "@/lib/redux/slices/backendsSlice";
-import { ActiveSpaceOverrideProvider, SpaceModeProvider, useActiveSpace, useRememberSpaceMode } from "./use-active-space";
+import { ActiveSpaceOverrideProvider, SpaceModeProvider, useActiveSpace, useRememberMode } from "./use-active-space";
 
 const cached = vi.hoisted(() => ({
   settings: { activeSpaceId: "space-claude" },
@@ -64,11 +65,11 @@ describe("active space in the browser chat renderer", () => {
 
 function ModePickerProbe() {
   const { activeSpace } = useActiveSpace();
-  const remember = useRememberSpaceMode();
+  const remember = useRememberMode();
   const navigate = useNavigate();
   return createElement("div", {},
     createElement(Probe),
-    createElement("button", { onClick: () => activeSpace && remember(activeSpace, "work") }, "Work"),
+    createElement("button", { onClick: () => activeSpace && remember("work") }, "Work"),
     createElement("button", { onClick: () => navigate("/code/runs/old-chat") }, "Old chat"),
     createElement("button", { onClick: () => navigate("/code/repo") }, "Workspace"),
     createElement("button", { onClick: () => navigate("/code") }, "Home"),
@@ -100,4 +101,56 @@ it("keeps the home mode local to a backend and uses the open record's mode until
   expect(mode()).toBe("developer");
   act(() => { store.dispatch(setActiveBackend(null)); });
   expect(mode()).toBe("work");
+});
+
+it("keeps an old Chat route in Chat mode when every compatible Space is archived", () => {
+  cached.spaces = [
+    { ...space("space-claude", "claude_code", "developer"), isArchived: true },
+    space("cursor", "cursor", "developer"),
+  ];
+  const store = configureStore({ reducer: { appSettings, backends } });
+  render(<Provider store={store}>
+    <MemoryRouter initialEntries={["/code/runs/old-chat"]}>
+      <SpaceModeProvider><ModePickerProbe /></SpaceModeProvider>
+    </MemoryRouter>
+  </Provider>);
+  expect(screen.getByTestId("space").textContent).toBe("space-claude:claude_code:chat");
+  fireEvent.click(screen.getByText("Home"));
+  expect(screen.getByTestId("space").textContent).toBe("cursor:cursor:developer");
+});
+
+it("uses a run's exact profile and keeps Work selected when activeSpaceId changes", () => {
+  cached.spaces = [
+    space("space-claude", "claude_code", "developer"),
+    space("codex", "codex", "chat"),
+    space("codex-review", "codex", "developer"),
+    space("cursor", "cursor", "developer"),
+  ];
+  const store = configureStore({ reducer: { appSettings, backends, workspace } });
+  const tree = () => (
+    <Provider store={store}>
+      <MemoryRouter initialEntries={["/code"]}>
+        <SpaceModeProvider><ModePickerProbe /></SpaceModeProvider>
+      </MemoryRouter>
+    </Provider>
+  );
+  const view = render(tree());
+  const profile = () => screen.getByTestId("space").textContent;
+  fireEvent.click(screen.getByText("Work"));
+  expect(profile()).toBe("space-claude:claude_code:work");
+  cached.settings.activeSpaceId = "codex";
+  view.rerender(tree());
+  expect(profile()).toBe("codex:codex:work");
+  act(() => { store.dispatch(setComposerRunSpace({
+    backendId: null, mode: "work", providerId: "codex", spaceId: "codex-review",
+  })); });
+  expect(profile()).toBe("codex-review:codex:work");
+  act(() => { store.dispatch(setComposerRunSpace(null)); });
+  expect(profile()).toBe("codex:codex:work");
+  cached.settings.activeSpaceId = "cursor";
+  view.rerender(tree());
+  expect(profile()).toBe("space-claude:claude_code:work");
+  fireEvent.click(screen.getByText("Workspace"));
+  expect(profile()).toBe("cursor:cursor:developer");
+  cached.settings.activeSpaceId = "space-claude";
 });

@@ -19,15 +19,13 @@ export const terminalApi = baseApi.injectEndpoints({
       query: (options) => ({ handler: CHANNELS.terminal.create, args: [options] }),
       invalidatesTags: ["TerminalSessions"],
     }),
-    stopTerminal: builder.mutation<void, string>({
-      query: (id) => ({ handler: CHANNELS.terminal.destroy, args: [id] }),
-      invalidatesTags: ["TerminalSessions"],
-    }),
-    stopIdleTerminals: builder.mutation<string[], string>({
-      query: (workspaceId) => ({ handler: CHANNELS.terminal.destroyIdle, args: [workspaceId] }),
+    stopTerminal: builder.mutation<void, Pick<TerminalSession, "id" | "instanceId">>({
+      query: ({ id, instanceId }) => ({
+        handler: CHANNELS.terminal.destroy, args: instanceId ? [id, instanceId] : [id],
+      }),
       invalidatesTags: ["TerminalSessions"],
     }),
   }),
 });
 
-export const { useGetTerminalSessionsQuery, useCreateTerminalMutation, useStopTerminalMutation, useStopIdleTerminalsMutation } = terminalApi;
+export const { useGetTerminalSessionsQuery, useCreateTerminalMutation, useStopTerminalMutation } = terminalApi;

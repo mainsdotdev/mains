@@ -4,19 +4,33 @@ export function terminalWorkspaceKey(backendId: string, workspaceId: string): st
   return JSON.stringify([backendId, workspaceId]);
 }
 
-/** Selection only; the backend owns sessions and output, never persisted here. */
+type Selection = { key: string; id: string };
+
+// Requests can precede the workspace route or its catalog refresh. Only the
+// owning workspace consumes them. Terminal output stays in the backend.
 const terminalSlice = createSlice({
   name: "terminal",
-  initialState: { selectedByWorkspace: {} as Record<string, string> },
+  initialState: {
+    selectedByWorkspace: {} as Record<string, string>,
+    pendingByWorkspace: {} as Record<string, string[]>,
+  },
   reducers: {
-    selectTerminal(state, { payload }: PayloadAction<{ key: string; id: string }>) {
-      state.selectedByWorkspace[payload.key] = payload.id;
+    requestTerminal(state, { payload: { key, id } }: PayloadAction<Selection>) {
+      const pending = state.pendingByWorkspace[key] ??= [];
+      if (!pending.includes(id)) pending.push(id);
     },
-    forgetTerminal(state, { payload }: PayloadAction<{ key: string; id: string }>) {
-      if (state.selectedByWorkspace[payload.key] === payload.id) delete state.selectedByWorkspace[payload.key];
+    selectTerminal(state, { payload: { key, id } }: PayloadAction<Selection>) {
+      state.selectedByWorkspace[key] = id;
+      const pending = state.pendingByWorkspace[key];
+      if (pending) state.pendingByWorkspace[key] = pending.filter(item => item !== id);
+    },
+    forgetTerminal(state, { payload: { key, id } }: PayloadAction<Selection>) {
+      if (state.selectedByWorkspace[key] === id) delete state.selectedByWorkspace[key];
+      const pending = state.pendingByWorkspace[key];
+      if (pending) state.pendingByWorkspace[key] = pending.filter(item => item !== id);
     },
   },
 });
 
-export const { selectTerminal, forgetTerminal } = terminalSlice.actions;
+export const { requestTerminal, selectTerminal, forgetTerminal } = terminalSlice.actions;
 export default terminalSlice.reducer;

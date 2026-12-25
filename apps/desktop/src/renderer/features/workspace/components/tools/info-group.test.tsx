@@ -228,6 +228,19 @@ it("uses the Mate tint for the user's bubble in the Mate transcript", () => {
   expect(screen.getByText(group.events[0].content).closest(".bg-mate-user-bubble")).toBeNull();
 });
 
+it.each([
+  ["short", "ty"],
+  ["long", "This message keeps the original bubble shape."],
+  ["multiline", "hi\n\nok"],
+])("uses the same bubble radius and padding for a %s prompt", (_label, content) => {
+  const group = prompt({ browserAnnotations: [], attachments: [] });
+  group.events[0].content = content;
+  const { container } = render(<InfoGroup group={group} providerId="codex" />);
+  const classes = Array.from(container.querySelector(".bg-provider-user-bubble")!.classList);
+  expect(classes.filter((className) => /^(rounded-|min-w-|py-)/.test(className)))
+    .toEqual(["min-w-13", "py-2", "rounded-transcript-bubble"]);
+});
+
 describe("prompt document attachments", () => {
   it.each(["txt", "pdf", "docx"] as const)("opens a durable %s attachment from its card in the document preview", async (docType) => {
     const name = `Özgeçmiş.${docType}`.normalize("NFD");

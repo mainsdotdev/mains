@@ -1,6 +1,8 @@
 import { useSaveToAtlas } from "@/features/atlas/hooks/use-save-to-atlas";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
+  ARTIFACT_ACTION,
+  ArtifactCard,
   Button,
   DropdownMenu,
   DropdownMenuItem,
@@ -13,11 +15,10 @@ import { useLazyGetAppsForFileQuery } from "@/lib/redux/api";
 import { useDocumentViewer } from "@/hooks/use-document-viewer";
 import { useCapabilities } from "@/lib/platform";
 import { DOC_VIEWER_LABELS, type DocType } from "@/lib/document-viewer";
-import { DOC_TYPE_ICONS } from "../document-viewer/doc-type-icons";
 import { Globe } from "@/components/ui/icons/space";
 import { documentPreviewLimit } from "@mains/contracts/output-files";
 
-/** Artifact card for a generated Office document. Mirrors `ImageArtifact` but
+/** Artifact card for a generated document or media file. Mirrors `ImageArtifact` but
  * opens in the in-app document viewer panel instead of an image preview modal. */
 export function DocumentArtifact({
   runId,
@@ -40,11 +41,6 @@ export function DocumentArtifact({
   const [fetchApps, { data: handlerApps = [], isFetching }] =
     useLazyGetAppsForFileQuery();
   const { revealInFolder } = useCapabilities();
-
-  const ext = fileName.includes(".")
-    ? (fileName.split(".").pop() ?? "").toUpperCase()
-    : "";
-  const DocIcon = DOC_TYPE_ICONS[docType];
 
   useEffect(() => {
     if (menuOpen) void fetchApps(absPath, true);
@@ -92,47 +88,20 @@ export function DocumentArtifact({
   };
 
   return (
-    <div
-      className="relative flex items-center gap-3 w-full max-w-xl rounded-2xl bg-primary-50 dark:bg-primary-900/85 px-3 py-2.5  mb-2 shadow-sm text-primary-950 dark:text-primary"
+    <ArtifactCard
+      kind={docType}
+      name={fileName}
+      subtitle={`${DOC_VIEWER_LABELS[docType]}${byteSize !== undefined && byteSize > documentPreviewLimit(docType) ? " · Too large for inline preview" : ""}`}
       title={absPath}
+      onOpen={openInMains}
     >
-      <Button
-        type="button"
-        onClick={openInMains}
-        className="shrink-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent overflow-hidden"
-        aria-label={`Open ${fileName} in Mains`}
-      >
-        <div className="size-10 rounded-lg border border-primary-200/60 dark:border-primary-700/20 bg-primary-100/60 dark:bg-primary-900/60 flex items-center justify-center">
-          <DocIcon className="size-6" />
-        </div>
-      </Button>
-      <Button
-        type="button"
-        onClick={openInMains}
-        className="flex-1 min-w-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md"
-      >
-        <Text
-          as="div"
-          size="sm"
-          tone="contrast"
-          weight="medium"
-          className="truncate"
-        >
-          {fileName}
-        </Text>
-        <Text as="div" size="xs" tone="subtle" className="mt-0.5">
-          {DOC_VIEWER_LABELS[docType]}
-          {ext ? ` · ${ext}` : ""}
-          {byteSize !== undefined && byteSize > documentPreviewLimit(docType) ? " · Too large for inline preview" : ""}
-        </Text>
-      </Button>
       <Button
         ref={openBtnRef}
         type="button"
         onClick={openMenu}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium text-primary-800 dark:text-primary-200 bg-primary-100/80 dark:bg-primary-800/40 hover:bg-primary-200/60 dark:hover:bg-primary-700/35 transition-colors cursor-pointer"
+        className={ARTIFACT_ACTION}
       >
         Open
         <ArrowUp className="size-3.5 rotate-180" />
@@ -151,7 +120,7 @@ export function DocumentArtifact({
           <Mains className="size-4 shrink-0" />
           Open in Mains
         </DropdownMenuItem>
-        {runId && (
+        {runId && docType !== "video" && (
           <DropdownMenuItem
             disabled={atlas.saving}
             onClick={() => {
@@ -198,6 +167,6 @@ export function DocumentArtifact({
           ))
         )}
       </DropdownMenu>
-    </div>
+    </ArtifactCard>
   );
 }

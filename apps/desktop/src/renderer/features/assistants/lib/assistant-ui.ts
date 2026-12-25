@@ -11,12 +11,6 @@ export function assistantsReadyForWork(overview?: Pick<AssistantOverview, "assis
     return overview?.assistants.filter(assistant => !assistant.isArchived && !pendingSetup.has(assistant.id)) ?? [];
 }
 
-export function isAssistantWorking(overview: AssistantOverview | undefined, id: string): boolean {
-    return !!overview?.activeAssistantIds?.includes(id)
-        || !!overview?.assignments.some(task => task.toAssistantId === id && (task.status === "running" || task.status === "queued"))
-        || !!overview?.welcomes?.some(welcome => welcome.assistantId === id && (welcome.state === "generating" || welcome.state === "starting"));
-}
-
 export function assignmentDisplayTitle(title: string, taskKey: unknown): string {
     return title === "Assistant request" && typeof taskKey === "string" && taskKey.startsWith("mention:") ? "Mate request" : title;
 }

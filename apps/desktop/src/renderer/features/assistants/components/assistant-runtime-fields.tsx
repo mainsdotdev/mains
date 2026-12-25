@@ -53,11 +53,11 @@ export function AssistantRuntimeFields({ assistant, draft, disabled, onChange }:
     else onChange({ permissionMode: mode });
   }
 
-  return <>
+  return <div className="space-y-2">
+    <h3 className="text-sm font-semibold text-primary-950 dark:text-primary-50">Permissions</h3>
     <div className="space-y-3 rounded-2xl glass-card p-3.5 text-sm">
-      <h3 className="font-semibold text-primary-950 dark:text-primary-50">Permissions</h3>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-primary-600 dark:text-primary-300">{codex ? "Sandbox or profile" : "Permission mode"}</span>
+        <span className="text-primary-600 dark:text-primary-300">{codex ? "Sandbox or profile" : "Permission mode"}</span>
         {draft ? <div className={permissionSelectClassName}>
           <Select size="sm" aria-label={codex ? "Mate sandbox or profile" : "Mate permission mode"}
             value={settings.permissionMode} placeholder={permissionLabel} options={selectable}
@@ -65,7 +65,7 @@ export function AssistantRuntimeFields({ assistant, draft, disabled, onChange }:
         </div> : <span>{permissionLabel}</span>}
       </div>
       {codex && <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-primary-600 dark:text-primary-300">Approval policy</span>
+        <span className="text-primary-600 dark:text-primary-300">Approval policy</span>
         {draft ? <div className={permissionSelectClassName}>
           <Select size="sm" aria-label="Mate approval policy" value={settings.codexApprovalMode ?? ""}
             placeholder={approvalLabel} disabled={disabled || !permissions.currentData || !!permissions.error}
@@ -85,7 +85,7 @@ export function AssistantRuntimeFields({ assistant, draft, disabled, onChange }:
         if (confirmPermission && selectable.some(choice => choice.value === confirmPermission)) onChange({ permissionMode: confirmPermission });
         setConfirmPermission(undefined);
       }} />}
-  </>;
+  </div>;
 }
 
 function approvalLabelFor(value: string) {

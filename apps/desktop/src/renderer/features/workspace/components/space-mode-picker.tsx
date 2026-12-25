@@ -11,12 +11,9 @@ import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 interface SpaceModePickerProps {
   value: ModeId;
   onChange: (mode: ModeId) => void;
-  /**
-   * The space's provider. Not every agent drives every experience — a provider
-   * with one mode has nothing to pick, so the control becomes the current
-   * mode's label rather than a row of one. Omitted = unrestricted.
-   */
+  /** A single profile's restriction, or the union across available profiles. */
   providerId?: string;
+  providerIds?: readonly string[];
 }
 
 const ICON = "size-4 shrink-0";
@@ -29,7 +26,7 @@ const BUTTON =
 
 /** Selected experience: icon and its name, in one pill. */
 const SELECTED =
-  "bg-primary-200/50 text-primary-900 dark:bg-primary/5 dark:text-primary-50";
+  "bg-shell-selection text-primary-900 dark:text-primary-50";
 
 /** The other experiences stay icon-only until they are the current one. */
 const IDLE =
@@ -47,10 +44,13 @@ export function SpaceModePicker({
   value,
   onChange,
   providerId,
+  providerIds,
 }: SpaceModePickerProps) {
   // Shortcut numbers stay tied to the full list (⌘1 is always Code), so a
   // narrowed provider skips its keys rather than renumbering the rest.
-  const available = providerId ? providerModes(providerId) : MODE_IDS;
+  const available = providerIds?.length
+    ? MODE_IDS.filter((mode) => providerIds.some((id) => providerModes(id).includes(mode)))
+    : providerId ? providerModes(providerId) : MODE_IDS;
   const codeShortcut = useKeyboardShortcutBinding("navigation.code");
   const workShortcut = useKeyboardShortcutBinding("navigation.work");
   const chatShortcut = useKeyboardShortcutBinding("navigation.chat");
@@ -59,7 +59,9 @@ export function SpaceModePicker({
     work: workShortcut,
     chat: chatShortcut,
   };
-  const options = MODE_IDS.filter((mode) => available.includes(mode));
+  // A restored chat can outlive every enabled agent for its mode. Keep
+  // the current label beside the remaining modes so the user can leave it.
+  const options = MODE_IDS.filter((mode) => mode === value || available.includes(mode));
 
   const handleModeChange = (mode: ModeId) => {
     if (mode !== value) onChange(mode);

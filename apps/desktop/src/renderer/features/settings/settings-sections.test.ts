@@ -43,7 +43,7 @@ describe("Settings sections", () => {
     });
     vi.resetModules();
 
-    const { SETTINGS_NAV_GROUPS, getSettingsSection } = await import(
+    const { SETTINGS_NAV_GROUPS, getSettingsRouteId, getSettingsSection } = await import(
       "./settings-sections"
     );
 
@@ -57,12 +57,13 @@ describe("Settings sections", () => {
       "general", "appearance", "backends", "notifications", "shortcuts",
     ]);
     expect(features.items.map((item) => item.id)).toEqual([
-      "atlas", "git", "lens", "dashboard", "archive",
+      "playbooks", "atlas", "git", "lens", "dashboard", "archive",
     ]);
     expect(getSettingsSection("lens").label).toBe("Lens");
     expect(getSettingsSection("shortcuts").label).toBe("Keyboard Shortcuts");
     expect(getSettingsSection("notifications").label).toBe("Notifications");
     expect(getSettingsSection("backends").label).toBe("Connect");
+    expect(getSettingsRouteId("personalization")).toBe("general");
   });
 
   it("lists every agent provider under the Providers group", async () => {
@@ -73,10 +74,10 @@ describe("Settings sections", () => {
     expect(providers?.items.map((item) => item.id)).toEqual([
       "claude",
       "codex",
-      "copilot",
       "cursor",
       "opencode",
       "antigravity",
+      "pi",
     ]);
     expect(providers?.items.find((item) => item.id === "antigravity")?.label).toBe("Antigravity");
   });

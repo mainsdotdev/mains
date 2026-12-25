@@ -3,6 +3,7 @@ export { registerAccountIpc, unregisterAccountIpc } from "./account.ipc";
 
 // Service
 export { accountService } from "./account.service";
+export { resolveAccountAvatarPath } from "./account-avatar.storage";
 
 // Repository
 

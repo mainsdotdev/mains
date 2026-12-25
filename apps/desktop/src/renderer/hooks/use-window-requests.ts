@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useActiveSpace } from "@/hooks/use-active-space";
+import { toast } from "@/components/ui";
 import { useCapabilities } from "@/lib/platform";
+import { restartToUpdate } from "@/lib/restart-to-update";
 import { useCommandNavigation } from "@/features/command-menu/use-command-navigation";
 import { useJumpToRun, type RunJumpTarget } from "@/features/workspace/hooks/use-jump-to-run";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
@@ -57,6 +59,10 @@ export function useWindowRequests(): void {
         case "navigate":
           navigate(request.path);
           return;
+        case "installUpdate":
+          return restartToUpdate().catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : "Couldn't restart to update");
+          });
       }
     };
   }, [dispatch, jumpToRun, newChat, openWorkspace, navigate]);

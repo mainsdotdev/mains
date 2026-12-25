@@ -17,7 +17,7 @@ import { restoreOverlayFocus } from "@/lib/overlay-lifecycle";
 import { Button } from "./button";
 import { focusNextFrom } from "./focus-navigation";
 import Text, { Caption } from "./text";
-import { Close, Plus, Search, SelectOption as SelectOptionIcon } from "./icons";
+import { ArrowUp, Close, Plus, Search } from "./icons";
 import { CheckboxMark } from "./checkbox";
 import { Input } from "./input";
 
@@ -552,9 +552,9 @@ export default function Select<T extends string = string>(
         >
           {title}
         </Caption>
-        <SelectOptionIcon
+        <ArrowUp
           aria-hidden="true"
-          className={`size-3 shrink-0 text-primary-900 transition-transform duration-200 dark:text-primary-100`}
+          className="size-3.5 shrink-0 rotate-180 text-primary-900 dark:text-primary-100"
         />
       </Button>
 

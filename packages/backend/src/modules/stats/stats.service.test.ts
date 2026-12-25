@@ -3,8 +3,8 @@ import { createTestDb } from "../../../test/setup-db";
 import { createRun, createRunTurn, createToolCall, createProject, createWorkspace } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
 import { runTurns } from "../../db/schema";
-import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
-import type { ProviderId } from "@mains/contracts/provider-ids";
+import { LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { StoredProviderId } from "@mains/contracts/provider-ids";
 
 let db: DatabaseInstance;
 let cleanup: () => void;
@@ -14,7 +14,7 @@ import { statsService } from "./stats.service";
 const now = new Date("2026-10-11T12:00:00Z");
 const week = { period: "week" as const, timeZone: "Europe/Istanbul" };
 
-function turn(id: string, providerId: ProviderId, date = "2026-10-10T12:00:00Z",
+function turn(id: string, providerId: StoredProviderId, date = "2026-10-10T12:00:00Z",
   overrides: Partial<typeof runTurns.$inferInsert> = {}) {
   createRun(db, { id, providerId, createdAt: new Date("2024-01-01T00:00:00Z"), status: "succeeded" });
   return createRunTurn(db, {
@@ -62,12 +62,12 @@ describe("statsService dashboard", () => {
   it("normalizes Claude's separate cache tokens while not double-counting inclusive input", async () => {
     turn("claude", PROVIDER_IDS.claude);
     turn("codex", PROVIDER_IDS.codex);
-    turn("copilot", PROVIDER_IDS.copilot);
+    turn("copilot", LEGACY_COPILOT_PROVIDER_ID);
     const data = await statsService.getDashboard(week);
     expect(data.summary).toMatchObject({ inputTokens: 350, outputTokens: 60, totalTokens: 410, tokenReportedTurns: 3, estimatedCostUsd: null });
     expect(data.providerUsage.find((provider) => provider.providerId === PROVIDER_IDS.claude)?.totalTokens).toBe(170);
     expect(data.providerUsage.find((provider) => provider.providerId === PROVIDER_IDS.codex)?.totalTokens).toBe(120);
-    expect(data.providerUsage.find((provider) => provider.providerId === PROVIDER_IDS.copilot)?.totalTokens).toBe(120);
+    expect(data.providerUsage.find((provider) => provider.providerId === LEGACY_COPILOT_PROVIDER_ID)?.totalTokens).toBe(120);
   });
 
   it("preserves measured zero and exposes partial coverage without fabricating unknown usage", async () => {
@@ -106,7 +106,7 @@ describe("statsService dashboard", () => {
   it("does not reinterpret Codex placeholders or Copilot costs as USD", async () => {
     const modelUsage = JSON.stringify({ model: { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 40, cacheCreationInputTokens: 0, costUSD: 0 } });
     turn("codex", PROVIDER_IDS.codex, undefined, { modelUsage });
-    turn("copilot", PROVIDER_IDS.copilot, undefined, { modelUsage, costMicros: 999_000_000 });
+    turn("copilot", LEGACY_COPILOT_PROVIDER_ID, undefined, { modelUsage, costMicros: 999_000_000 });
     const data = await statsService.getDashboard(week);
     expect(data.summary.estimatedCostUsd).toBeNull();
     expect(data.modelUsage.every((model) => model.estimatedCostUsd === null)).toBe(true);
@@ -116,7 +116,7 @@ describe("statsService dashboard", () => {
   it("groups identical model ids by provider and counts multiple aliases once per turn", async () => {
     const entry = { canonicalModel: "same-model", inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 };
     turn("claude", PROVIDER_IDS.claude, undefined, { modelUsage: JSON.stringify({ default: entry, alias: entry }) });
-    turn("copilot", PROVIDER_IDS.copilot, undefined, { modelUsage: JSON.stringify({ default: entry }) });
+    turn("copilot", LEGACY_COPILOT_PROVIDER_ID, undefined, { modelUsage: JSON.stringify({ default: entry }) });
     const data = await statsService.getDashboard(week);
     expect(data.modelUsage).toHaveLength(2);
     expect(data.modelUsage.find((model) => model.providerId === PROVIDER_IDS.claude)).toMatchObject({ model: "same-model", turns: 1, completedTurns: 1, tokenReportedTurns: 1, totalTokens: 30 });

@@ -23,8 +23,8 @@ export function CheckboxMark({ checked, className }: { checked: boolean; classNa
       className={cn(
         "pointer-events-none flex size-4 shrink-0 items-center justify-center rounded-md transition-[color,background-color,box-shadow] duration-200",
         checked
-          ? "glass-outline bg-primary-800 dark:bg-primary-200"
-          : "border border-primary-500 bg-primary-100 dark:border-primary-600 dark:bg-primary-800",
+          ? "glass-outline bg-primary-500 dark:bg-primary-200"
+          : " bg-primary-200 dark:bg-primary-700",
         className,
       )}
     >
@@ -65,7 +65,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
           checked={checked}
           className={cn(
             "peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2",
-            disabled && (checked ? "opacity-50" : "border-dashed bg-transparent dark:bg-transparent"),
+            disabled && (checked ? "opacity-50" : "border border-dashed border-primary-600 bg-transparent dark:border-primary-400 dark:bg-transparent"),
           )}
         />
       </span>

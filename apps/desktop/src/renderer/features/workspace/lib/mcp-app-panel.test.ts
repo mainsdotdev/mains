@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { mcpAppConversationPath, mcpAppToolName, sameMcpApp, sameMcpAppScope } from "./mcp-app-panel";
 import { composerOwnerKey, mcpAppConversationKey } from "./ui-context";
-import { previewOwnerKey } from "./preview-tabs";
 describe("MCP App panel routing", () => {
   it("keeps assistant previews and app conversation identities separate from Code and other assistants", () => {
     const scope = { backendId: null, spaceId: "space", providerId: "codex", mode: "developer", workspaceId: "repo", assistantId: "gezici" };
     expect(mcpAppConversationPath(scope, "run")).toBe("/assistants?assistant=gezici&run=run");
     expect(mcpAppConversationPath(scope)).toBe("/assistants?assistant=gezici&run=new");
     const owner = composerOwnerKey(scope, "run");
-    expect(previewOwnerKey(scope, owner)).toBe(owner);
+    expect(owner).toBe(JSON.stringify(["local", "run", "run"]));
     expect(composerOwnerKey(scope, null)).toBe("local:assistant:gezici:draft");
     const other = { ...scope, assistantId: "testflight" };
     expect(sameMcpAppScope(scope, other)).toBe(false);
@@ -24,7 +23,7 @@ describe("MCP App panel routing", () => {
   it("keeps UI ownership distinct for different servers, resources, connectors and accounts", () => {
     const app = { server: "codex_apps", resourceUri: "ui://canvas", connectorId: "connector", linkId: "account" };
     expect(sameMcpApp(app, { ...app })).toBe(true);
-    for (const change of [{ server: "other" }, { resourceUri: "ui://other" }, { connectorId: "other" }, { linkId: "other" }])
+    for (const change of [{ server: "other" }, { environmentId: "other" }, { resourceUri: "ui://other" }, { connectorId: "other" }, { linkId: "other" }])
       expect(sameMcpApp(app, { ...app, ...change })).toBe(false);
   });
   it("returns to the normal conversation route in each mode", () => {

@@ -96,6 +96,86 @@ describe("stream text pacing", () => {
     expect(view.result.current.startsWith(text)).toBe(true);
   });
 
+  it.each([60, 120])("bounds a burst that finishes during the initial buffer at %i Hz", (hz) => {
+    const view = stream();
+    const text = "😀".repeat(2000);
+    const step = 1000 / hz;
+    view.rerender({ text, enabled: true });
+    for (let i = 0; i < hz / 10; i++) frame(step);
+    expect(view.result.current).toBe("");
+    view.rerender({ text, enabled: false });
+    frame(step);
+    expect(view.result.current).toBe("");
+
+    const start = now;
+    while (now - start < 350) {
+      const previous = view.result.current;
+      frame(step);
+      expect(view.result.current.startsWith(previous)).toBe(true);
+      expect(view.result.current.length % 2).toBe(0);
+    }
+    expect(view.result.current.length).toBeGreaterThan(text.length / 3);
+    expect(view.result.current.length).toBeLessThan(2 * text.length / 3);
+    // Allow frame quantization around the 700 ms deadline.
+    while (frames.size && now - start < 700 + step) frame(step);
+    expect(view.result.current).toBe(text);
+    expect(frames.size).toBe(0);
+  });
+
+  it("includes a late persisted suffix without restarting the final reveal", () => {
+    const view = stream();
+    const text = "a".repeat(1000);
+    view.rerender({ text, enabled: true });
+    view.rerender({ text, enabled: false });
+    frame(0);
+    frame(350);
+    const prefix = view.result.current;
+    view.rerender({ text: text + " final", enabled: false });
+    expect(view.result.current).toBe(prefix);
+    frame(350);
+    expect(view.result.current).toBe(text + " final");
+    expect(frames.size).toBe(0);
+  });
+
+  it("retires a pending finish when a stream resumes even between frames", () => {
+    const view = stream();
+    const text = "a".repeat(1000);
+    view.rerender({ text, enabled: true });
+    view.rerender({ text, enabled: false });
+    frame(0);
+    frame(350);
+    view.rerender({ text, enabled: true });
+    view.rerender({ text, enabled: false });
+    frame(0);
+    frame(350);
+    expect(view.result.current.length).toBeLessThan(text.length);
+    frame(350);
+    expect(view.result.current).toBe(text);
+    expect(frames.size).toBe(0);
+  });
+
+  it("does not stretch a short tail to the deadline", () => {
+    const view = stream();
+    const text = "A small reply.";
+    view.rerender({ text, enabled: true });
+    view.rerender({ text, enabled: false });
+    for (let i = 0; i < 24; i++) frame(1000 / 60);
+    expect(view.result.current).toBe(text);
+    expect(frames.size).toBe(0);
+  });
+
+  it("cancels the final reveal when the report is replaced", () => {
+    const view = stream();
+    const text = "a".repeat(1000);
+    view.rerender({ text, enabled: true });
+    view.rerender({ text, enabled: false });
+    frame(0);
+    frame(350);
+    view.rerender({ text: "Replacement", enabled: false });
+    expect(view.result.current).toBe("Replacement");
+    expect(frames.size).toBe(0);
+  });
+
   it("buffers the first live chunk but shows settled history immediately", () => {
     const view = renderHook(({ enabled }) => useSmoothText("New answer", enabled), {
       initialProps: { enabled: true },

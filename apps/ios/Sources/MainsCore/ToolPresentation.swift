@@ -136,17 +136,19 @@ public struct ToolPresentation: Sendable {
         let params = Self.unwrap(call.input ?? .null)
         let output = Self.unwrap(call.output ?? .null)
         let status = call.statusForDisplay(overriding: status)
+        let skipped = call.metadata?["skippedAfterQuestion"].bool == true
         running = ["running", "queued"].contains(status)
         failed = ["error", "failed"].contains(status)
         deferredInput = params["type"].string == "mains/deferred-tool-output"
         deferredOutput = output["type"].string == "mains/deferred-tool-output"
-        kind = builtin?.kind ?? .generic
+        kind = skipped ? .generic : builtin?.kind ?? .generic
         // Desktop's dedicated and MCP displays render their result, not a raw
         // argument disclosure. Only its unknown-tool fallback shows Input.
-        showsInput = builtin == nil && !lower.hasPrefix("mcp__")
+        showsInput = !skipped && builtin == nil && !lower.hasPrefix("mcp__")
         name = builtin?.name ?? integration?.name ?? Self.friendlyName(call.toolName)
         let queryOnly = kind == .web && params["url"].string?.isEmpty != false && params["query"].string?.isEmpty == false
-        if queryOnly { verb = running ? "Searching" : "Searched" }
+        if skipped { verb = "Skipped after question" }
+        else if queryOnly { verb = running ? "Searching" : "Searched" }
         else if let builtin { verb = running ? builtin.active : builtin.verb }
         else if let integration { verb = running ? integration.active : integration.name }
         else { verb = name }
@@ -178,7 +180,8 @@ public struct ToolPresentation: Sendable {
             else if integration != nil { summary = "" }
             else { summary = Self.string(params, ["description", "summary", "skill", "name", "question", "query", "title", "message"]) }
         }
-        detail = String((deferredInput ? params["preview"].string ?? summary : summary).replacingOccurrences(of: "\n", with: " ").prefix(300))
+        detail = skipped ? (path.isEmpty ? name : TranscriptMedia.fileName(path))
+            : String((deferredInput ? params["preview"].string ?? summary : summary).replacingOccurrences(of: "\n", with: " ").prefix(300))
         input = deferredInput ? params["preview"].string ?? "" : Self.hasInputContent(params) ? Self.text(params) : ""
         var outputText = deferredOutput ? output["preview"].string ?? "" : Self.text(output)
         var files = (output["filenames"].array.isEmpty ? output["files"].array : output["filenames"].array).compactMap(\.string)
@@ -420,6 +423,12 @@ public struct ToolGroupPresentation: Sendable {
         var clauses: [String: Clause] = [:], vendors: [String] = [], vendorIDs: Set<String> = []
         var vendorOrder = Int.max
         for (order, call) in calls.enumerated() {
+            if call.metadata?["skippedAfterQuestion"].bool == true {
+                let key = "skipped-after-question"
+                if clauses[key] != nil { clauses[key]?.count += 1 }
+                else { clauses[key] = Clause(phrase: .init("skipped an action after a question", "skipped actions after a question", 0), order: order, count: 1) }
+                continue
+            }
             let lower = call.toolName.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             let bare = lower.replacingOccurrences(of: "mcp__mains__", with: "")
             if let vendor = ToolPresentation.integration(for: lower),
@@ -458,7 +467,7 @@ public struct TranscriptGroup: Identifiable, Sendable {
         var lastBrowserCall: (groupIndex: Int, turnID: Int?)?
         var followsBrowserActivity = false
         for row in rows {
-            if row.kind == .prompt { lastBrowserCall = nil }
+            if row.isSectionBoundary { lastBrowserCall = nil }
             if row.kind == .browserActivity {
                 if let call = lastBrowserCall, call.turnID == nil || row.turnID == nil || call.turnID == row.turnID {
                     groups[call.groupIndex].browserActivity = row

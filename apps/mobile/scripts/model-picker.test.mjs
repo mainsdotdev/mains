@@ -12,6 +12,16 @@ import {
 
 const ids = (...names) => names.map((id) => ({ id }));
 
+test("Pi keeps the exact CLI order and distinguishes Off from no selection", () => {
+  const levels = ["off", "next", "max"];
+  const menu = effortControlFor("pi", levels, "", false);
+  assert.deepEqual(menu, { kind: "list", options: levels });
+  assert.equal(effortChoiceLabel(menu, ""), "Default");
+  assert.equal(effortChoiceLabel(menu, "off"), "Off");
+  assert.deepEqual(effortControlFor("pi", ["high", "max"], "", false), { kind: "list", options: ["high", "max"] });
+  assert.deepEqual(effortControlFor("pi", [], "", false), { kind: "hidden" });
+});
+
 test("a long catalogue keeps five models and pins the selected one inside them", () => {
   const models = ids("a", "b", "c", "d", "e", "f", "g");
   const folded = previewModels(models, "b", false);

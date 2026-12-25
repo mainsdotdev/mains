@@ -72,6 +72,23 @@ public enum Wire {
         return result
     }
 
+    /// Fast path for the UTC millisecond timestamps produced by Date.toISOString().
+    /// Leave legacy dates, offsets and noncanonical input to the original decoder.
+    private static func serverDate(_ text: String) -> Date? {
+        let bytes = text.utf8
+        let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        guard bytes.count == 24, bytes.last == UInt8(ascii: "Z"),
+              bytes.dropLast().suffix(3).allSatisfy(digits.contains),
+              let date = try? style.parse(text), date.timeIntervalSince1970 >= 0 else { return nil }
+
+        // The style normalizes invalid fields such as second 60. Check the calendar
+        // and clock through the decimal point. Formatting the fraction can truncate
+        // a millisecond due to floating-point precision, so round it separately.
+        guard bytes.dropLast(4).elementsEqual(style.format(date).utf8.dropLast(4)) else { return nil }
+        return Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1000).rounded() / 1000)
+    }
+
     public static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -80,6 +97,7 @@ public enum Wire {
             let text: String
             if let tagged = try? container.decode([String: String].self), let value = tagged["$date"] { text = value }
             else { text = try container.decode(String.self) }
+            if let date = serverDate(text) { return date }
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             if let date = formatter.date(from: text) { return date }

@@ -104,6 +104,26 @@ const project: Collection = {
   updatedAt: new Date(0),
 };
 
+describe("ChatItem providers", () => {
+  it("uses the Codex provider color for a solo icon in both themes", () => {
+    const { row } = setup();
+    const mark = within(row).getByTitle("Codex").querySelector("svg");
+    expect(Array.from(mark?.classList ?? []).filter((name) => name.includes("text-"))).toEqual(["text-codex"]);
+  });
+
+  it("shows every provider once without a counter and keeps the current provider in front", () => {
+    const { row } = setup({
+      previousProviderIds: ["codex", "claude_code", "unknown", "claude_code", "cursor", "antigravity", "opencode"],
+    });
+    const stack = within(row).getByTitle("Claude, Cursor, Antigravity, OpenCode, Codex (current)");
+    const marks = stack.querySelectorAll(":scope > svg");
+    expect(marks).toHaveLength(5);
+    expect(stack.textContent).not.toMatch(/\+\d+/);
+    expect(marks[0].classList.contains("text-claude")).toBe(true);
+    expect(marks[4].classList.contains("text-codex")).toBe(true);
+  });
+});
+
 describe("ChatItem hover card", () => {
   it("marks actual worktree chats and exposes their branch in the row", () => {
     setup({ mode: "developer" }, [], { branch: "codex/login", isWorktree: true });

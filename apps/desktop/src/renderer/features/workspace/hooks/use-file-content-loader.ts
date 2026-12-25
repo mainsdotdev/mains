@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { useStore } from "react-redux";
+import type { RootState } from "@/lib/redux";
 import { appApi } from "@/lib/transport";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import {
@@ -24,6 +26,7 @@ export function useFileContentLoader(
   rootPath: string | undefined,
 ) {
   const dispatch = useAppDispatch();
+  const store = useStore<RootState>();
 
   useEffect(() => {
     if (
@@ -38,6 +41,7 @@ export function useFileContentLoader(
 
     let cancelled = false;
     const filePath = selectedFile.fullPath;
+    const isCurrent = () => !cancelled && store.getState().workspace.selectedFile === selectedFile;
 
     async function loadFileContent() {
       dispatch(setFileContentLoading(true));
@@ -49,7 +53,7 @@ export function useFileContentLoader(
             filePath,
           });
 
-        if (cancelled) return;
+        if (!isCurrent()) return;
 
         if (result.success) {
           dispatch(setSelectedFileContent(result.data));
@@ -57,7 +61,7 @@ export function useFileContentLoader(
           dispatch(setFileContentError(result.error));
         }
       } catch (err) {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         dispatch(
           setFileContentError(
             err instanceof Error ? err.message : "Unknown error",
@@ -71,5 +75,5 @@ export function useFileContentLoader(
     return () => {
       cancelled = true;
     };
-  }, [selectedFile, rootPath, dispatch]);
+  }, [selectedFile, rootPath, dispatch, store]);
 }

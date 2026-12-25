@@ -2,27 +2,36 @@
 import { createRef, type RefObject } from "react";
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { ok } from "@mains/contracts/service-response";
+import { toastStore } from "@/components/ui";
 import { baseApi } from "@/lib/redux/api/baseApi";
 import { resetTransport, setTransport } from "@/lib/transport";
+import { useRunActivityLifecycle } from "../hooks/use-run-activity";
+import { useStreamingEvents } from "../hooks/use-streaming-events";
+import { mergeTranscriptStreams } from "../lib/merge-transcript-streams";
 import type { Run, RunEvent } from "../types";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
 
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
+const auth = vi.hoisted(() => ({
+  open: vi.fn(), account: vi.fn(), models: vi.fn(), signedOut: false, fetchingModels: false,
+}));
 const jumpToRun = vi.hoisted(() => vi.fn());
 vi.mock("../hooks/use-jump-to-run", () => ({ useJumpToRun: () => jumpToRun }));
-vi.mock("./tools/info-group", () => ({ InfoGroup: ({ group }: { group: { events: RunEvent[] } }) => group.events.map((event) => <p key={event.id}>{event.content}</p>) }));
+vi.mock("./tools/info-group", () => ({
+  InfoGroup: ({ group, providerId }: { group: { events: RunEvent[] }; providerId?: string }) =>
+    group.events.map((event) => <p key={event.id} data-provider={providerId}>{event.content}</p>),
+}));
 vi.mock("./editor-content", () => ({ EditorContent: () => null }));
 vi.mock("./issue-tab-content", () => ({ IssueTabContent: () => null }));
 vi.mock("./signal-tab-content", () => ({ SignalTabContent: () => null }));
-vi.mock("./note-tab-content", () => ({ NoteTabContent: () => null }));
 vi.mock("./turn-rail", () => ({ TurnRail: () => null }));
 vi.mock("./realtime-voice-bar", () => ({ RealtimeVoiceBar: () => null }));
-vi.mock("./provider-auth-notice", () => ({ ProviderAuthNotice: () => null }));
+vi.mock("../hooks/use-provider-auth-terminal", () => ({ useProviderAuthTerminal: () => ({ open: auth.open }) }));
 vi.mock("./turn-changes-card", () => ({ TurnChangesCard: () => <div>Workspace edited files</div> }));
 vi.mock("../hooks/use-plugin-logos", () => ({ usePluginLogoMap: () => new Map(), normalizeSlug: (name: string) => name, renderPluginIcon: () => null }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => vi.fn() }));
@@ -30,12 +39,22 @@ vi.mock("@/hooks/use-local-image-url", () => ({ useLocalImageUrl: () => undefine
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ showTurnChanges: settings.showTurnChanges }) }));
 vi.mock("@/lib/redux/api", () => ({
   useGetAppSettingsQuery: () => ({ data: settings }),
-  useGetProviderAccountInfoQuery: () => ({ data: { account: { id: "account" } } }),
-  useGetProviderModelsQuery: () => ({ data: [] }),
+  useGetProviderAccountInfoQuery: (id: string) => ({
+    currentData: { account: auth.signedOut ? null : { id: "account" } }, refetch: () => auth.account(id),
+  }),
+  useGetProviderModelsQuery: (id: string) => ({ data: [], refetch: () => auth.models(id), isFetching: auth.fetchingModels }),
 }));
 
 beforeEach(() => { settings.showToolCalls = true; settings.showTurnChanges = false; });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  auth.signedOut = false;
+  auth.fetchingModels = false;
+  auth.account.mockReset();
+  auth.models.mockReset();
+  auth.open.mockClear();
+  toastStore.dismissAll();
+});
 const run: Run = { id: "run", workspaceId: "ws", status: "running", providerId: "codex", mode: "developer", goal: "Refactor" };
 const prompt: RunEvent = { id: "prompt", type: "artifact", content: "Refactor", timestamp: new Date(1000), metadata: { kind: "user-prompt" } };
 const read: RunEvent = { id: "read", type: "tool_call", content: "Read:", timestamp: new Date(2000), metadata: { toolName: "Read", status: "done", input: { file_path: "hero.tsx" } } };
@@ -45,6 +64,96 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("rechecks the failed run's account and models without opening sign-in", async () => {
+  const failed: Run = { ...run, providerId: "claude_code", status: "failed", lastError: "Invalid API key" };
+  const events = () => <WorkspaceEvents {...props} runs={[failed]} currentEvents={[prompt]} />;
+  auth.account.mockResolvedValue({ data: { account: { type: "apiKey" } } });
+  auth.models.mockResolvedValue({ data: [] });
+  const view = render(events());
+  expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  const check = view.getByRole("button", { name: "Check again" }) as HTMLButtonElement;
+  fireEvent.click(check);
+  expect(auth.account).toHaveBeenCalledExactlyOnceWith("claude_code");
+  expect(auth.models).toHaveBeenCalledExactlyOnceWith("claude_code");
+  expect(auth.open).not.toHaveBeenCalled();
+  await waitFor(() => expect(toastStore.toasts[0]?.message).toContain("Resend your message"));
+  expect(view.getByText("Authentication expired")).toBeTruthy();
+
+  auth.fetchingModels = true;
+  view.rerender(events());
+  expect(check.disabled).toBe(true);
+  auth.fetchingModels = false;
+  auth.signedOut = true;
+  view.rerender(events());
+  expect(view.queryByText("Authentication expired")).toBeNull();
+});
+
+it("reports a failed recheck even when the query still has cached account data", async () => {
+  auth.account.mockResolvedValue({ isError: true, data: { account: { type: "chatgpt" } } });
+  auth.models.mockResolvedValue({ data: [] });
+  const failed: Run = { ...run, status: "failed", lastError: "Authentication failed" };
+  const view = render(<WorkspaceEvents {...props} runs={[failed]} currentEvents={[prompt]} />);
+  fireEvent.click(view.getByRole("button", { name: "Check again" }));
+  await waitFor(() => expect(toastStore.toasts[0]?.type).toBe("error"));
+  expect(view.getByRole("button", { name: "Sign in" })).toBeTruthy();
+});
+
+it("forks from the selected Claude reply, including inherited history, with no timestamp guess", () => {
+  const finished: Run = { ...run, providerId: "claude_code", status: "succeeded" };
+  const turns = [1, 2].map(id => ({ id, runId: run.id, turnIndex: id - 1, promptContent: "Q", responseContent: "Repeated",
+    startedAt: 1000, endedAt: 1000, elapsedMs: 0, status: "completed" as const, model: null, createdAt: 1000,
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costMicros: null, modelUsage: null, metadata: null }));
+  const currentEvents = turns.flatMap(({ id }) => [
+    { ...prompt, id: `q${id}`, metadata: { kind: "user-prompt", turnId: id } },
+    { ...prompt, id: `artifact-${id * 5}`, content: "Repeated", metadata: { kind: "report",
+      source: "assistant.message", providerMessageId: `msg-${id}`, turnId: id, messagePhase: "final_answer" } },
+  ]);
+  const onForkRun = vi.fn().mockResolvedValue("branch");
+  const base = { ...props, runs: [finished], variant: "claude" as const, onForkRun };
+  const view = render(<WorkspaceEvents {...base} currentEvents={currentEvents} turns={turns} />);
+  const buttons = () => view.queryAllByRole("button", { name: "Fork from here" });
+  expect(buttons()).toHaveLength(2);
+  fireEvent.click(buttons()[0]);
+  expect(onForkRun).toHaveBeenCalledExactlyOnceWith(run.id, { lastMessageArtifactId: 5 });
+  const inherited = currentEvents.map(item => ({ ...item, metadata: { ...item.metadata, forkHistory: true, turnId: undefined } }));
+  view.rerender(<WorkspaceEvents {...base} currentEvents={inherited} turns={[]} />);
+  fireEvent.click(buttons()[1]);
+  expect(onForkRun).toHaveBeenLastCalledWith(run.id, { lastMessageArtifactId: 10 });
+  view.rerender(<WorkspaceEvents {...base} currentEvents={currentEvents} turns={turns} runs={[{ ...finished, status: "running" }]} />);
+  expect(buttons()).toHaveLength(0);
+});
+
+it("forks at the clicked Codex reply, including saved replies before this chat's first message", () => {
+  const finished: Run = { ...run, status: "succeeded" };
+  const turns = [1, 2].map((id) => ({
+    id, runId: run.id, turnIndex: id - 1, promptContent: `Q${id}`, responseContent: `A${id}`,
+    startedAt: 1000, endedAt: 1000, elapsedMs: 0, status: "completed" as const,
+    model: null, createdAt: 1000, inputTokens: null, outputTokens: null, cacheReadTokens: null,
+    cacheWriteTokens: null, costMicros: null, modelUsage: null, metadata: { providerTurnId: `native-${id}` },
+  }));
+  const currentEvents = turns.flatMap(({ id }) => [
+    { ...prompt, id: `q${id}`, content: `Q${id}`, metadata: { kind: "user-prompt", turnId: id } },
+    { ...prompt, id: `a${id}`, content: `A${id}`, metadata: { kind: "report", source: "agent_message", turnId: id, messagePhase: "final_answer" } },
+  ]);
+  const onForkRun = vi.fn().mockResolvedValue("branch");
+  const view = render(<WorkspaceEvents {...props} runs={[finished]} currentEvents={currentEvents} turns={turns} onForkRun={onForkRun} />);
+  const buttons = () => view.queryAllByRole("button", { name: "Fork from here" });
+  expect(buttons()).toHaveLength(2);
+  fireEvent.click(buttons()[0]);
+  expect(onForkRun).toHaveBeenCalledExactlyOnceWith(run.id, "native-1");
+  view.rerender(<WorkspaceEvents {...props} currentEvents={currentEvents} turns={turns} onForkRun={onForkRun} />);
+  expect(buttons()).toHaveLength(0);
+
+  const inherited = currentEvents.slice(0, 2).map((item) => ({
+    ...item, metadata: { ...item.metadata, turnId: undefined, forkHistory: true, forkTurnId: "native-1" },
+  }));
+  view.rerender(<WorkspaceEvents {...props} runs={[{ ...finished, id: "branch" }]} activeTab="branch"
+    currentEvents={inherited} turns={[]} onForkRun={onForkRun} />);
+  expect(buttons()).toHaveLength(1);
+  fireEvent.click(buttons()[0]);
+  expect(onForkRun).toHaveBeenLastCalledWith("branch", "native-1");
+});
 
 it("mounts the follow-up anchor after the latest reply inside the scrolling transcript", () => {
   const reply: RunEvent = { id: "reply", type: "artifact", content: "The tests are configured.", timestamp: new Date(4000),
@@ -86,6 +195,73 @@ it("anchors Claude's stored suggestion after the reply until the next user messa
   view.rerender(<WorkspaceEvents {...eventProps} currentEvents={[...eventProps.currentEvents, nextPrompt]}
     onSuggestionSelect={onSuggestionSelect} onFollowUpAnchorChange={onFollowUpAnchorChange} />);
   expect(onFollowUpAnchorChange).toHaveBeenLastCalledWith(null);
+});
+
+it("shows the provider icons and direction only for a recorded in-place handoff", () => {
+  const turns = [1, 2].map(id => ({ id, runId: run.id, turnIndex: id - 1, promptContent: "Q", responseContent: "A",
+    startedAt: id * 1000, endedAt: id * 1000, elapsedMs: 0, status: "completed" as const, createdAt: id * 1000,
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costMicros: null, modelUsage: null,
+    model: id === 1 ? "gpt-6.1-terra" : "claude-sonnet-5-5", metadata: id === 1 ? { handoffProviderId: "codex" } : null }));
+  const currentEvents = turns.flatMap(({ id }) => [
+    { ...prompt, id: `q${id}`, content: `Prompt ${id}`, metadata: { kind: "user-prompt", turnId: id } },
+    { ...prompt, id: `a${id}`, content: `Answer ${id}`, metadata: { kind: "report", turnId: id, messagePhase: "final_answer" } },
+  ]);
+  const base = { ...props, runs: [{ ...run, providerId: "claude_code" }], variant: "claude" as const, currentEvents };
+  const view = render(<WorkspaceEvents {...base} turns={turns} />);
+  expect(view.getByText("Prompt 1").dataset.provider).toBe("codex");
+  expect(view.getByText("Prompt 2").dataset.provider).toBe("claude_code");
+  const note = view.getByRole("note", { name: "Context handoff from Codex (6.1 Terra) to Claude (Sonnet 5.5)" });
+  expect(note.textContent).toContain("Context handoff");
+  expect(note.textContent).toMatch(/6\.1 Terra.*→.*Sonnet 5\.5/);
+  expect(note.querySelectorAll(".border-dashed")).toHaveLength(2);
+  expect(view.getByTitle("Codex (6.1 Terra)").querySelector("svg")).toBeTruthy();
+  expect(view.getByTitle("Claude (Sonnet 5.5)").querySelector("svg.text-claude")).toBeTruthy();
+  expect(view.getByText("Sonnet 5.5").closest(".text-claude")).toBeNull();
+  expect(view.queryByText(/Model changed from/)).toBeNull();
+
+  // A switch updates the run before the history refresh stamps the old turns.
+  const switched = { ...props, runs: [{ ...run, configSnapshot: { handoffPending: true } }], currentEvents };
+  view.rerender(<WorkspaceEvents {...switched} turns={turns} />);
+  expect(view.getByText("Prompt 2").dataset.provider).toBe("claude_code");
+  expect(view.getByRole("note", { name: /Context handoff from Codex .* to Claude/ })).toBeTruthy();
+  const refreshed = [turns[0], { ...turns[1], metadata: { handoffProviderId: "claude_code" } }];
+  view.rerender(<WorkspaceEvents {...switched} turns={refreshed} />);
+  expect(view.getByText("Prompt 2").dataset.provider).toBe("claude_code");
+
+  view.rerender(<WorkspaceEvents {...base} turns={turns.map(turn => ({ ...turn, metadata: null }))} />);
+  expect(view.getByText("Prompt 1").dataset.provider).toBe("claude_code");
+  expect(view.queryByText("Context handoff")).toBeNull();
+  expect(view.getByRole("note", { name: /Model changed from/ })).toBeTruthy();
+});
+
+it("keeps Claude fork bubbles and puts one handoff notice before the first Codex prompt", () => {
+  const inherited = [
+    { ...prompt, id: "fork-prompt", content: "Inherited Claude prompt",
+      metadata: { kind: "user-prompt", forkHistory: true, forkProviderId: "claude_code" } },
+    { ...prompt, id: "fork-reply", content: "Inherited Claude reply",
+      metadata: { kind: "report", forkHistory: true, forkProviderId: "claude_code" } },
+  ];
+  const codexPrompts = [1, 2].map(id => ({ ...prompt, id: `prompt-${id}`, content: `Codex prompt ${id}`,
+    timestamp: new Date((id + 1) * 1000), metadata: { kind: "user-prompt", turnId: id } }));
+  const turns = [1, 2].map(id => ({ id, runId: run.id, turnIndex: id - 1, promptContent: `Q${id}`, responseContent: "A",
+    startedAt: (id + 1) * 1000, endedAt: (id + 1) * 1000, elapsedMs: 0, status: "completed" as const, createdAt: (id + 1) * 1000,
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, costMicros: null, modelUsage: null,
+    model: "gpt-6.1-terra", metadata: id === 1 ? { forkPredecessorProviderId: "claude_code" } : null }));
+
+  const view = render(<WorkspaceEvents {...props} currentEvents={inherited} turns={[]} />);
+  expect(view.getByText("Inherited Claude prompt").dataset.provider).toBe("claude_code");
+  expect(view.queryByText("Context handoff")).toBeNull();
+
+  view.rerender(<WorkspaceEvents {...props} currentEvents={[...inherited, ...codexPrompts]} turns={turns} />);
+  const notice = view.getByRole("note", { name: /Context handoff from Claude to Codex/ });
+  const first = view.getByText("Codex prompt 1");
+  expect(view.getByText("Inherited Claude prompt").dataset.provider).toBe("claude_code");
+  expect(first.dataset.provider).toBe("codex");
+  expect(notice.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(view.getAllByText("Context handoff")).toHaveLength(1);
+
+  view.rerender(<WorkspaceEvents {...props} currentEvents={codexPrompts} turns={turns} />);
+  expect(view.getByRole("note", { name: /Context handoff from Claude to Codex/ })).toBeTruthy();
 });
 
 it("labels the handoff with the source provider and opens that chat", async () => {
@@ -201,6 +377,25 @@ it("shows assistant messages as a conversation without technical groups or activ
   ]);
 });
 
+it("hides stale Mate activity after the backend disconnects", () => {
+  const assistant = { id: "gezici", name: "Gezici", avatar: { shape: "kite", color: "lime" } } as const;
+  setTransport({ kind: "test", invoke: vi.fn(), status: () => "offline", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  try {
+    const view = render(<WorkspaceEvents {...props} appearance="assistant" assistant={assistant} />);
+    expect(view.queryByRole("status", { name: "Gezici is responding" })).toBeNull();
+    view.unmount();
+  } finally {
+    resetTransport();
+  }
+});
+
+it("labels a queued Mate separately from an active thought", () => {
+  const assistant = { id: "gezici", name: "Gezici", avatar: { shape: "kite", color: "lime" } } as const;
+  const view = render(<WorkspaceEvents {...props} appearance="assistant" assistant={assistant} runs={[{ ...run, status: "queued" }]} />);
+  const status = view.getByRole("status", { name: "Gezici is queued" });
+  expect(status.textContent).toBe("Queued");
+});
+
 it("shows the active assistant's avatar and live activity until a reply streams or input is required", () => {
   const assistant = { id: "gezici", name: "Gezici", avatar: { shape: "kite", color: "lime" } } as const;
   const assistantProps = { ...props, appearance: "assistant" as const, assistant };
@@ -243,6 +438,114 @@ it("keeps an in-flight row running when thought and progress snapshots arrive", 
   expect(view.queryByText("Running npm test")).toBeNull();
   fireEvent.click(view.getByRole("button", { name: /read a file, ran a command/i }));
   expect(view.getByText("Running npm test")).toBeTruthy();
+});
+
+it.each(["default", "assistant"] as const)("restores the %s Thinking line after a Codex sleep completes", async (appearance) => {
+  const listeners = new Set<(data: unknown) => void>();
+  setTransport({
+    kind: "test",
+    invoke: async () => ok(undefined),
+    status: () => "connected",
+    onStatusChange: () => () => {},
+    subscribe(channel, listener) {
+      if (channel === CHANNELS.runs.ephemeralEvent) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const persisted = new Set<string>();
+  function Transcript({ events }: { events: RunEvent[] }) {
+    useRunActivityLifecycle();
+    const { streamingEvents } = useStreamingEvents(run.id, persisted);
+    return <WorkspaceEvents {...props} appearance={appearance} currentEvents={mergeTranscriptStreams(events, streamingEvents, false)} />;
+  }
+  const sendSleep = (content: string) => act(() => {
+    for (const listener of listeners) listener({ runId: run.id, ts: 4000, event: {
+      type: "artifact", kind: "sleep", streamId: "codex-sleep-run-turn-item", content,
+    } });
+  });
+  const view = render(<Transcript events={[prompt]} />);
+  try {
+    const thinking = view.getByText("Thinking");
+    sendSleep("Sleeping");
+    const sleeping = await view.findByText("Sleeping");
+    expect(sleeping).toBe(thinking);
+    expect(sleeping.closest("[data-transcript-list]")).toBeNull();
+    expect(sleeping.classList.contains("shine-text")).toBe(false);
+
+    sendSleep("");
+    expect(await view.findByText("Thinking")).toBe(thinking);
+    expect(thinking.classList.contains("shine-text")).toBe(true);
+    expect(view.queryByText("Sleeping")).toBeNull();
+
+    if (appearance === "default") {
+      view.rerender(<Transcript events={props.currentEvents} />);
+      expect(view.getByText("Running npm test")).toBeTruthy();
+      sendSleep("Sleeping");
+      await view.findByText("Sleeping");
+      expect(view.queryByText("Running npm test")).toBeNull();
+      sendSleep("");
+      expect(await view.findByText("Running npm test")).toBeTruthy();
+      expect(view.queryByText("Sleeping")).toBeNull();
+    }
+  } finally {
+    view.unmount();
+    resetTransport();
+  }
+});
+
+it("shows Antigravity's latest thought only in the single-line activity footer", async () => {
+  const listeners = new Set<(data: unknown) => void>();
+  setTransport({
+    kind: "test", invoke: async () => ok(undefined), status: () => "connected", onStatusChange: () => () => {},
+    subscribe(channel, listener) {
+      if (channel === CHANNELS.runs.ephemeralEvent) listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  });
+  const agy = { ...run, providerId: "antigravity" };
+  const persisted = new Set<string>();
+  function Transcript() {
+    useRunActivityLifecycle();
+    const { streamingEvents } = useStreamingEvents(agy.id, persisted);
+    return <WorkspaceEvents {...props} runs={[agy]} variant="antigravity"
+      currentEvents={mergeTranscriptStreams([prompt], streamingEvents, false)} />;
+  }
+  const send = (source: string, streamId: string, content: string) => act(() => {
+    for (const listener of listeners) listener({ runId: agy.id, ts: 4000, event: {
+      type: "artifact", kind: "report", streamId, content, metadata: { source },
+    } });
+  });
+  const view = render(<Transcript />);
+  try {
+    const sendThought = (content: string) => send("agent_thought_streaming", "antigravity-run-turn-thought", content);
+    const first = "**Checking animation.**";
+    sendThought(first);
+    const line = await view.findByText("Checking animation.");
+    expect(line.closest("[data-transcript-list]")).toBeNull();
+    expect(line.classList.contains("truncate")).toBe(true);
+
+    const next = `${first}\n\nMeasuring the exit duration.`;
+    sendThought(next);
+    expect(await view.findByText("Measuring the exit duration.")).toBe(line);
+    expect(view.queryByText(/Checking animation/)).toBeNull();
+
+    sendThought(`${next} Checking the next fr`);
+    expect(await view.findByText("Checking the next fr")).toBe(line);
+    expect(view.queryByText(/Measuring the exit duration/)).toBeNull();
+    sendThought(`${next} Checking the next frame.`);
+    expect(await view.findByText("Checking the next frame.")).toBe(line);
+    sendThought(`${next} Checking the next frame.\n\n`);
+    expect(await view.findByText("Checking the next frame.")).toBe(line);
+
+    sendThought("");
+    expect(await view.findByText("Thinking")).toBeTruthy();
+    expect(view.queryByText(/Checking the next frame/)).toBeNull();
+    send("agent_message_streaming", "antigravity-run-turn-0", "The animation is ready.");
+    expect((await view.findByText("The animation is ready.")).closest("[data-transcript-list]")).toBeTruthy();
+  } finally {
+    view.unmount();
+    resetTransport();
+  }
 });
 
 it.each(["artifact", "log"] as const)("retires an earlier %s thought when the reply arrives, while showing newer thoughts", (type) => {

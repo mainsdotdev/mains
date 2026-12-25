@@ -1,3 +1,3 @@
 export { SessionPanel } from "./session-panel";
-export { SessionPanelTrigger } from "./session-panel-trigger";
+export { useSessionProject } from "./use-session-project";
 export { useRunningServerSessions } from "./use-running-server-sessions";

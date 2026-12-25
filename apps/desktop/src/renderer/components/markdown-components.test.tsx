@@ -13,6 +13,7 @@ import {
 const linkHarness = vi.hoisted(() => ({
   openLink: vi.fn(),
   openFile: vi.fn(),
+  useOpenFileInEditor: vi.fn(),
   openHtmlFile: vi.fn(),
   signImage: vi.fn(),
 }));
@@ -26,7 +27,10 @@ const mermaid = vi.hoisted(() => ({
 vi.mock("mermaid", () => ({ default: mermaid }));
 
 vi.mock("@/features/workspace/hooks/use-open-file-in-editor", () => ({
-  useOpenFileInEditor: () => linkHarness.openFile,
+  useOpenFileInEditor: (options: unknown) => {
+    linkHarness.useOpenFileInEditor(options);
+    return linkHarness.openFile;
+  },
 }));
 vi.mock("@/hooks/use-open-link", () => ({
   useOpenLink: () => linkHarness.openLink,
@@ -234,6 +238,25 @@ describe("markdownComponents / images", () => {
     });
   });
 
+  it.each([
+    [
+      "![Turkish flag](< /Users/example/Library/Application Support/flags/turkish-flag.png>)",
+      "/Users/example/Library/Application Support/flags/turkish-flag.png",
+    ],
+    [
+      "![Turkish flag][flag]\n\n[flag]: < /Users/example/Library/Application%20Support/flags/flag.png%20 >",
+      "/Users/example/Library/Application Support/flags/flag.png ",
+    ],
+  ])("previews a local image with padding in %s", async (source, path) => {
+    const signed = "mains-localimg://img/?path=flag&sig=test";
+    linkHarness.signImage.mockResolvedValueOnce({ success: true, data: signed });
+    renderMarkdown(source);
+
+    const image = await screen.findByRole("img", { name: "Turkish flag" });
+    expect(linkHarness.signImage).toHaveBeenCalledExactlyOnceWith(path);
+    expect(image.getAttribute("src")).toBe("/__localimg?path=flag&sig=test");
+  });
+
   it("keeps remote images behind the load action", () => {
     renderMarkdown("![Remote preview](https://example.com/image.png?token=secret)");
 
@@ -245,6 +268,35 @@ describe("markdownComponents / images", () => {
   });
 });
 
+describe("Markdown file line links", () => {
+  it.each([
+    ["/repo/packages/backend/src/db/schema.ts:1750", "/repo/packages/backend/src/db/schema.ts", 1750],
+    ["schema.ts:42", "./schema.ts", 42],
+    ["src/schema.ts#L7-11", "src/schema.ts", 7],
+    ["file:///repo/schema.ts#L14-L18", "/repo/schema.ts", 14],
+  ])("opens %s at its referenced line", (href, path, line) => {
+    renderMarkdown(`[Schema](${href})`);
+    fireEvent.click(screen.getByRole("button", { name: /Schema/ }));
+    expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith(path, line);
+  });
+
+  it("opens an HTML line reference as source", () => {
+    renderMarkdown("[Markup](/repo/index.html:12)");
+    fireEvent.click(screen.getByRole("button", { name: /Markup/ }));
+    expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith("/repo/index.html", 12);
+    expect(linkHarness.openHtmlFile).not.toHaveBeenCalled();
+  });
+});
+
+it("routes a ZIP link in an assistant reply through archive download", () => {
+  renderMarkdown("[Tüm varyantları indir](output/Mains%20Logolar.zip)");
+
+  fireEvent.click(screen.getByRole("button", { name: "Tüm varyantları indir" }));
+
+  expect(linkHarness.useOpenFileInEditor).toHaveBeenCalledWith({ downloadArchives: true });
+  expect(linkHarness.openFile).toHaveBeenCalledExactlyOnceWith("output/Mains Logolar.zip");
+});
+
 describe("Windows markdown links", () => {
   it.each([
     "C:/Test%20User/report%23draft.pdf#overview",
@@ -254,10 +306,10 @@ describe("Windows markdown links", () => {
     fireEvent.click(screen.getByRole("button", { name: /Report/ }));
     expect(linkHarness.openFile).toHaveBeenCalledWith("C:/Test User/report#draft.pdf");
   });
-  it("retains a literal percent escape and strips the line locator in a Windows path", () => {
-    renderMarkdown("[Report](C:/Test%20User/report%2520.pdf:114:7)");
-    fireEvent.click(screen.getByRole("button", { name: /Report/ }));
-    expect(linkHarness.openFile).toHaveBeenCalledWith("C:/Test User/report%20.pdf");
+  it("retains a literal percent escape and passes the Windows line separately", () => {
+    renderMarkdown("[Source](C:/Test%20User/report%2520.ts:114:7)");
+    fireEvent.click(screen.getByRole("button", { name: /Source/ }));
+    expect(linkHarness.openFile).toHaveBeenCalledWith("C:/Test User/report%20.ts", 114);
   });
   it("decodes a Windows file link exactly once", () => {
     renderMarkdown("[Percent report](file:///C:/Test%20User/report%2520.pdf)");
@@ -668,7 +720,7 @@ describe("markdownComponents / links", () => {
 });
 
 describe("markdownComponents / task lists", () => {
-  it("draws GFM checkboxes without leaving the bullet behind", () => {
+  it("draws checked and unchecked GFM tasks as read-only checkboxes without bullets", () => {
     const { container } = renderMarkdown("- [x] done\n- [ ] todo");
 
     const items = container.querySelectorAll("li");
@@ -676,6 +728,78 @@ describe("markdownComponents / task lists", () => {
     for (const item of items) {
       expect(item.className).toContain("list-none");
     }
-    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+    const done = screen.getByRole<HTMLInputElement>("checkbox", { checked: true });
+    const todo = screen.getByRole<HTMLInputElement>("checkbox", { checked: false });
+    expect(done.disabled).toBe(true);
+    expect(todo.disabled).toBe(true);
+    expect(done.nextElementSibling?.querySelector("svg")).toBeTruthy();
+    expect(todo.nextElementSibling?.classList.contains("border")).toBe(true);
+  });
+});
+
+describe("long streaming reports", () => {
+  const paragraph = "One **stable** paragraph, with punctuation. ".repeat(13);
+
+  it("keeps selected words mounted when new regions begin without adding layout wrappers", () => {
+    const view = renderMarkdown(paragraph, true);
+    const word = view.container.querySelector(".stream-word")!;
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(word.firstChild!, 0, word.firstChild!, 3);
+    try {
+      const text = paragraph + "\n\nAnother " + paragraph + "\n\nThird paragraph";
+      view.rerender(<AgentMarkdown isStreaming>{text}</AgentMarkdown>);
+      expect(view.container.querySelector(".stream-word")).toBe(word);
+      expect(selection.toString()).toBe("One");
+      const body = view.container.firstElementChild!;
+      expect([...body.children].map(node => node.tagName)).toEqual(["P", "P", "P"]);
+      expect(body.textContent?.split("\n")).toHaveLength(3);
+      const last = body.lastElementChild;
+      const boldWord = body.querySelector("strong .stream-word")!;
+      selection.setBaseAndExtent(boldWord.firstChild!, 4, word.firstChild!, 0);
+      view.rerender(<AgentMarkdown>{text}</AgentMarkdown>);
+      expect(body.lastElementChild).toBe(last);
+      expect(body.querySelector(".stream-word")).toBeNull();
+      expect(selection.toString()).toBe("One stab");
+      expect(selection.anchorNode).toBe(body.querySelector("strong")!.firstChild);
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
+  it("reopens a long report without animating all its previous words", () => {
+    const view = renderMarkdown(paragraph + "\n\nNext word", true);
+    const [earlier, live] = view.container.querySelectorAll("p");
+    expect(earlier.querySelector(".stream-word")).toBeNull();
+    expect(live.querySelector(".stream-word")?.textContent).toBe("Next ");
+    view.rerender(<AgentMarkdown isStreaming>{paragraph + "\n\nNext words"}</AgentMarkdown>);
+    expect(view.container.querySelector("p")).toBe(earlier);
+    expect(live.textContent).toBe("Next words");
+  });
+
+  it("buffers only the trailing incomplete link and resolves late references across regions", () => {
+    const start = "[Guide][doc] " + paragraph + " Earlier [incomplete\n\nAnother paragraph";
+    const view = renderMarkdown(start + " [pending](https://exa", true);
+    expect(view.container.textContent).toContain("Earlier [incomplete\nAnother paragraph");
+    expect(view.container.textContent).not.toContain("pending");
+    expect(view.container.querySelector("a")).toBeNull();
+    const withDefinition = start + "\n\n[doc]: https://example.com";
+    view.rerender(<AgentMarkdown isStreaming>{withDefinition}</AgentMarkdown>);
+    expect(screen.getByRole("link", { name: "Guide" })).toBeTruthy();
+  });
+
+  it("matches settled history after lists, code, tables, math and an interrupted link", () => {
+    const source = [
+      paragraph, "Another " + paragraph, "1. First\n\n   More\n\n2. Second",
+      "~~~js\n" + paragraph + "\n\nconst x = 1;\n~~~", "Table below",
+      "| A | B |\n|---|---|\n| C | D |", "Equation\n\n$$\nx^2\n$$", "End [unfinished",
+    ].join("\n\n");
+    const view = renderMarkdown(source, true);
+    expect(view.container.querySelectorAll("ol li")).toHaveLength(2);
+    expect(view.container.querySelector("pre")?.textContent).toContain("const x");
+    expect(view.container.querySelectorAll("table td")).toHaveLength(2);
+    expect(view.container.querySelector(".katex-display")).toBeTruthy();
+    expect(view.container.textContent).not.toContain("[unfinished");
+    view.rerender(<AgentMarkdown>{source}</AgentMarkdown>);
+    expect(view.container.innerHTML).toBe(renderMarkdown(source).container.innerHTML);
   });
 });

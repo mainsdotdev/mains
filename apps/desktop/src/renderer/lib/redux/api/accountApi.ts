@@ -1,5 +1,7 @@
 import { baseApi } from './baseApi';
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
+import type { UpdateAccountRequest } from "@mains/contracts/account";
+import type { ImportGitHubProfileRequest } from "@mains/contracts/github-cli";
 
 export interface Account {
   id: string;
@@ -11,22 +13,13 @@ export interface Account {
   locale: string;
   website: string;
   avatarUrl: string;
+  canImportGitHubProfile?: boolean;
   bio: string;
   createdAt: Date | null;
   updatedAt: Date | null;
 }
 
-export interface UpdateAccountPayload {
-  displayName?: string;
-  email?: string;
-  company?: string;
-  jobTitle?: string;
-  timezone?: string;
-  locale?: string;
-  website?: string;
-  avatarUrl?: string;
-  bio?: string;
-}
+export type UpdateAccountPayload = UpdateAccountRequest;
 
 export const accountApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -44,6 +37,11 @@ export const accountApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ['Account'],
     }),
+
+    importGitHubProfile: builder.mutation<Account, ImportGitHubProfileRequest>({
+      query: (profile) => ({ handler: CHANNELS.account.importGitHubProfile, args: [profile] }),
+      invalidatesTags: ['Account'],
+    }),
   }),
   overrideExisting: false,
 });
@@ -51,4 +49,5 @@ export const accountApi = baseApi.injectEndpoints({
 export const {
   useGetAccountQuery,
   useUpdateAccountMutation,
+  useImportGitHubProfileMutation,
 } = accountApi;

@@ -1,4 +1,5 @@
 import { memo, useState, useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { cn } from "@/lib/cn";
 import { appApi } from "@/lib/transport";
 import type { FileNode, DirEntry, ServiceResponse } from "@/features/workspace/types/file-explorer";
 import type {
@@ -40,6 +41,8 @@ interface FileExplorerProps {
   excludePatterns?: string[];
   initialDepth?: number;
   className?: string;
+  /** Scroll area shared by the tree and both search modes. */
+  listClassName?: string;
 }
 
 const EMPTY_EXPANDED: ReadonlySet<string> = new Set();
@@ -161,6 +164,7 @@ export const FileExplorer = memo(function FileExplorer({
   includeHidden = true,
   excludePatterns,
   className = "",
+  listClassName,
 }: FileExplorerProps) {
   const [{ tree, isLoading, error }, dispatch] = useReducer(treeReducer, {
     tree: null,
@@ -175,6 +179,11 @@ export const FileExplorer = memo(function FileExplorer({
     useReducer(searchReducer, { entries: [], loading: false, error: null });
   const resultsRef = useRef<HTMLDivElement | null>(null);
   const isSearching = query.trim().length > 0;
+  const listClasses = cn(
+    "flex-1 overflow-auto overscroll-none space-y-0.5 noscrollbar",
+    isSearching && "py-1",
+    listClassName,
+  );
 
   const [searchMode, setSearchMode] = useState<SearchMode>("files");
   const [textFlags, setTextFlags] = useState<TextSearchFlags>({
@@ -536,7 +545,7 @@ export const FileExplorer = memo(function FileExplorer({
           ref={resultsRef}
           role="tree"
           aria-label="Content search results"
-          className="flex-1 overflow-auto overscroll-none py-1 space-y-0.5 noscrollbar"
+          className={listClasses}
         >
           {textSearch.error ? (
             <Text as="div" size="xs" tone="danger" className="px-2 py-2">{textSearch.error}</Text>
@@ -578,7 +587,7 @@ export const FileExplorer = memo(function FileExplorer({
           ref={resultsRef}
           role="listbox"
           aria-label="File search results"
-          className="flex-1 overflow-auto overscroll-none py-1 space-y-0.5 noscrollbar"
+          className={listClasses}
         >
           {searchError ? (
             <Text as="div" size="xs" tone="subtle" className="px-2 py-2">{searchError}</Text>
@@ -650,7 +659,7 @@ export const FileExplorer = memo(function FileExplorer({
         <div
           role="tree"
           aria-label="File explorer"
-          className="flex-1 overflow-auto overscroll-none space-y-0.5 noscrollbar"
+          className={listClasses}
         >
           {tree.children?.map((child, index) => (
             <FileTreeNode

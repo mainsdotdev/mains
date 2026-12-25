@@ -1,7 +1,7 @@
 /**
  * Known reasoning-effort levels, low → high, for fallback ordering and providers
- * with a fixed vocabulary. Codex's app-server owns its effort identifiers;
- * pickers use each model's `supportedEffortLevels`. "" means reasoning off.
+ * with a fixed vocabulary. Pickers use the model's supportedEffortLevels.
+ * Pi uses "off" for an explicit choice and "" for its native default.
  */
 export const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 

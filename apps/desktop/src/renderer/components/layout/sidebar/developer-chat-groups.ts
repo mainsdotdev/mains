@@ -19,6 +19,7 @@ export function groupDeveloperChats(
   runs: readonly RecentRun[], projects: readonly Project[], workspaces: readonly Workspace[],
   gitStates: ReadonlyMap<string, WorkspaceGitState>, sources: WorkspaceListSources, search: string,
   sectionIds?: ReadonlySet<string>,
+  draftProjectId?: string,
 ) {
   const query = search.trim().toLocaleLowerCase();
   const projectsById = new Map(projects.filter((project) => !project.isArchived).map((project) => [project.id, project]));
@@ -55,6 +56,6 @@ export function groupDeveloperChats(
     group.chats.push(run); groups.set(project.id, group);
   }
   return { pinned, recents, groups: [...groups.values()]
-    .filter((group) => !query || group.chats.length || group.project.name.toLocaleLowerCase().includes(query))
+    .filter((group) => !query || group.chats.length || group.project.id === draftProjectId || group.project.name.toLocaleLowerCase().includes(query))
     .sort((a, b) => a.project.sortOrder - b.project.sortOrder || a.project.name.localeCompare(b.project.name)) };
 }

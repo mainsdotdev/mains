@@ -1,9 +1,12 @@
+import { PaneFocusContext } from "@/hooks/pane-context";
 import { usePreviewPanel } from "@/hooks/use-preview-panel";
 import { syncBrowserPreviewTabs } from "@/lib/redux/slices/previewSlice";
 import { browserPreviewTab } from "../lib/preview-tabs";
 import {
   useCallback,
+  useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -23,16 +26,12 @@ import {
   toast,
 } from "@/components/ui";
 import {
-  AppWindow,
-  ChevronLeft,
   Clock,
   Close,
-  RequestEdits,
   DeviceMobile,
   Document,
   Download,
   Minus,
-  Option,
   Picture,
   Plus,
   Refresh,
@@ -43,12 +42,16 @@ import {
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMainHeader } from "@/hooks/use-main-header";
 import { usePanelAnimation } from "@/hooks/use-panel-animation";
-import { isElectron } from "@/lib/platform";
+import { cn } from "@/lib/cn";
+import { capabilities, isElectron } from "@/lib/platform";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { setBrowserPanelWidth } from "@/lib/redux/slices/appSettingsSlice";
 import { setLayoutWidthVar } from "@/hooks/use-layout-width-vars";
 import { ResizeHandle } from "@/components/layout/resize-handle";
-import { PreviewToolbar } from "@/components/layout/preview-toolbar";
+import { PreviewLayoutContext } from "@/components/layout/split/context";
+import { PreviewSurface, type BrowserHeader } from "./preview-surface";
+import { BrowserToolbar, type BrowserToolbarCommand } from "./browser-toolbar";
+import { SideBrowser } from "./side-browser";
 import {
   BROWSER_PANEL_WIDTH_VAR,
   BROWSER_PANEL_WIDTH_MIN,
@@ -82,7 +85,7 @@ import {
   BrowserClearDataPanel,
   type BrowserClearDataOptionsViewModel,
 } from "./browser-clear-data-panel";
-import { browserPanelBounds, followBrowserPanelOpening } from "../lib/browser-panel-bounds";
+import { browserPanelBounds, followBrowserPanelOpening, mountAfterSplitMotion } from "../lib/browser-panel-bounds";
 import type { BrowserOverlayFrame } from "../../../../shared/browser-overlay-frame";
 import { browserAnnotationTheme } from "../lib/browser-annotation";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
@@ -115,7 +118,9 @@ type BrowserOverlayId = "device" | "scale" | "address";
 const EMPTY_BROWSER_STATE: BrowserState = { activeTabId: "", tabs: [] };
 const EMPTY_FIND_STATE: FindState = { activeMatchOrdinal: 0, matches: 0 };
 
+/** Null on web, where `window.api.browser` is a stub that fails every call. */
 function getBrowserApi(): Window["api"]["browser"] | null {
+  if (!capabilities.embeddedBrowser) return null;
   return (window as any).api?.browser ?? null;
 }
 
@@ -159,17 +164,24 @@ function waitForPaint(): Promise<void> {
 export function BrowserPanel({
   embedded = false,
   previewAnimatedIn,
+  splitTabId,
   tabsInMainHeader = false,
   reserveLayoutControls = false,
 }: {
   embedded?: boolean;
   previewAnimatedIn?: boolean;
+  splitTabId?: string | null;
   tabsInMainHeader?: boolean;
   reserveLayoutControls?: boolean;
 }) {
   const { browserTabsHost } = useMainHeader();
+  const layout = useContext(PreviewLayoutContext);
+  const split = embedded && layout?.active;
+  const splitPosition = split ? layout.browserPosition : undefined;
+  const focused = useContext(PaneFocusContext);
+  const paneFocused = split ? layout.browserFocused : focused;
   const {
-    isOpen,
+    isOpen: panelOpen,
     isExpanded,
     canExpand,
     chatMode,
@@ -183,7 +195,11 @@ export function BrowserPanel({
   } = useBrowserPanel();
   const dispatch = useAppDispatch();
   const preview = usePreviewPanel();
-  const selectedPreviewId = preview.activeTab?.kind === "browser" ? preview.activeTab.id : null;
+  const selectPreview = preview.select;
+  const isOpen = splitTabId === undefined ? panelOpen : !!splitTabId;
+  const selectedPreviewId = splitTabId === undefined
+    ? preview.activeTab?.kind === "browser" ? preview.activeTab.id : null
+    : splitTabId;
   const conversationOwnerKey = useAppSelector((state) => state.workspace.composerContextKey);
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<ReturnType<typeof browserPanelBounds> | null>(null);
@@ -225,7 +241,9 @@ export function BrowserPanel({
   const [addressOverlayReady, setAddressOverlayReady] = useState(false);
   const [addressSuggestionIndex, setAddressSuggestionIndex] = useState(-1);
   const [selectMode, setSelectMode] = useState(false);
-  const [attached, setAttached] = useState(false);
+  const [attachment, setAttachment] = useState<{ ownerKey: string; tabId?: string | null } | null>(null);
+  const attached = !!attachment && attachment.ownerKey === ownerKey && attachment.tabId === splitTabId;
+  const pendingToolbar = useRef<{ ownerKey: string; tabId: string; command: BrowserToolbarCommand } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findState, setFindState] = useState<FindState>(EMPTY_FIND_STATE);
@@ -266,8 +284,13 @@ export function BrowserPanel({
     "browser.previousTab",
   );
 
-  const { isVisible, isAnimatedIn } = usePanelAnimation(isOpen);
-  const readyToAttach = isOpen && (previewAnimatedIn ?? isAnimatedIn);
+  const { isVisible: panelVisible, isAnimatedIn } = usePanelAnimation(isOpen);
+  // Genie measures the destination in the restore commit, before the panel
+  // animation hook can publish its opening state. Mount the split host now.
+  const isVisible = split ? isOpen : panelVisible;
+  // A split can become visible before BrowserDeviceStage mounts and measures
+  // its viewport. The outer preview must not bypass the browser's own opening frame.
+  const readyToAttach = isOpen && isAnimatedIn && previewAnimatedIn !== false;
 
   const api = getBrowserApi();
   const browserPanelWidth = useAppSelector(
@@ -283,7 +306,6 @@ export function BrowserPanel({
   const isBlank = !activeTab?.url || activeTab.url === BLANK_URL;
   const visibleOverlayFrame = isOpen && attached && overlayFrame && overlayFrame.tabId === activeTab?.tabId &&
     overlayFrame.url === activeTab.url ? overlayFrame : null;
-  const appSetupLabel = activeTab?.isHtmlAppUpdate ? "Update app" : "Install as app";
   const appSetupOpen = !!(isOpen && appSetup && activeTab?.isHtmlPreview && appSetup.tabId === activeTab.tabId);
   const appSetupAction = appSetup?.action === "update" ? "Update" : "Install";
 
@@ -324,11 +346,11 @@ export function BrowserPanel({
 
   // New tabs can come from either the browser toolbar or the shared preview strip.
   useEffect(() => {
-    if (!isOpen || !isVisible || !isBlank || !activeTab?.tabId ||
+    if (!isOpen || !isVisible || !isBlank || !paneFocused || !activeTab?.tabId ||
       (selectedPreviewId && selectedPreviewId !== activeTab.tabId)) return;
     const frame = requestAnimationFrame(() => locationInputRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, [isOpen, isVisible, isBlank, activeTab?.tabId, selectedPreviewId]);
+  }, [isOpen, isVisible, isBlank, paneFocused, activeTab?.tabId, selectedPreviewId]);
 
   // The typed input leads the rows, so the default selection (0) is exactly
   // what was typed; history matches follow it.
@@ -391,9 +413,11 @@ export function BrowserPanel({
 
   useLayoutEffect(() => {
     if (!api?.setContext) return;
+    let current = true;
     void api.setContext(ownerKey, false).then((response: any) => {
-      applyResponseState(response, "Failed to restore browser tabs");
+      if (current) applyResponseState(response, "Failed to restore browser tabs");
     });
+    return () => { current = false; };
   }, [api, ownerKey, isOpen, applyResponseState]);
 
   useEffect(() => {
@@ -474,14 +498,18 @@ export function BrowserPanel({
   const chatOverlayActive = isOpen && isExpanded && chatVisible && !isElectron;
   const nativeChatActive = isOpen && isExpanded && chatVisible && isElectron && !appSetupOpen;
 
-  useEffect(() => api?.onOverlayFrame?.(setOverlayFrame), [api]);
+  useEffect(() => api?.onOverlayFrame?.(frame => {
+    if (!frame || frame.tabId === activeTabIdRef.current) setOverlayFrame(frame);
+  }), [api]);
 
   useEffect(() => {
     if (!isElectron) return;
     return window.api.browserChat.onAction((action) => {
       if (action.type === "composerHeight") setNativeComposerHeight(action.height);
+      // Clicks inside a WebContentsView bypass the surrounding DOM pane.
+      if (action.type === "pagePointerDown" && splitTabId === action.tabId && !paneFocused) selectPreview(action.tabId);
     });
-  }, []);
+  }, [splitTabId, paneFocused, selectPreview]);
 
   const setChatStage = useCallback((node: HTMLDivElement | null) => {
     chatStageRef.current = node;
@@ -542,44 +570,55 @@ export function BrowserPanel({
     if (!isOpen) {
       void api.detach();
       queueMicrotask(() => {
-        setAttached(false);
+        setAttachment(null);
         setAppSetup(null);
       });
       return;
     }
 
+    // The same toolbar can take over a different split tab. Its previous
+    // native bounds must be retired before activating the next page.
     const node = viewportRef.current;
     if (!readyToAttach || !node) return;
-    const bounds = browserPanelBounds(node.getBoundingClientRect());
-    lastBoundsRef.current = bounds;
+    return mountAfterSplitMotion(node, () => {
+      const bounds = browserPanelBounds(node.getBoundingClientRect());
+      lastBoundsRef.current = bounds;
 
-    let cancelled = false;
-    void api.attach(bounds).then((response: any) => {
-      if (cancelled) return;
-      if (response?.success === false) {
-        toast.error(response.error || "Failed to open browser");
-        return;
-      }
-      setAttached(true);
-    }).catch((error: unknown) => {
-      if (!cancelled) toast.error(error instanceof Error ? error.message : "Failed to open browser");
+      let cancelled = false;
+      void api.attach(bounds).then((response: any) => {
+        if (cancelled) return;
+        if (response?.success === false) {
+          toast.error(response.error || "Failed to open browser");
+          return;
+        }
+        setAttachment({ ownerKey, tabId: splitTabId });
+      }).catch((error: unknown) => {
+        if (!cancelled) toast.error(error instanceof Error ? error.message : "Failed to open browser");
+      });
+      const stopOpeningFrames = followBrowserPanelOpening(node, syncBounds);
+
+      return () => {
+        cancelled = true;
+        stopOpeningFrames?.();
+        lastBoundsRef.current = null;
+        void api.detach();
+        queueMicrotask(() => setAttachment(null));
+      };
     });
-    const stopOpeningFrames = followBrowserPanelOpening(node, syncBounds);
-
-    return () => {
-      cancelled = true;
-      stopOpeningFrames?.();
-      lastBoundsRef.current = null;
-      void api.detach();
-      queueMicrotask(() => setAttached(false));
-    };
-  }, [api, isOpen, readyToAttach, syncBounds]);
+  }, [api, isOpen, readyToAttach, syncBounds, ownerKey, splitTabId]);
 
   useLayoutEffect(() => {
     if (!isOpen || !attached) return;
+    // Reordering equal-width panes moves the native viewport without resizing it.
     syncBounds();
     const node = viewportRef.current;
     if (!node) return;
+    const pane = node.closest("[data-split-pane]");
+    const onSettled = (event: Event) => {
+      if (event.target === pane) syncBounds();
+    };
+    const motionEvents = ["transitionend", "transitioncancel", "animationend", "animationcancel"];
+    motionEvents.forEach(name => pane?.addEventListener(name, onSettled));
     const onResize = () => {
       syncBounds();
       if (chatOverlayActive) setChatViewportRevision((revision) => revision + 1);
@@ -588,10 +627,11 @@ export function BrowserPanel({
     observer.observe(node);
     window.addEventListener("resize", onResize);
     return () => {
+      motionEvents.forEach(name => pane?.removeEventListener(name, onSettled));
       observer.disconnect();
       window.removeEventListener("resize", onResize);
     };
-  }, [attached, chatOverlayActive, isOpen, syncBounds]);
+  }, [attached, chatOverlayActive, isOpen, syncBounds, splitPosition]);
 
   // The standalone web renderer keeps its screenshot fallback. Desktop chat
   // uses a native child window and leaves the browser view live throughout.
@@ -1332,7 +1372,7 @@ export function BrowserPanel({
   );
 
   useEffect(() => {
-    if (!isOpen || appSetupOpen) return;
+    if (!isOpen || appSetupOpen || !paneFocused) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (embedded && (matchesKeyboardShortcut(event, closeTabShortcut) || matchesKeyboardShortcut(event, nextTabShortcut) ||
@@ -1395,6 +1435,7 @@ export function BrowserPanel({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
+    paneFocused,
     activeTab,
     appSetupOpen,
     embedded,
@@ -1503,6 +1544,42 @@ export function BrowserPanel({
     };
   }, []);
 
+  function runToolbarCommand(command: BrowserToolbarCommand, tabId = splitTabId) {
+    if (!api) return;
+    if (tabId && (tabId !== splitTabId || !attached || activeTabIdRef.current !== tabId)) {
+      pendingToolbar.current = { ownerKey, tabId, command };
+      if (tabId !== splitTabId) selectPreview(tabId);
+      return;
+    }
+    switch (command) {
+      case "address":
+        locationInputRef.current?.focus({ preventScroll: true });
+        locationInputRef.current?.select();
+        break;
+      case "menu": void toggleBrowserMenu(); break;
+      case "annotate": void toggleSelect(); break;
+      case "appSetup":
+        if (activeTab) void prepareHtmlAppSetup(activeTab.tabId);
+        break;
+      default: void api[command]();
+    }
+  }
+
+  // Navigation IPC operates on the native active page. A click on a neighbouring
+  // toolbar must wait for both the matching tab and its new viewport.
+  const finishToolbarCommand = useEffectEvent(runToolbarCommand);
+  useEffect(() => {
+    const pending = pendingToolbar.current;
+    if (!pending) return;
+    if (!paneFocused || pending.ownerKey !== ownerKey || pending.tabId !== splitTabId) {
+      pendingToolbar.current = null;
+      return;
+    }
+    if (!attached || activeTab?.tabId !== pending.tabId) return;
+    pendingToolbar.current = null;
+    finishToolbarCommand(pending.command);
+  }, [ownerKey, splitTabId, paneFocused, attached, activeTab?.tabId]);
+
   if (!isVisible) return null;
   // Keep the DOM surface and native viewport on the same content edge.
   // Space for window controls belongs only to the tab strip above them.
@@ -1548,7 +1625,137 @@ export function BrowserPanel({
     />
   );
 
-  return (
+  const addressEditor = (
+    <>
+      <Input
+        ref={locationInputRef}
+        variant="bare"
+        type="text"
+        role="combobox"
+        value={urlInput}
+        onChange={(event) => {
+          setUrlInput(event.target.value);
+          if (!addressSuggestionsOpen) setAddressOverlayReady(false);
+          setAddressSuggestionsOpen(true);
+          setAddressSuggestionIndex(0);
+        }}
+        onKeyDown={(event) => {
+          if (
+            (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+            addressRows.length > 0
+          ) {
+            event.preventDefault();
+            if (!addressSuggestionsOpen) setAddressOverlayReady(false);
+            setAddressSuggestionsOpen(true);
+            setAddressSuggestionIndex((current) => {
+              if (current < 0) {
+                return event.key === "ArrowDown"
+                  ? 0
+                  : addressRows.length - 1;
+              }
+              const direction = event.key === "ArrowDown" ? 1 : -1;
+              const clampedCurrent = Math.min(
+                current,
+                addressRows.length - 1,
+              );
+              return (
+                (clampedCurrent + direction + addressRows.length) %
+                addressRows.length
+              );
+            });
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            const row = addressSuggestionsOpen
+              ? addressRows[selectedAddressSuggestionIndex]
+              : undefined;
+            navigate(
+              row?.kind === "history" ? row.suggestion.url : urlInput,
+            );
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setAddressSuggestionsOpen(false);
+            setAddressSuggestionIndex(-1);
+          }
+        }}
+        onFocus={(event) => {
+          event.currentTarget.select();
+          setAddressOverlayReady(false);
+          setAddressSuggestionsOpen(true);
+          setAddressSuggestionIndex(addressRows.length > 0 ? 0 : -1);
+        }}
+        onClick={() => {
+          if (!addressSuggestionsOpen) setAddressOverlayReady(false);
+          setAddressSuggestionsOpen(true);
+        }}
+        onBlur={() => {
+          setAddressSuggestionsOpen(false);
+          setAddressSuggestionIndex(-1);
+        }}
+        placeholder="Search or enter address"
+        aria-label="Search or enter address"
+        aria-autocomplete="list"
+        aria-controls={
+          addressSuggestionsVisible
+            ? "browser-address-suggestions"
+            : undefined
+        }
+        aria-expanded={addressSuggestionsVisible}
+        aria-activedescendant={
+          addressSuggestionsVisible && selectedAddressSuggestionIndex >= 0
+            ? `browser-address-suggestion-${selectedAddressSuggestionIndex}`
+            : undefined
+        }
+        autoCapitalize="none"
+        autoComplete="off"
+        autoCorrect="off"
+        className={cn(
+          "h-7.5 w-full rounded-md bg-transparent pl-1 transition-none @sm/browser:pl-2",
+          urlInput ? "pr-8" : "pr-1 @sm/browser:pr-2",
+          !isBlank && "opacity-0 group-focus-within/address:opacity-100",
+        )}
+        spellCheck={false}
+      />
+      {urlInput && (
+        <Button
+          variant="icon" iconSize="sm"
+          aria-label="Clear address"
+          tooltip="Clear address"
+          tooltipPosition="bottom"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setUrlInput("");
+            if (!addressSuggestionsOpen) setAddressOverlayReady(false);
+            setAddressSuggestionsOpen(true);
+            setAddressSuggestionIndex(0);
+            locationInputRef.current?.focus();
+          }}
+          className="absolute right-1 hidden group-focus-within/address:inline-flex"
+        >
+          <Close aria-hidden className="size-3.5" />
+        </Button>
+      )}
+      {addressSuggestionsVisible && (
+        <div className="absolute inset-x-0 top-full z-(--z-dropdown)">
+          <BrowserAddressSuggestions
+            rows={addressRows}
+            selectedIndex={selectedAddressSuggestionIndex}
+            onHighlight={setAddressSuggestionIndex}
+            onSelect={(row) => {
+              if (row.kind === "input") {
+                navigate(row.value);
+                return;
+              }
+              setUrlInput(row.suggestion.url);
+              navigate(row.suggestion.url);
+            }}
+            onRemove={(historyEntryId) => void removeHistoryEntry(historyEntryId)}
+          />
+        </div>
+      )}
+    </>
+  );
+
+  const renderPanel = (splitPane?: BrowserHeader, page = activeTab) => (
     <div
       data-browser-panel=""
       className={embedded ? "absolute inset-0 flex min-h-0 flex-col overflow-hidden" : "fixed inset-y-0 right-0 z-(--z-overlay) overflow-hidden transition-[width,transform,opacity] duration-150 ease-out motion-reduce:transition-none"}
@@ -1607,223 +1814,19 @@ export function BrowserPanel({
         : `absolute inset-x-1.25 bottom-1.25 flex min-h-0 flex-col overflow-hidden ${tabsInMainHeader ? "top-0" : "top-(--shell-header-top)"}`}>
       {!embedded && (tabsInMainHeader && browserTabsHost ? createPortal(tabStrip, browserTabsHost) : tabStrip)}
 
-      <div data-browser-content="" className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
-      <div className="relative">
-        <PreviewToolbar aria-label="Browser navigation">
-          <div className="flex items-center gap-1 rounded-full p-0.5 ">
-            <Button
-              variant="icon"
-              tooltip="Back"
-              tooltipShortcut={keyboardShortcutLabel(backShortcut)}
-              tooltipPosition="top"
-              onClick={() => {
-                void api.back();
-              }}
-              disabled={!activeTab?.canGoBack}
-              aria-label="Back"
-              className="button-neutral border-0"
-            >
-              <ChevronLeft className="size-5" />
-            </Button>
-            <Button
-              variant="icon"
-              tooltip="Forward"
-              tooltipShortcut={keyboardShortcutLabel(forwardShortcut)}
-              tooltipPosition="top"
-              onClick={() => {
-                void api.forward();
-              }}
-              disabled={!activeTab?.canGoForward}
-              aria-label="Forward"
-              className="button-neutral border-0"
-            >
-              <ChevronLeft className="size-5 rotate-180" />
-            </Button>
-            <Button
-              variant="icon"
-              tooltip={activeTab?.isLoading ? "Stop" : "Reload"}
-              tooltipPosition="top"
-              onClick={() => {
-                void (activeTab?.isLoading ? api.stop() : api.reload());
-              }}
-              className="button-neutral border-0 group"
-              aria-label={activeTab?.isLoading ? "Stop" : "Reload"}
-            >
-              {activeTab?.isLoading ? (
-                <Close className="size-4 transition-transform duration-200 group-active:rotate-90" />
-              ) : (
-                <Refresh className="size-4 rotate-180 transition-transform duration-200 group-active:rotate-90" />
-              )}
-            </Button>
-          </div>
-
-          <div className="relative mx-auto flex min-w-0 max-w-3xl flex-1">
-            <Input
-              ref={locationInputRef}
-              type="text"
-              role="combobox"
-              value={urlInput}
-              onChange={(event) => {
-                setUrlInput(event.target.value);
-                if (!addressSuggestionsOpen) setAddressOverlayReady(false);
-                setAddressSuggestionsOpen(true);
-                setAddressSuggestionIndex(0);
-              }}
-              onKeyDown={(event) => {
-                if (
-                  (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-                  addressRows.length > 0
-                ) {
-                  event.preventDefault();
-                  if (!addressSuggestionsOpen) setAddressOverlayReady(false);
-                  setAddressSuggestionsOpen(true);
-                  setAddressSuggestionIndex((current) => {
-                    if (current < 0) {
-                      return event.key === "ArrowDown"
-                        ? 0
-                        : addressRows.length - 1;
-                    }
-                    const direction = event.key === "ArrowDown" ? 1 : -1;
-                    const clampedCurrent = Math.min(
-                      current,
-                      addressRows.length - 1,
-                    );
-                    return (
-                      (clampedCurrent + direction + addressRows.length) %
-                      addressRows.length
-                    );
-                  });
-                } else if (event.key === "Enter") {
-                  event.preventDefault();
-                  const row = addressSuggestionsOpen
-                    ? addressRows[selectedAddressSuggestionIndex]
-                    : undefined;
-                  navigate(
-                    row?.kind === "history" ? row.suggestion.url : urlInput,
-                  );
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  setAddressSuggestionsOpen(false);
-                  setAddressSuggestionIndex(-1);
-                }
-              }}
-              onFocus={(event) => {
-                event.currentTarget.select();
-                setAddressOverlayReady(false);
-                setAddressSuggestionsOpen(true);
-                setAddressSuggestionIndex(addressRows.length > 0 ? 0 : -1);
-              }}
-              onClick={() => {
-                if (!addressSuggestionsOpen) setAddressOverlayReady(false);
-                setAddressSuggestionsOpen(true);
-              }}
-              onBlur={() => {
-                setAddressSuggestionsOpen(false);
-                setAddressSuggestionIndex(-1);
-              }}
-              placeholder="Search or enter address"
-              aria-label="Search or enter address"
-              aria-autocomplete="list"
-              aria-controls={
-                addressSuggestionsVisible
-                  ? "browser-address-suggestions"
-                  : undefined
-              }
-              aria-expanded={addressSuggestionsVisible}
-              aria-activedescendant={
-                addressSuggestionsVisible && selectedAddressSuggestionIndex >= 0
-                  ? `browser-address-suggestion-${selectedAddressSuggestionIndex}`
-                  : undefined
-              }
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect="off"
-              className="h-8 w-full max-w-3xl rounded-xl bg-primary-200/55 py-0 pr-9 text-xs placeholder:text-primary-600 focus:bg-primary-200 dark:bg-primary-900 dark:focus:bg-primary-800/60"
-              spellCheck={false}
-            />
-            {urlInput && (
-              <Button
-                variant="icon" iconSize="sm"
-                aria-label="Clear address"
-                tooltip="Clear address"
-                tooltipPosition="bottom"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  setUrlInput("");
-                  if (!addressSuggestionsOpen) setAddressOverlayReady(false);
-                  setAddressSuggestionsOpen(true);
-                  setAddressSuggestionIndex(0);
-                  locationInputRef.current?.focus();
-                }}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2"
-              >
-                <Close aria-hidden className="size-3.5" />
-              </Button>
-            )}
-            {addressSuggestionsVisible && (
-              <div className="absolute inset-x-0 top-full z-(--z-dropdown)">
-                <BrowserAddressSuggestions
-                  rows={addressRows}
-                  selectedIndex={selectedAddressSuggestionIndex}
-                  onHighlight={setAddressSuggestionIndex}
-                  onSelect={(row) => {
-                    if (row.kind === "input") {
-                      navigate(row.value);
-                      return;
-                    }
-                    setUrlInput(row.suggestion.url);
-                    navigate(row.suggestion.url);
-                  }}
-                  onRemove={(historyEntryId) => void removeHistoryEntry(historyEntryId)}
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1 rounded-full p-0.5 ">
-            {isOpen && activeTab?.isHtmlPreview && (
-              <Button
-                key={activeTab.tabId}
-                ref={appSetupButtonRef}
-                variant="secondary"
-                disabled={activeTab.isLoading || activeTab.isCrashed || appSetupOpen || appSetupBusy}
-                onClick={() => void prepareHtmlAppSetup(activeTab.tabId)}
-                className="min-h-7 gap-1.5 whitespace-nowrap px-2 text-xs"
-              >
-                <AppWindow aria-hidden className="size-4 shrink-0" />
-                {appSetupLabel}
-              </Button>
-            )}
-            <Button
-              variant="icon"
-              tooltip={selectMode ? "Exit annotation mode" : "Annotate browser"}
-              tooltipShortcut="Esc"
-              tooltipPosition="top-left"
-              onClick={() => void toggleSelect()}
-              className={`button-neutral border-0 ${selectMode ? "text-accent dark:text-accent" : ""}`}
-              aria-label={selectMode ? "Exit annotation mode" : "Annotate browser"}
-              aria-pressed={selectMode}
-            >
-              <RequestEdits className="size-4" />
-            </Button>
-            <Button
-              variant="icon"
-              ref={browserMenuButtonRef}
-              tooltip="Browser menu"
-              tooltipPosition="top-left"
-              onClick={() => void toggleBrowserMenu()}
-              onMouseDown={(event) => event.stopPropagation()}
-              aria-label="Open browser menu"
-              aria-haspopup="menu"
-              aria-expanded={browserMenuOpen}
-              className="button-neutral border-0"
-            >
-              <Option className="size-4 rotate-90" />
-            </Button>
-          </div>
-        </PreviewToolbar>
-
-      </div>
+      <div data-browser-content="" className={`flex min-h-0 flex-1 flex-col overflow-hidden ${!embedded ? "rounded-2xl bg-primary dark:bg-primary-950" : ""}`}>
+      <BrowserToolbar
+        tab={page}
+        splitPane={splitPane}
+        onCommand={runToolbarCommand}
+        selectMode={page === activeTab && selectMode}
+        browserMenuOpen={page === activeTab && browserMenuOpen}
+        browserMenuButtonRef={browserMenuButtonRef}
+        appSetupBusy={appSetupOpen || appSetupBusy}
+        appSetupButtonRef={appSetupButtonRef}
+      >
+        {page === activeTab ? addressEditor : null}
+      </BrowserToolbar>
 
       {activeTab?.deviceEmulation.enabled && (
         <BrowserDeviceToolbar
@@ -2096,4 +2099,25 @@ export function BrowserPanel({
       </div>
     </div>
   );
+
+  if (!split) return renderPanel();
+
+  // Keep the tracks keyed to pages when switching the active toolbar. Moving
+  // focus alone should never replay the split entrance or move either pane.
+  return preview.group.tabs.map(tab => {
+    if (tab.kind !== "browser" || !layout.visible.includes(tab.id)) return null;
+    const primary = tab.id === splitTabId;
+    const page = browserState.tabs.find(item => item.tabId === tab.id) ?? null;
+    const activate = (command: BrowserToolbarCommand) => runToolbarCommand(command, tab.id);
+    return (
+      <PreviewSurface key={tab.id} browser id={tab.id} selected={primary}>
+        {(_, header) => primary ? renderPanel(header, page) : (
+          <div className="absolute inset-0 flex min-h-0 flex-col overflow-hidden">
+            <BrowserToolbar tab={page} splitPane={header} onCommand={activate} />
+            <SideBrowser ownerKey={ownerKey} tabId={tab.id} onActivate={() => activate("address")} />
+          </div>
+        )}
+      </PreviewSurface>
+    );
+  });
 }

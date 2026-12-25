@@ -1,12 +1,7 @@
 import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
 import { projectsService } from "./projects.service";
-import type {
-  AddResourcePayload,
-  CreateProjectPayload,
-  RemoveResourcePayload,
-  UpdateProjectPayload,
-} from "./projects.dto";
+import type { CreateProjectPayload, UpdateProjectPayload } from "./projects.dto";
 import { CHANNELS } from "@mains/contracts/channels";
 
 // ─────────────────────────────────────────────────────────────
@@ -73,33 +68,6 @@ export function registerProjectsIpc(): void {
     CHANNELS.projects.archive,
     handle((id: string) => projectsService.archive(id)),
   );
-
-  // ── resources ──
-  ipcMain.handle(
-    CHANNELS.projects.listResources,
-    handle((projectId: string) => projectsService.listResources(projectId)),
-  );
-
-  ipcMain.handle(
-    CHANNELS.projects.listAvailableResources,
-    handle((projectId: string) => projectsService.listAvailableResources(projectId)),
-  );
-
-  ipcMain.handle(
-    CHANNELS.projects.addResource,
-    handle((payload: AddResourcePayload) => projectsService.addResource(payload.projectId, payload.resourceId)),
-  );
-
-  ipcMain.handle(
-    CHANNELS.projects.removeResource,
-    handle((payload: RemoveResourcePayload) => projectsService.removeResource(payload.projectId, payload.resourceId)),
-  );
-
-  // ── issues (via linked resources) ──
-  ipcMain.handle(
-    CHANNELS.projects.listIssues,
-    handle((projectId: string) => projectsService.listIssues(projectId)),
-  );
 }
 
 export function unregisterProjectsIpc(): void {
@@ -116,10 +84,5 @@ export function unregisterProjectsIpc(): void {
     CHANNELS.projects.delete,
     CHANNELS.projects.listBranches,
     CHANNELS.projects.archive,
-    CHANNELS.projects.listResources,
-    CHANNELS.projects.listAvailableResources,
-    CHANNELS.projects.addResource,
-    CHANNELS.projects.removeResource,
-    CHANNELS.projects.listIssues,
   ].forEach((channel) => ipcMain.removeHandler(channel));
 }

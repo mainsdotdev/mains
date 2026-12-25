@@ -209,7 +209,7 @@ struct FullScreenFileImage: View {
     }
 }
 
-private struct ZoomableFileImage: UIViewRepresentable {
+struct ZoomableFileImage: UIViewRepresentable {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
@@ -221,7 +221,7 @@ private struct ZoomableFileImage: UIViewRepresentable {
     }
 }
 
-private final class FileImageScrollView: UIScrollView, UIScrollViewDelegate {
+final class FileImageScrollView: UIScrollView, UIScrollViewDelegate {
     let imageView = UIImageView()
     var viewport = CGSize.zero
     override init(frame: CGRect) {

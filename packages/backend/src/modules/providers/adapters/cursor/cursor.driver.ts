@@ -25,7 +25,7 @@ import { providerProcessPath, providerLoginCommand } from "../../providers.utils
 //   - cleanup ordering, cancelPendingRequests
 // ─────────────────────────────────────────────────────────────
 
-import { spawnProvider as spawn } from "../provider-process";
+import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -1310,14 +1310,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
   // Prompt building
   // ─────────────────────────────────────────────────────────────
 
-  function atlasImageInstructions(request: { mode?: ModeId; configSnapshot?: Record<string, unknown> | null }): string {
-    return request.mode === "work" && request.configSnapshot?.atlasImage === true
-      ? "This is an Atlas image conversation. Use Cursor’s built-in image generation tool to create or revise the requested image. Use supplied image attachments as references when relevant.\n\n"
-      : "";
-  }
-
-  function sessionMode(mode: ModeId | undefined, overrides: Record<string, unknown>): string | undefined {
-    if (mode === "work" && overrides.atlasImage === true) return "agent";
+  function sessionMode(overrides: Record<string, unknown>): string | undefined {
     return (typeof overrides.mode === "string" && overrides.mode) || config.mode;
   }
 
@@ -1355,7 +1348,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     }
 
-    return atlasImageInstructions(request) + prompt;
+    return prompt;
   }
 
   function buildContinuePrompt(request: WorkRunContinueRequest): string {
@@ -1377,7 +1370,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     }
 
-    return atlasImageInstructions(request) + prompt;
+    return prompt;
   }
 
   /**
@@ -1385,13 +1378,18 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
    * the original goal plus the assistant's persisted messages. Used to seed a
    * forked session, since cursor-agent has no native server-side fork.
    */
-  async function buildSourceTranscript(sourceRunId: string): Promise<string | null> {
+  async function buildSourceTranscript(sourceRunId: string, frozen: boolean): Promise<string | null> {
     try {
       const [run, artifacts] = await Promise.all([
         runsRepo.findRunById(sourceRunId),
         runsRepo.findArtifactsByRun(sourceRunId),
       ]);
       const parts: string[] = [];
+      if (frozen) {
+        const transcript = artifacts.filter((row) => row.metadata?.forkHistory === true && row.content)
+          .map((row) => `${row.metadata?.source === "user" ? "User" : "Assistant"}: ${row.content}`).join("\n\n");
+        return transcript.slice(-6000);
+      }
       if (run?.goal?.trim()) parts.push(`## Original task\n${run.goal.trim()}`);
 
       const assistantMessages = artifacts
@@ -1424,7 +1422,9 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     const modePrefix = request.extraInstructions
       ? `<mode_instructions>\n${request.extraInstructions}\n</mode_instructions>\n\n`
       : "";
-    const transcript = await buildSourceTranscript(request.sourceRunId);
+    const frozen = request.sourceRunId === request.runId;
+    const transcript = await buildSourceTranscript(request.sourceRunId, frozen);
+    if (frozen && !transcript) throw new Error("The saved Cursor fork history is unavailable.");
     const preamble = modePrefix + (transcript
       ? "This run was forked from a previous Cursor conversation. Cursor has no native " +
         "session fork, so the prior context is replayed below for continuity.\n\n" +
@@ -1446,7 +1446,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         prompt = `${prompt}\n\n---\n\nAttached files:\n${savedPaths.map((p) => `- ${p}`).join("\n")}`;
       }
     }
-    return atlasImageInstructions(request) + prompt;
+    return prompt;
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -1620,7 +1620,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           server,
           sessionId,
           resolvedModel,
-          sessionMode(request.mode, overrides),
+          sessionMode(overrides),
           sessionConfigOptions,
           selection,
         );
@@ -1646,8 +1646,17 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
+    // Cursor has no native session/fork. Defer session/new until the user
+    // writes, then replay the branch's frozen snapshot, even after a restart.
+    async forkIdleSession() {
+      return { sessionId: null };
+    },
+
     async resumeSession(request: WorkRunContinueRequest): Promise<AcquiredSession> {
       const { runId } = request;
+      if (request.hasForkHistory && !sessionIdMap.has(runId) && !(await runsRepo.findRunById(runId))?.sessionId) {
+        return this.forkSession!({ ...request, sourceRunId: runId });
+      }
       const resolvedModel = request.model || config.defaultModel || undefined;
 
       const mainsCtx: MainsToolContext = {
@@ -1682,7 +1691,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           )) as Record<string, unknown>;
         } catch (loadErr) {
           const errMsg = loadErr instanceof Error ? loadErr.message : String(loadErr);
-          if (/not found|unknown|does not exist/i.test(errMsg)) {
+          if (!request.hasForkHistory && /not found|unknown|does not exist/i.test(errMsg)) {
             logWarn(`Session load failed (${errMsg}), creating new session`);
             const newResult = (await server.sendRequest("session/new", {
               cwd: request.execution.cwd,
@@ -1709,7 +1718,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           server,
           sessionId,
           resolvedModel,
-          sessionMode(request.mode, resumeOverrides),
+          sessionMode(resumeOverrides),
           sessionConfigOptions,
           resolveCursorSelection(resumeOverrides, config),
         );
@@ -1738,6 +1747,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
       const { runId, sourceRunId } = request;
       const resolvedModel = request.model || config.defaultModel || undefined;
+      const prompt = await buildForkPrompt(request);
 
       // Cursor ACP has no native fork (`session/fork` is unsupported), so we
       // create a fresh session and seed it with the source run's transcript.
@@ -1772,7 +1782,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           server,
           sessionId,
           resolvedModel,
-          sessionMode(request.mode, forkOverrides),
+          sessionMode(forkOverrides),
           sessionConfigOptions,
           resolveCursorSelection(forkOverrides, config),
         );
@@ -1792,7 +1802,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
         return {
           session,
-          prompt: await buildForkPrompt(request),
+          prompt,
           sessionId,
         };
       });
@@ -1852,7 +1862,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               const title = typeof p.update.title === "string"
                 ? p.update.title.replace(/(?:<\|eos\|>)+\s*$/, "").trim() : "";
               if (title) {
-                void execution.project(async () => { await runsRepo.updateRun(cs.runId, { title }); });
+                void execution.project(async () => { await runsRepo.updateRun(cs.runId, { title }, { generatedTitle: true }); });
               }
               return;
             }
@@ -1962,8 +1972,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         sessionIdMap.set(runId, run.sessionId);
         return true;
       }
-      return false;
+      return !!run && runsRepo.hasForkHistory(runId);
     },
+
+    detachSession(runId) { sessionIdMap.delete(runId); },
 
     async deleteSession(runId: string): Promise<void> {
       sessionIdMap.delete(runId);
@@ -2203,7 +2215,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[]): Promise<string> {
+    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
       try {
         const binaryPath = findCursorBinary();
 
@@ -2232,6 +2244,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
         const spawnTitleOnce = () =>
           new Promise<string>((resolve, reject) => {
+            signal?.throwIfAborted();
             const env: Record<string, string | undefined> = {
               ...process.env,
               HOME: os.homedir(),
@@ -2259,6 +2272,9 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               // more than one 15s window to recover.
               { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 },
             );
+            const stop = () => { killProviderProcess(child); };
+            signal?.addEventListener("abort", stop, { once: true });
+            child.once("close", () => signal?.removeEventListener("abort", stop));
 
             let stdout = "";
             let stderr = "";
@@ -2300,6 +2316,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
         return title.slice(0, 50);
       } catch (err) {
+        signal?.throwIfAborted();
         logWarn("Title generation failed, using fallback:", err);
         return goal.slice(0, 50);
       }
