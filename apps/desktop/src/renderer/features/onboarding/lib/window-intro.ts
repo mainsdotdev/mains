@@ -70,7 +70,7 @@ function prepareType({ title, display, frame, ink }: OnboardingIntroTarget, logo
   };
 }
 
-// The child only paints the opening. The native window owns focus and
+// The child owns the opening and its sound. The native window owns focus and
 // provides the actual arrow and welcome once the animation has finished.
 async function prepareIntro(target: OnboardingIntroTarget) {
   const { frame, dark, display } = target;
@@ -122,9 +122,15 @@ async function prepareIntro(target: OnboardingIntroTarget) {
     // Fade the complete layer so the aligned heading never dims.
     document.body.style.opacity = String(1 - smooth(REVEAL, 1, t));
   };
-  const close = () => window.close();
+  const sound = document.querySelector("audio");
+  const stopSound = () => sound?.pause();
+  const close = () => {
+    stopSound();
+    window.close();
+  };
   canvas.addEventListener("webglcontextlost", close);
   window.addEventListener("pointerdown", close);
+  window.addEventListener("pagehide", stopSound, { once: true });
   motion.addEventListener("change", close);
 
   let covered: (() => void) | undefined;
@@ -134,9 +140,14 @@ async function prepareIntro(target: OnboardingIntroTarget) {
     introRevealing: new Promise<void>((resolve) => { revealing = resolve; }),
     playIntro: () => new Promise<void>((resolve) => {
       const start = performance.now();
+      // Keep the animation clock independent of media loading and playback failures.
+      void sound?.play().catch(() => {});
       const tick = (now: number) => {
         const t = Math.max(0, (now - start) / ONBOARDING_INTRO_DURATION_MS);
-        if (t >= 1) return resolve();
+        if (t >= 1) {
+          stopSound();
+          return resolve();
+        }
         draw(t);
         // Wait for a composited, opaque window before revealing its owner.
         if (covered && t >= .31) {

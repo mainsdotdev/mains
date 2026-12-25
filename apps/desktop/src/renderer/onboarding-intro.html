@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' ws:; base-uri 'none'" />
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'self' ws:; base-uri 'none'" />
     <title>Mains</title>
     <link rel="stylesheet" href="./features/onboarding/slogan.css" />
     <style>
@@ -16,6 +16,7 @@
   <body>
     <canvas aria-hidden="true"></canvas>
     <img src="/icon-no-bg.png" alt="" />
+    <audio src="./features/onboarding/assets/mains-intro.mp3" preload="auto"></audio>
     <div class="onboarding-slogan" aria-hidden="true"></div>
     <script type="module" src="/features/onboarding/lib/window-intro.ts"></script>
   </body>
