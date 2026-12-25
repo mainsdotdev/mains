@@ -2,7 +2,7 @@
   "name": "mains",
   "type": "commonjs",
   "productName": "Mains",
-  "version": "1.2.0-preview.20261221.1",
+  "version": "1.2.0",
   "description": "AI-powered developer workspace",
   "main": ".vite/build/bootstrap.cjs",
   "publish": {
