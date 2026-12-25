@@ -260,7 +260,7 @@ describe("backendService", () => {
   });
 
   describe("PAIRED_DEVICE_COMMANDS", () => {
-    it("is exactly the control loop's verbs plus the picker writes, disjoint from the read list", () => {
+    it("matches the paired-device mutation allowlist", () => {
       expect([...PAIRED_DEVICE_COMMANDS].sort()).toEqual([
         "assistants:create",
         "assistants:createTeam",
@@ -288,6 +288,7 @@ describe("backendService", () => {
         "runs:archive",
         "runs:continue",
         "runs:createRealtimeConversation",
+        "runs:createShare",
         "runs:decidePlan",
         "runs:delete",
         "runs:dismissAsyncQuestions",
@@ -297,6 +298,7 @@ describe("backendService", () => {
         "runs:inputStatus",
         "runs:moveToCollection",
         "runs:rename",
+        "runs:revokeShare",
         "runs:setPinned",
         "runs:startRealtime",
         "runs:steer",
