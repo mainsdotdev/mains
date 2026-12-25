@@ -700,6 +700,7 @@ function InteractiveWorkspaceProviderPage({
       runQueue={browserRunQueue}
       goal={ws.goal}
       onGoalChange={handleBrowserDraftChange}
+      sentPrompts={ws.sentPrompts}
       onSubmit={handleBrowserSubmit}
       isLoading={ws.isLoading || browserQueueSubmitting}
       activeRun={ws.composerRun}
@@ -994,6 +995,7 @@ function InteractiveWorkspaceProviderPage({
               runQueue={ws.runQueue}
               goal={ws.goal}
               onGoalChange={ws.setGoal}
+              sentPrompts={ws.sentPrompts}
               onSubmit={ws.handleExecute}
               onCreateVoiceConversation={ws.handleCreateVoiceConversation}
               isLoading={ws.isLoading}

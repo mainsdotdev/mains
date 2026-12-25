@@ -679,3 +679,90 @@ describe("RichInputForm mention navigation", () => {
     expect(screen.getByRole("textbox").textContent).toBe("Use and please");
   });
 });
+
+describe("RichInputForm prompt recall", () => {
+  function renderRecall(initial: string, recalled: string | null) {
+    const onRecall = vi.fn((_direction: "older" | "newer") => recalled);
+    function Harness() {
+      const [query, setQuery] = useState(initial);
+      return createElement(RichInputForm, {
+        query, onQueryChange: setQuery, onSubmit: vi.fn(),
+        onRecall: (direction: "older" | "newer") => {
+          const next = onRecall(direction);
+          if (next !== null) setQuery(next);
+          return next;
+        },
+      });
+    }
+    render(createElement(Harness));
+    const editor = screen.getByRole("textbox");
+    editor.focus();
+    placeCaretAtEnd(editor);
+    return { editor, onRecall };
+  }
+  const caret = (editor: HTMLElement, offset: number) => window.getSelection()!.collapse(editor.firstChild, offset);
+  const caretIsAtStart = (editor: HTMLElement) => {
+    const { startContainer, startOffset } = window.getSelection()!.getRangeAt(0);
+    return startContainer === editor && startOffset === 0;
+  };
+
+  it("asks for a prompt on an unmodified arrow and claims only a handled key", () => {
+    const { editor, onRecall } = renderRecall("", null);
+    for (const modifier of ["shiftKey", "altKey", "metaKey", "ctrlKey", "isComposing"]) {
+      fireEvent.keyDown(editor, { key: "ArrowUp", [modifier]: true });
+    }
+    expect(onRecall).not.toHaveBeenCalled();
+    // fireEvent returns false once the default action is prevented.
+    expect(fireEvent.keyDown(editor, { key: "ArrowUp" })).toBe(true);
+    expect(fireEvent.keyDown(editor, { key: "ArrowDown" })).toBe(true);
+    expect(onRecall.mock.calls).toEqual([["older"], ["newer"]]);
+  });
+
+  it("leaves arrows inside the text and around a selection to the editor", () => {
+    const { editor, onRecall } = renderRecall("one line", null);
+    caret(editor, 3);
+    fireEvent.keyDown(editor, { key: "ArrowUp" });
+    fireEvent.keyDown(editor, { key: "ArrowDown" });
+    window.getSelection()!.setBaseAndExtent(editor.firstChild!, 0, editor.firstChild!, 8);
+    fireEvent.keyDown(editor, { key: "ArrowUp" });
+    fireEvent.keyDown(editor, { key: "ArrowDown" });
+    expect(onRecall).not.toHaveBeenCalled();
+    caret(editor, 0);
+    fireEvent.keyDown(editor, { key: "ArrowDown" });
+    expect(onRecall).not.toHaveBeenCalled();
+    fireEvent.keyDown(editor, { key: "ArrowUp" });
+    expect(onRecall.mock.calls).toEqual([["older"]]);
+  });
+
+  it.each([["plain text", "one line"], ["Markdown", "run **all** tests"]])("puts the caret after a recalled line of %s, where both arrows continue", (_name, text) => {
+    const { editor, onRecall } = renderRecall("", text);
+    expect(fireEvent.keyDown(editor, { key: "ArrowUp" })).toBe(false);
+    expect(editor.textContent).toBe(text.replace(/\*/g, ""));
+    expect(caretIsAtStart(editor)).toBe(false);
+    fireEvent.keyDown(editor, { key: "ArrowUp" });
+    fireEvent.keyDown(editor, { key: "ArrowDown" });
+    expect(onRecall.mock.calls).toEqual([["older"], ["older"], ["newer"]]);
+  });
+
+  it.each([["plain text", "first\nsecond"], ["Markdown", "- first\n- second"]])(
+    "opens recalled multi-line %s at its start so ↓ moves through its lines", (_name, text) => {
+      const { editor, onRecall } = renderRecall("", text);
+      fireEvent.keyDown(editor, { key: "ArrowUp" });
+      expect(caretIsAtStart(editor)).toBe(true);
+      expect(fireEvent.keyDown(editor, { key: "ArrowDown" })).toBe(true);
+      expect(onRecall.mock.calls).toEqual([["older"]]);
+      fireEvent.keyDown(editor, { key: "ArrowUp" });
+      expect(onRecall.mock.calls).toEqual([["older"], ["older"]]);
+      placeCaretAtEnd(editor);
+      expect(fireEvent.keyDown(editor, { key: "ArrowUp" })).toBe(true);
+      fireEvent.keyDown(editor, { key: "ArrowDown" });
+      expect(onRecall.mock.calls).toEqual([["older"], ["older"], ["newer"]]);
+    });
+
+  it("puts the caret at the end of a multi-line prompt reached with ↓", () => {
+    const { editor } = renderRecall("", "first\nsecond");
+    fireEvent.keyDown(editor, { key: "ArrowDown" });
+    expect(editor.textContent).toBe("first\nsecond");
+    expect(caretIsAtStart(editor)).toBe(false);
+  });
+});

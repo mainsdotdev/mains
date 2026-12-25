@@ -14,6 +14,7 @@ import { PaneFocusContext } from "@/hooks/pane-context";
 import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
 import { buildRunContextPayload } from "../lib/run-context-payload";
 import { getCurrentChatDraft } from "../hooks/use-current-chat-draft";
+import { collectSentPrompts } from "../lib/sent-prompts";
 import { WorkspaceInput } from "./workspace-input";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
@@ -582,4 +583,94 @@ describe("Atlas page mentions", () => {
       expect(screen.queryByRole("menuitem", { name: page.title })).toBeNull();
     },
   );
+});
+
+describe("sent prompt recall", () => {
+  const sent = (...prompts: Array<string | [string, Record<string, unknown>]>) => collectSentPrompts(prompts.map((entry, index) => {
+    const [content, metadata] = typeof entry === "string" ? [entry, {}] : entry;
+    return { id: `prompt-${index}`, type: "artifact" as const, content, timestamp: new Date(index),
+      metadata: { kind: "user-prompt", source: "user", ...metadata } };
+  }));
+  const press = (editor: HTMLElement, key: "ArrowUp" | "ArrowDown") => fireEvent.keyDown(editor, { key });
+
+  it("steps back through the chat's prompts and forward to an empty composer", async () => {
+    const { user, editor } = renderComposer("work", { sentPrompts: sent("first", "second", "third") });
+    await user.click(editor);
+    const seen = (["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown"] as const)
+      .map((key) => { press(editor, key); return editor.textContent; });
+    expect(seen).toEqual(["third", "second", "first", "first", "second", "third", "", ""]);
+  });
+
+  it("holds the oldest prompt and its caret instead of passing the arrow on", async () => {
+    const { user, editor } = renderComposer("work", { sentPrompts: sent("only") });
+    await user.click(editor);
+    // fireEvent returns false once the default action is prevented.
+    expect([press(editor, "ArrowUp"), press(editor, "ArrowUp"), press(editor, "ArrowDown"), press(editor, "ArrowDown")])
+      .toEqual([false, false, false, true]);
+  });
+
+  it("never replaces typed text, and an edited prompt becomes a draft", async () => {
+    const { user, editor } = renderComposer("work", { sentPrompts: sent("first", "second") });
+    await user.type(editor, "draft");
+    press(editor, "ArrowUp");
+    expect(editor.textContent).toBe("draft");
+    await user.clear(editor);
+    press(editor, "ArrowUp");
+    expect(editor.textContent).toBe("second");
+    await user.type(editor, "!");
+    press(editor, "ArrowUp");
+    press(editor, "ArrowDown");
+    expect(editor.textContent).toBe("second!");
+  });
+
+  it("brings a prompt's mentions back as chips and drops them on the next step", async () => {
+    const a = { path: "/repo/a.ts", type: "file" }, b = { path: "/repo/b.ts", type: "file" };
+    const { store, user, editor } = renderComposer("developer", { sentPrompts: sent(
+      "plain", ["Compare @/repo/a.ts", { files: [a] }], ["Use $demo on @/repo/a.ts and @/repo/b.ts", { files: [a, b], skills: [{ name: "demo" }] }]) });
+    const context = () => store.getState().workspace.contextItems.map((item) => item.kind === "file" ? item.fullPath : item.kind === "skill" ? item.name : item.kind);
+    const chips = () => [...editor.querySelectorAll("[data-file-chip]")].map((chip) => chip.getAttribute("data-file-path"));
+    await user.click(editor);
+
+    press(editor, "ArrowUp");
+    expect(context().sort()).toEqual(["/repo/a.ts", "/repo/b.ts", "demo"]);
+    expect(chips()).toEqual(["/repo/a.ts", "/repo/b.ts"]);
+    expect(editor.querySelectorAll("[data-skill-chip]")).toHaveLength(1);
+
+    press(editor, "ArrowUp");
+    expect(chips()).toEqual(["/repo/a.ts"]);
+    expect(context()).toEqual(["/repo/a.ts"]);
+    // The prompt ends in a mention; its menu must not take the next arrow.
+    expect(screen.queryByRole("menu", { name: "Context suggestions" })).toBeNull();
+
+    press(editor, "ArrowUp");
+    expect(editor.textContent).toBe("plain");
+    expect(context()).toEqual([]);
+
+    press(editor, "ArrowDown");
+    expect(chips()).toEqual(["/repo/a.ts"]);
+    expect(context()).toEqual(["/repo/a.ts"]);
+  });
+
+  it("does not continue a recall in another chat that holds the same text", async () => {
+    const { store, user, editor } = renderComposer("work", { sentPrompts: sent("first", "second") });
+    act(() => { store.dispatch(setComposerContextKey("chat-1")); });
+    await user.click(editor);
+    press(editor, "ArrowUp");
+    expect(editor.textContent).toBe("second");
+    act(() => { store.dispatch(setComposerContextKey("chat-2")); });
+    press(editor, "ArrowUp");
+    expect(editor.textContent).toBe("second");
+  });
+
+  it.each([
+    ["a queued message is being edited", { runQueue: { editing: true, queue: undefined, onCancelEdit: () => {} } as never }],
+    ["an approval covers the composer", { suspended: true }],
+    ["the composer is disabled", { disabled: true }],
+  ])("stays off while %s", async (_name, props) => {
+    const { editor } = renderComposer("work", { sentPrompts: sent("first"), ...props });
+    editor.focus();
+    window.getSelection()!.collapse(editor, 0);
+    press(editor, "ArrowUp");
+    expect(editor.textContent).toBe("");
+  });
 });

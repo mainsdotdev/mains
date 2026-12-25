@@ -58,6 +58,7 @@ import { providerSettingsKey } from "../../../../shared/ui-state-keys";
 import { useConversationSettings } from "./use-conversation-settings";
 import { useRealtimeVoice } from "./use-realtime-voice";
 import type { WorkspaceChatPane } from "@/components/layout/split/layout";
+import { useSentPrompts } from "./use-sent-prompts";
 import { useSubmittedPrompts } from "./use-submitted-prompts";
 
 const EMPTY_DIRECTORIES: string[] = [];
@@ -617,6 +618,10 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   const activeRunId = isReviewTab(activeTab) ? composeTargetRunId : isRunTab(activeTab) ? activeTab : null;
   const submittedPrompts = useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events: currentEvents, runs, historical: history.historical });
   const { begin: beginPrompt, accept: acceptPrompt, reject: rejectPrompt } = submittedPrompts;
+  // The loaded events can briefly belong to the previous chat, and the send
+  // target can point at another one.
+  const sentPrompts = useSentPrompts(submittedPrompts.currentEvents,
+    selectedRunId === composeTargetRunId ? composeTargetRunId : null, history.historical);
 
   // ── Composer send target ──
   // On the editor tab the composer has no run context of its own, so every
@@ -1024,6 +1029,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     composerRun,
     sendTarget,
     currentEvents: submittedPrompts.currentEvents,
+    sentPrompts,
     isTranscriptLoading,
     currentTurns,
     isLoading: isLoading || submittedPrompts.isSubmitting || handingOff,

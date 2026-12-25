@@ -34,7 +34,9 @@ import { useComposerContext } from "../hooks/use-composer-context";
 import { useRegisterCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
-import { composerSkillDestination } from "../lib/composer-mention";
+import { usePromptRecall } from "../hooks/use-prompt-recall";
+import { composerSkillDestination, skillMentionToken } from "../lib/composer-mention";
+import type { SentPrompt } from "../lib/sent-prompts";
 import {
   AsciiSpinner,
   Button,
@@ -96,6 +98,7 @@ import { CONTENT_COLUMN_WIDTH } from "../lib/content-column";
 
 const EMPTY_UPLOADED_FILES: UploadedFile[] = [];
 const EMPTY_DIRECTORIES: string[] = [];
+const NO_SENT_PROMPTS: readonly SentPrompt[] = [];
 const ATLAS_MENTION_SEARCH_DELAY_MS = 180;
 
 function assistantChip(token: string, name: string, id: string, avatar?: Assistant["avatar"]): RichSkillChipData {
@@ -154,12 +157,6 @@ function codeSelectionChipLabel(sel: ContextCodeSelection): string {
     : `${sel.fileName}:${sel.startLine}-${sel.endLine}`;
 }
 
-function skillMentionToken(skill: { name: string; displayName?: string; scope?: string }): string {
-  return skill.scope === "computer"
-    ? `@${skill.displayName || skill.name}`
-    : `$${skill.name}`;
-}
-
 interface UnifiedMenuState {
   visible: boolean;
   filter: string;
@@ -175,6 +172,8 @@ interface WorkspaceInputProps {
   runQueue?: ComposerRunQueue;
   goal: string;
   onGoalChange: (value: string) => void;
+  /** The target chat's typed prompts, oldest first. ↑ and ↓ step through them. */
+  sentPrompts?: readonly SentPrompt[];
   onSubmit: (message?: string, options?: { handoff: ComposerHandoff }) => void | Promise<unknown>;
   handoffTargets?: HandoffTargets;
   disabled?: boolean;
@@ -234,6 +233,7 @@ export function WorkspaceInput({
   runQueue,
   goal,
   onGoalChange,
+  sentPrompts = NO_SENT_PROMPTS,
   onSubmit,
   disabled = false,
   suspended = false,
@@ -872,9 +872,9 @@ export function WorkspaceInput({
     voice.state.runId, voice.state.phase, activeRun?.id, unifiedMenu.visible, goal, addAdditionalDirectory,
     pickAdditionalDirectory, onGoalChange, onSubmit]);
 
+  const draftKey = `${splitOwner ?? composerOwner}:${isNewRunTabActive ? "new" : activeRun?.id ?? "new"}`;
   const dictation = useComposerDictation({
-    goal, onGoalChange, onSubmit: handleSubmit, editor: inputRef,
-    draftKey: `${splitOwner ?? composerOwner}:${isNewRunTabActive ? "new" : activeRun?.id ?? "new"}`,
+    goal, onGoalChange, onSubmit: handleSubmit, editor: inputRef, draftKey,
     enabled: !disabled && !suspended && layout !== "floating",
   });
   const dictating = dictation.phase !== "idle";
@@ -884,6 +884,16 @@ export function WorkspaceInput({
     releaseDictation();
     handleGoalChange(value);
   }, [releaseDictation, handleGoalChange]);
+
+  const handleRecall = useCallback((prompt: SentPrompt | null) => {
+    // Text first: a mention that arrives before its token would be appended.
+    onGoalChange(prompt?.text ?? "");
+    prompt?.mentions.forEach(addContext);
+  }, [onGoalChange, addContext]);
+  const recallPrompt = usePromptRecall({
+    prompts: sentPrompts, draftKey, goal, onRecall: handleRecall,
+    enabled: !suspended && !dictating && !runQueue?.editing,
+  });
 
   const [isFileDragOver, setIsFileDragOver] = useState(false);
 
@@ -1302,6 +1312,7 @@ export function WorkspaceInput({
               onSkillChipClick={openInlineMention}
               onCaretContextChange={handleCaretContext}
               onPasteFiles={handlePasteFiles}
+              onRecall={recallPrompt}
               skillChipMap={skillChipMap}
               fileChipMap={fileChipMap}
               codeChipMap={codeChipMap}

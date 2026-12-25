@@ -104,7 +104,7 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
           <div className={showTranscript ? CONTENT_COLUMN_GUTTER : `flex-1 ${CENTERED_COMPOSER_COLUMN}`}>
             {!showTranscript && <WorkspaceEmptyState />}
             <ComposerSlot request={blockingApproval} onRespond={respond} variant={provider.variant}>
-              <WorkspaceInput goal={ws.goal} onGoalChange={ws.setGoal} onSubmit={async (message, options) => {
+              <WorkspaceInput goal={ws.goal} onGoalChange={ws.setGoal} sentPrompts={ws.sentPrompts} onSubmit={async (message, options) => {
                 try { await ws.handleExecute(message, options); }
                 catch (error) {
                   if (isCurrent()) toast.error(extractErrorMessage(error, "Could not send the message."));

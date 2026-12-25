@@ -17,6 +17,7 @@ import { AssistantChat } from "./assistant-chat";
 import { AVATAR_COLORS } from "./assistant-avatar";
 import type { AssistantAvatarState } from "../lib/assistant-avatar-activity";
 import type { StreamingEvent } from "@/features/workspace/hooks/use-streaming-events";
+import type { RunEvent } from "@/features/workspace/types";
 import { voiceChatPresence } from "@/features/workspace/lib/voice-chat-presence";
 import { BrowserChatWindowProvider, BrowserPanelProvider, useBrowserPanel } from "@/hooks/use-browser-panel";
 import previewReducer, { openPreviewTab, setPreviewExpanded } from "@/lib/redux/slices/previewSlice";
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   runError: undefined as unknown,
   workspace: undefined as Workspace | undefined,
   context: { items: [] }, history: { historical: false }, events: [] as StreamingEvent[],
+  runEvents: {} as Record<string, RunEvent[]>,
   approval: false, question: false,
   transport: { subscribe: () => () => {}, onStatusChange: () => () => {} },
 }));
@@ -52,7 +54,7 @@ vi.mock("@/lib/transport", () => ({ getTransport: () => mocks.transport, onTrans
 vi.mock("@/hooks/use-mcp-app-panel", () => ({ useMcpAppPanel: () => ({
   registerConversation: mocks.registerAppConversation, attachRun: mocks.attachAppRun, appContext: mocks.appContext,
 }) }));
-vi.mock("@/features/workspace/hooks/use-run-history", () => ({ useRunHistory: () => ({ runEvents: {}, runTurns: {}, load: mocks.load, history: mocks.history }) }));
+vi.mock("@/features/workspace/hooks/use-run-history", () => ({ useRunHistory: () => ({ runEvents: mocks.runEvents, runTurns: {}, load: mocks.load, history: mocks.history }) }));
 vi.mock("@/features/workspace/hooks/use-streaming-events", () => ({ useStreamingEvents: () => ({ streamingEvents: mocks.events, clearTurnStreams: vi.fn() }) }));
 vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({ useToolApproval: () => ({
   pendingApprovals: mocks.approval ? [{ runId: "existing" }] : [], respond: vi.fn(),
@@ -65,9 +67,9 @@ vi.mock("@/features/workspace/components/tools/async-question-dialog", () => ({
   useAsyncQuestionDialog: () => mocks.question ? { dialog: {} } : null,
 }));
 vi.mock("@/features/workspace/components/workspace-events", () => ({ WorkspaceEvents: () => <div>Existing transcript</div> }));
-vi.mock("@/features/workspace/components/workspace-input", () => ({ WorkspaceInput: ({ goal, onGoalChange, onSubmit, disabled, sendDisabled, allowVoice, workspacePath, mode }: {
-  goal: string; onGoalChange(text: string): void; onSubmit(): void; disabled: boolean; sendDisabled: boolean; allowVoice: boolean; workspacePath?: string; mode: string;
-}) => <div data-testid="mate-composer" data-allow-voice={allowVoice}>
+vi.mock("@/features/workspace/components/workspace-input", () => ({ WorkspaceInput: ({ goal, sentPrompts, onGoalChange, onSubmit, disabled, sendDisabled, allowVoice, workspacePath, mode }: {
+  goal: string; sentPrompts: { text: string }[]; onGoalChange(text: string): void; onSubmit(): void; disabled: boolean; sendDisabled: boolean; allowVoice: boolean; workspacePath?: string; mode: string;
+}) => <div data-testid="mate-composer" data-allow-voice={allowVoice} data-sent-prompts={sentPrompts.map(({ text }) => text).join()}>
   <Textarea aria-label="Message" value={goal} onChange={event => onGoalChange(event.target.value)} disabled={disabled} />
   <button disabled={disabled || sendDisabled} onClick={() => onSubmit()}>Send</button>
   <output data-testid="composer-workspace">{workspacePath ?? ""}</output><output data-testid="composer-mode">{mode}</output>
@@ -84,7 +86,7 @@ beforeEach(() => {
   mocks.attachAppRun.mockReset(); mocks.appContext.mockReset().mockReturnValue([]);
   mocks.run = undefined; mocks.runError = undefined; mocks.workspace = undefined;
   mocks.refetch.mockReset();
-  mocks.events = []; mocks.approval = false; mocks.question = false;
+  mocks.events = []; mocks.runEvents = {}; mocks.approval = false; mocks.question = false;
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); if (originalScrollIntoView) HTMLElement.prototype.scrollIntoView = originalScrollIntoView; else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
@@ -431,6 +433,15 @@ describe("assistant task location", () => {
     expect(screen.getByTestId("composer-workspace").textContent).toBe("");
     expect(screen.getByTestId("composer-mode").textContent).toBe("work");
     expect(screen.queryByRole("button", { name: "Repo / workspace" })).toBeNull();
+  });
+
+  it("offers the messages typed to the Mate for recall, without its assigned tasks", () => {
+    mocks.run = { id: "existing-work", assistantId: assistant.id, mode: "work", workspaceId: null, status: "succeeded", createdAt: new Date(), goal: "Plan" };
+    const prompt = (id: string, content: string, metadata = {}): RunEvent =>
+      ({ id, type: "artifact", content, timestamp: new Date(0), metadata: { kind: "user-prompt", source: "user", ...metadata } });
+    mocks.runEvents = { "existing-work": [prompt("1", "Plan the release"), prompt("2", "Task", { assistantTaskInput: { kind: "request" } })] };
+    setup({ selectedRunId: "existing-work" });
+    expect(screen.getByTestId("mate-composer").getAttribute("data-sent-prompts")).toBe("Plan the release");
   });
 });
 

@@ -109,10 +109,11 @@ vi.mock("@/features/workspace/hooks", () => ({
 vi.mock("@/features/workspace/components", () => ({
   WorkspaceEmptyState: () => createElement("div", { "data-testid": "empty" }),
   WorkspaceEvents: () => createElement("div", { "data-testid": "events" }),
-  WorkspaceInput: ({ layout, floatingStatusPlaceholder, onSubmit }: { layout?: string; floatingStatusPlaceholder?: string | null; onSubmit: () => void }) =>
+  WorkspaceInput: ({ layout, floatingStatusPlaceholder, sentPrompts, onSubmit }: { layout?: string; floatingStatusPlaceholder?: string | null; sentPrompts?: { text: string }[]; onSubmit: () => void }) =>
     createElement("div", {
       "data-testid": layout === "centered" ? "centered-input" : layout === "floating" ? "browser-input" : "pinned-input",
       "data-status-placeholder": floatingStatusPlaceholder ?? "",
+      "data-sent-prompts": sentPrompts?.map(({ text }) => text).join() ?? "",
       onClick: () => onSubmit(),
     }),
   WorkspaceTabs: (props: ComponentProps<typeof WorkspaceTabs>) =>
@@ -447,6 +448,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       composerRun: { id: "chat-1", status: "succeeded" },
       openIssueTabs: [],      showEmptyState: false, isEmptyStatePending: false, showNewRunTab: false,
       currentWorkspace: null, currentEvents: [], currentTurns: [], goal: "",
+      sentPrompts: [{ id: "prompt-1", text: "Earlier message", mentions: [] }],
       uploadedFiles: [existing], setUploadedFiles,
     };
     const NativeURL = URL;
@@ -454,6 +456,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
       static createObjectURL = vi.fn(() => "blob:image");
     });
     renderPage();
+    expect(screen.getByTestId("pinned-input").getAttribute("data-sent-prompts")).toBe("Earlier message");
     const transcript = screen.getByTestId("events");
     const chat = transcript.parentElement!.parentElement!;
     const image = new File(["image"], "photo.png", { type: "image/png" });
@@ -955,6 +958,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
         timestamp: new Date(),
         metadata: { kind: "thinking", streaming: true },
       }],
+      sentPrompts: [{ id: "prompt-1", text: "Review this page", mentions: [] }],
       currentTurns: [],
       activeRunId: "run-1",
       activeRun: selectedRun,
@@ -969,6 +973,7 @@ describe("WorkspaceProviderPage while changing spaces", () => {
     const view = renderPage();
     expect(screen.getByTestId("browser-input").getAttribute("data-status-placeholder"))
       .toBe("Working for 0s · Inspecting the layout");
+    expect(screen.getByTestId("browser-input").getAttribute("data-sent-prompts")).toBe("Review this page");
 
     page.state = {
       ...page.state,

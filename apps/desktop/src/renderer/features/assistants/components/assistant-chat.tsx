@@ -10,6 +10,7 @@ import { isElectron } from "@/lib/platform";
 import { getProviderVariant } from "@/lib/provider-variants";
 import { setComposerContextKey, setContextItemsForKey, setDraftText } from "@/lib/redux/slices/workspaceSlice";
 import { useRunHistory } from "@/features/workspace/hooks/use-run-history";
+import { useSentPrompts } from "@/features/workspace/hooks/use-sent-prompts";
 import { useStreamingEvents } from "@/features/workspace/hooks/use-streaming-events";
 import { useVoiceChatPresence } from "@/features/workspace/hooks/use-voice-chat-presence";
 import { useToolApproval } from "@/features/workspace/hooks/use-tool-approval";
@@ -116,6 +117,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, welcomeName,
     chatRunId ? omitCompletedCodexPreviews(persistedEvents, chatRunId) : persistedEvents,
     streamingEvents, history.historical,
   ), [chatRunId, persistedEvents, streamingEvents, history.historical]);
+  const sentPrompts = useSentPrompts(events, chatRunId, history.historical);
   const [files, setFiles] = useTransientUploads(ownerKey);
   const uploadRevision = useRef(0);
   const uploadWrite = useRef<Promise<void>>(Promise.resolve());
@@ -288,7 +290,7 @@ export function AssistantChat({ assistant, welcome, animateWelcome, welcomeName,
   const followUpTurn = canShowFollowUp && supportsFollowUpSuggestions ? turns.at(-1) : undefined;
   const onFollowUpAnchorChange = canShowFollowUp && (supportsStoredSuggestionActions || followUpTurn)
     ? setFollowUpAnchor : undefined;
-  const composer = <WorkspaceInput assistantComposer goal={pendingMessage ?? message} onGoalChange={setMessage} onSubmit={submitComposer} onStop={stop}
+  const composer = <WorkspaceInput assistantComposer goal={pendingMessage ?? message} onGoalChange={setMessage} sentPrompts={sentPrompts} onSubmit={submitComposer} onStop={stop}
     isLoading={busy} disabled={pendingMessage != null || !belongs} sendDisabled={pendingMessage != null} activeRun={visibleRun}
     followUpTurn={followUpTurn} followUpAnchor={followUpAnchor}
     canResume={!!chatRunId} providerId={assistant.providerId} mode={run?.mode ?? "work"} selectedModel={assistant.model}

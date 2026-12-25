@@ -51,6 +51,7 @@ import {
   getTransientUploadsForOwner,
   setTransientUploadsForOwner,
 } from "@/features/workspace/hooks/use-transient-uploads";
+import { useSentPrompts } from "@/features/workspace/hooks/use-sent-prompts";
 import { useWorkspaceRuns } from "@/features/workspace/hooks/use-workspace-runs";
 import { createUploadSubmission } from "@/features/workspace/lib/document-lifecycle";
 import { useToolApproval } from "@/features/workspace/hooks/use-tool-approval";
@@ -250,6 +251,7 @@ function AtlasWorkingChat({
   const activeRun = ws.activeRun?.id === requestedRunId && ws.activeRun.mode === "work"
     && ws.activeRun.configSnapshot?.atlasPageId === page.id ? ws.activeRun : undefined;
   const runId = activeRun?.id ?? null;
+  const sentPrompts = useSentPrompts(ws.currentEvents, runId, ws.history?.historical);
   const runKey = requestedRunId ? runOwnerKey(backendId, requestedRunId) : null;
   const handingOff = useAppSelector((state) => !!runKey && !!state.workspace.pendingRunHandoffs[runKey]);
   const hasQueue = useAppSelector((state) => !!runKey && !!state.runQueue?.byOwner[runKey]?.messages.length);
@@ -488,6 +490,7 @@ function AtlasWorkingChat({
             ) : undefined}
             goal={state.draft}
             onGoalChange={(draft) => update({ draft })}
+            sentPrompts={sentPrompts}
             onSubmit={(_, options) => void submit(options?.handoff)}
             activeRun={activeRun}
             canResume={!!runId}

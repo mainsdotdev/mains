@@ -1215,8 +1215,18 @@ describe("submitted prompt feedback", () => {
     await act(async () => { await page.result.current.history.loadOlder(); });
     expect(page.result.current.history.historical).toBe(true);
     expect(page.result.current.currentEvents.map((event) => event.content)).toEqual(["Older input"]);
+    expect(page.result.current.sentPrompts.at(-1)?.text).toBe("Latest pending input");
     await act(async () => { await page.result.current.history.loadLatest(); });
     expect(page.result.current.currentEvents.some((event) => event.content === "Latest pending input")).toBe(true);
+  });
+
+  it("offers a chat's sent prompts to its composer and none to a new chat", async () => {
+    mocks.getById.mockResolvedValue({ success: true, data: run });
+    const page = workspacePage();
+    act(() => page.store.dispatch(setActiveTab(run.id)));
+    await waitFor(() => expect(page.result.current.sentPrompts.map(({ text }) => text)).toEqual([run.goal]));
+    act(() => page.store.dispatch(openNewRunTab()));
+    expect(page.result.current.sentPrompts).toEqual([]);
   });
 });
 
