@@ -1,12 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { PulseWebhookSettings as Settings } from "@mains/contracts/pulse-webhooks";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { GITHUB_WEBHOOK_EVENT, readGitHubWebhookFilter, type GitHubWebhookRequest, type GitHubWebhookSettings,
+  type PulseWebhookSettings as Settings } from "@mains/contracts/pulse-webhooks";
 import type { PlaybookWebhook } from "@mains/contracts/playbooks";
-import { Button, Caption, CopyButton, ErrorText, Input, Label, Muted, StatusBadge, Text, toast, type StatusTone } from "@/components/ui";
-import { ArrowUp, Eye, EyeClosed } from "@/components/ui/icons";
+import { Button, Caption, CopyButton, ErrorText, Input, Label, Muted, Select, StatusBadge, Text, toast, type StatusTone } from "@/components/ui";
+import { ArrowUp, Eye, EyeClosed, Github } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { formatAbsoluteDate } from "@/lib/format-date";
 import { appApi, getTransport, onTransportChange } from "@/lib/transport";
+import { GITHUB_WEBHOOK_EVENTS } from "../lib/github-webhook-events";
+
+const GITHUB_EVENT_OPTIONS = Array.from(GITHUB_WEBHOOK_EVENTS.keys(), value => ({ value, label: value }));
 
 const DELIVERY_STATUS: Record<NonNullable<Settings["lastDelivery"]>["status"], { label: string; tone: StatusTone }> = {
   starting: { label: "Starting", tone: "progress" },
@@ -16,8 +20,8 @@ const DELIVERY_STATUS: Record<NonNullable<Settings["lastDelivery"]>["status"], {
   uncertain: { label: "Launch unconfirmed", tone: "warning" },
 };
 
-function WebhookCredentials({ webhook, disabled, action }: {
-  webhook: NonNullable<Settings["webhook"]>; disabled?: boolean; action?: ReactNode;
+function WebhookCredentials({ webhook, disabled, action, github }: {
+  webhook: { url: string; secret: string }; disabled?: boolean; action?: ReactNode; github?: boolean;
 }) {
   const id = useId();
   const [transport] = useState(getTransport);
@@ -28,12 +32,12 @@ function WebhookCredentials({ webhook, disabled, action }: {
   return <>
     <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
       <label htmlFor={`${id}-url`}><Caption>URL</Caption></label>
-      <Input id={`${id}-url`} aria-label="Webhook URL" value={webhook.url} readOnly
+      <Input id={`${id}-url`} aria-label={github ? "GitHub webhook URL" : "Webhook URL"} value={webhook.url} readOnly
         className="font-mono focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
       <CopyButton text={webhook.url} tooltip="Copy URL" copiedTooltip="URL copied" disabled={disabled} canCopy={canCopy} onError={() => toast.error("Could not copy webhook URL")} />
       <label htmlFor={`${id}-secret`}><Caption>Secret</Caption></label>
       <div className="relative min-w-0">
-        <Input id={`${id}-secret`} aria-label="Webhook secret" type={secretVisible ? "text" : "password"}
+        <Input id={`${id}-secret`} aria-label={github ? "GitHub webhook secret" : "Webhook secret"} type={secretVisible ? "text" : "password"}
           value={webhook.secret} autoComplete="off" spellCheck={false} readOnly
           className="pr-9 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" />
         <Button variant="icon" iconSize="sm" aria-label={secretVisible ? "Hide secret" : "Show secret"}
@@ -44,7 +48,7 @@ function WebhookCredentials({ webhook, disabled, action }: {
       </div>
       <CopyButton text={webhook.secret} tooltip="Copy secret" copiedTooltip="Secret copied" disabled={disabled} canCopy={canCopy} onError={() => toast.error("Could not copy webhook secret")} />
     </div>
-    <div>
+    {github ? <Muted size="xs">In GitHub repository settings, add a webhook with this URL and secret. Choose <code>application/json</code> and subscribe to the event above.</Muted> : <div>
       <div className="flex items-center justify-between gap-2">
         <Button variant="bare"
           className="inline-flex min-h-8 items-center gap-1.5 rounded-lg pe-1.5 text-xs font-medium text-primary-600 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-100"
@@ -65,12 +69,130 @@ Content-Type: application/json
   "data": {}
 }`}</code></Text>
       </div>
-    </div>
+    </div>}
   </>;
 }
 
-export function PulseWebhookSetup({ webhook, busy, error, canRetry, onRetry, onClose }: {
+function GitHubWebhookEditor({ target, disabled }: { target: string | PlaybookWebhook; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const key = typeof target === "string" ? target : `${target.playbookId}:${target.entryId}`;
+  return <div className="space-y-2">
+    <Button type="button" variant="secondary" aria-expanded={open} aria-controls={id} disabled={disabled}
+      onClick={() => setOpen(value => !value)}>
+      <Github aria-hidden="true" className="me-2 size-4 shrink-0" />
+      GitHub webhook
+    </Button>
+    <div id={id} hidden={!open}>
+      {open && <GitHubWebhookFields key={key} target={target} disabled={disabled} />}
+    </div>
+  </div>;
+}
+
+function GitHubWebhookFields({ target, disabled }: { target: string | PlaybookWebhook; disabled?: boolean }) {
+  const id = useId();
+  const [transport] = useState(getTransport);
+  const [webhook, setWebhook] = useState<GitHubWebhookSettings["webhook"]>();
+  const [event, setEvent] = useState("");
+  const [actions, setActions] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [action, setAction] = useState<GitHubWebhookRequest["action"] | null>("read");
+  const lifetime = useRef<AbortController>(null);
+  const pending = useRef(false);
+
+  const request = useCallback(async (input: GitHubWebhookRequest, signal: AbortSignal) => {
+    try {
+      const result = await (typeof target === "string" ? appApi.pulse.githubWebhook(target, input) : appApi.playbooks.githubWebhook(target, input));
+      if (signal.aborted || getTransport() !== transport) return;
+      if (!result.success) throw new Error(result.error);
+      setWebhook(result.data.webhook);
+      setEvent(result.data.webhook?.event ?? "");
+      setActions(result.data.webhook?.actions ?? []);
+      setError("");
+    } catch (failure) {
+      if (!signal.aborted && getTransport() === transport) setError(extractErrorMessage(failure, "Could not load or save the GitHub webhook."));
+    } finally {
+      if (!signal.aborted && getTransport() === transport) {
+        pending.current = false;
+        setAction(null);
+      }
+    }
+  }, [target, transport]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const unsubscribe = onTransportChange(() => {
+      controller.abort();
+      setWebhook(undefined);
+      setError("Reopen the webhook settings after switching computers.");
+      setAction(null);
+    });
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void request({ action: "read" }, controller.signal);
+    });
+    return () => { unsubscribe(); controller.abort(); };
+  }, [request]);
+
+  function run(input: GitHubWebhookRequest) {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || disabled || action || pending.current || getTransport() !== transport) return;
+    pending.current = true;
+    setAction(input.action);
+    setError("");
+    void request(input, signal);
+  }
+
+  // Keep filters saved by a newer catalog or an older free-text editor editable.
+  const eventOptions = webhook && !GITHUB_WEBHOOK_EVENTS.has(webhook.event)
+    ? [...GITHUB_EVENT_OPTIONS, { value: webhook.event, label: webhook.event }]
+    : GITHUB_EVENT_OPTIONS;
+  const actionOptions = Array.from(new Set([
+    ...(GITHUB_WEBHOOK_EVENTS.get(event) ?? []),
+    ...(webhook?.event === event ? webhook.actions : []),
+    ...actions,
+  ]), value => ({ value, label: value }));
+  // GitHub sends the caller-defined event_type as the action for repository_dispatch.
+  const allowsCustomActions = event === "repository_dispatch";
+  const hasActionOptions = actionOptions.length > 0 || allowsCustomActions;
+  const filter = readGitHubWebhookFilter({ event, actions });
+  const busy = action !== null || disabled;
+  return <div className="space-y-2.5">
+    {error && <ErrorText role="alert" size="xs" className="wrap-anywhere">{error}</ErrorText>}
+    {action === "read" && <Muted size="xs" role="status">Checking GitHub webhook settings…</Muted>}
+    {webhook !== undefined && <>
+      <div className="grid gap-2">
+        <Caption id={`${id}-event`}>GitHub event</Caption>
+        <Select aria-labelledby={`${id}-event`} size="sm" searchable searchPlaceholder="Search GitHub events"
+          placeholder="Select an event" disabled={busy} options={eventOptions} value={event} onChange={next => {
+            if (next === event) return;
+            setEvent(next);
+            setActions([]);
+          }} />
+        <Caption id={`${id}-actions`}>Actions (optional)</Caption>
+        <Select aria-labelledby={`${id}-actions`} size="sm" multiple showSelectedOptions={false}
+          searchPlaceholder={allowsCustomActions ? "Find or add an action" : "Search actions"}
+          placeholder={!event ? "Select a GitHub event first" : hasActionOptions ? "All actions" : "No actions for this event"}
+          disabled={busy || !event || !hasActionOptions}
+          options={actionOptions} value={actions} onChange={setActions} maxSelected={32}
+          onCreateOption={allowsCustomActions ? value => GITHUB_WEBHOOK_EVENT.test(value) ? value : undefined : undefined} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" isLoading={action === "save"} disabled={busy || !filter}
+          onClick={() => { if (filter) run({ action: "save", filter }); }}>{webhook ? "Save filter" : "Enable GitHub webhook"}</Button>
+        {webhook && <Button type="button" variant="ghost" isLoading={action === "remove"} disabled={busy}
+          onClick={() => run({ action: "remove" })}>Disable GitHub webhook</Button>}
+      </div>
+      {webhook && <WebhookCredentials webhook={webhook} github disabled={busy} />}
+    </>}
+    {error && webhook === undefined && <Button type="button" variant="secondary" disabled={busy}
+      onClick={() => run({ action: "read" })}>Retry</Button>}
+  </div>;
+}
+
+export function PulseWebhookSetup({ webhook, pulseId, busy, error, canRetry, onRetry, onClose }: {
   webhook: Settings["webhook"];
+  pulseId: string | null;
   busy: boolean;
   error: string;
   canRetry: boolean;
@@ -83,8 +205,10 @@ export function PulseWebhookSetup({ webhook, busy, error, canRetry, onRetry, onC
       <Muted>The routine is saved.</Muted>
       <ErrorText role="alert" className="wrap-anywhere">{error}</ErrorText>
     </>}
-    {webhook ? <WebhookCredentials webhook={webhook}
-      action={<Button variant="primary" disabled={busy} onClick={onClose}>Done</Button>} /> : <div className="flex justify-end gap-2">
+    {webhook ? <>
+      <WebhookCredentials webhook={webhook} action={<Button variant="primary" disabled={busy} onClick={onClose}>Done</Button>} />
+      {pulseId && <GitHubWebhookEditor target={pulseId} disabled={busy} />}
+    </> : <div className="flex justify-end gap-2">
       <Button variant="ghost" disabled={busy} onClick={onClose}>Close</Button>
       {!busy && canRetry && <Button variant="primary" onClick={onRetry}>Retry registration</Button>}
     </div>}
@@ -213,6 +337,7 @@ export function WebhookSettings({ target, disabled, allowAdd = true, onOpenRun, 
       {!settings && !error && <Muted role="status" size="xs">Checking webhook availability…</Muted>}
       {settings && !settings.available && <Muted size="xs">{settings.unavailableReason ?? "Webhook settings are unavailable."}</Muted>}
       {hook?.registered && <WebhookCredentials webhook={hook} disabled={busy} />}
+      {hook?.registered && <GitHubWebhookEditor key={hook.url} target={target} disabled={disabled || busy} />}
       {hook?.registered && settings?.canSendTest !== undefined && <div className="space-y-1.5">
         <Button type="button" variant="secondary" aria-describedby={testDescriptionId} disabled={disabled || busy || !settings.canSendTest} isLoading={action === "test"} onClick={() => void sendTest()}>
           Send test event

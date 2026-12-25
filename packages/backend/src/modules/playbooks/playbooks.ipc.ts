@@ -17,6 +17,7 @@ export function registerPlaybooksIpc() {
   ipcMain.handle(channels.setSchedule, handle(playbooksService.setSchedule));
   ipcMain.handle(channels.webhookSettings, handle(playbooksService.webhookSettings));
   ipcMain.handle(channels.configureWebhook, handle(playbooksService.configureWebhook));
+  ipcMain.handle(channels.githubWebhook, handle(playbooksService.githubWebhook));
   ipcMain.handle(channels.sendWebhookTest, handle(playbooksService.sendWebhookTest));
   ipcMain.handle(channels.runNow, handle(playbooksService.runNow));
   ipcMain.handle(channels.getRun, handle(playbooksService.getRun));

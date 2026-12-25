@@ -260,6 +260,9 @@ export const playbooksService = {
   sendWebhookTest(input: PlaybookWebhook) {
     return playbookWebhooks.sendTestEvent(webhookTarget(input));
   },
+  githubWebhook(input: PlaybookWebhook, request: unknown) {
+    return playbookWebhooks.githubWebhook(webhookTarget(input), request);
+  },
   runNow(input: StartPlaybook) {
     const start = readStart(input);
     const row = owned(start);

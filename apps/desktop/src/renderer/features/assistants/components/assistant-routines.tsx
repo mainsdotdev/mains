@@ -122,7 +122,7 @@ function RoutineForm({ assistant, pulse, supportsSchedule, supportsMonthly, onCl
     } catch (e) { setFailure(errorText(e)); }
   }
   if (setup.saved) return <div className="glass-card rounded-2xl p-3.5">
-    <PulseWebhookSetup webhook={setup.webhook} busy={setup.busy} error={setup.error}
+    <PulseWebhookSetup webhook={setup.webhook} pulseId={setup.pulseId} busy={setup.busy} error={setup.error}
       canRetry={setup.sameBackend && !assistant.isArchived} onRetry={() => void setup.addWebhook()} onClose={onClose} />
   </div>;
 

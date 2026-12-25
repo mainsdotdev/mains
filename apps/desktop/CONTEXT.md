@@ -712,6 +712,15 @@ setting are excluded from Bridge replication. The default relay origin lives in
 `@mains/contracts/pulse-webhooks`. Self-hosted deployments can set
 `MAINS_WEBHOOK_RELAY_URL` on the Mains backend.
 
+Pulse, Mate routines and Playbook webhook Entries can enable an additional
+GitHub URL. The relay verifies `X-Hub-Signature-256` over the original request
+bytes, then applies the configured GitHub event and optional action list. A
+signed `ping` acknowledges setup. Matching deliveries use the existing encrypted
+queue and pass the GitHub delivery ID, event name and JSON to the automation.
+GitHub filter settings belong to the registered relay endpoint. The relay
+derives the GitHub secret from its Worker secret and the endpoint generation.
+Filter edits keep the secret, and disabling GitHub invalidates its generation.
+
 **host lifecycle**:
 `packages/backend/src/runtime/resource-lifecycle.ts` owns opening/ready/closing
 admission, generation retirement and a reverse-order cleanup journal shared by

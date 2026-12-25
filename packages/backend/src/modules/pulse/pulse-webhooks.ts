@@ -2,8 +2,8 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { and, desc, eq, lt, notExists } from "drizzle-orm";
 import { makePulseWebhookKey, openPulseWebhook } from "@mains/contracts/pulse-webhook-crypto";
 import type { PlaybookWebhook } from "@mains/contracts/playbooks";
-import { DEFAULT_PULSE_WEBHOOK_RELAY_URL, PULSE_WEBHOOK_EVENT_ID, PULSE_WEBHOOK_TOKEN, readPulseWebhookEvent,
-  type PulseWebhookDelivery, type PulseWebhookEvent, type PulseWebhookSettings, type PulseWebhookTestResult } from "@mains/contracts/pulse-webhooks";
+import { DEFAULT_PULSE_WEBHOOK_RELAY_URL, PULSE_WEBHOOK_EVENT_ID, PULSE_WEBHOOK_TOKEN, readGitHubWebhookFilter, readPulseWebhookEvent,
+  type GitHubWebhookSettings, type PulseWebhookDelivery, type PulseWebhookEvent, type PulseWebhookSettings, type PulseWebhookTestResult } from "@mains/contracts/pulse-webhooks";
 import { getDb } from "../../db/client";
 import { pulses, pulseWebhookIdentity, pulseWebhooks, pulseWebhookReceipts } from "../../db/schema";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
@@ -98,6 +98,9 @@ async function connectRelay(url: string, create = false) {
     if (method !== "DELETE" && !current()) throw new Error("Webhook relay settings changed.");
     if (response.status === 429) throw new Error("The webhook relay is busy. Try again shortly.");
     if (response.status === 409) throw new Error("The webhook relay could not register this endpoint. Check the registration limit or create a new webhook.");
+    if (path.endsWith("/github") && (response.status === 404 || response.status === 503)) {
+      throw new Error("GitHub webhook configuration is unavailable on this relay.");
+    }
     if (!response.ok) throw new Error(`Webhook relay request failed (${response.status}).`);
     const result: unknown = await response.json().catch(() => null);
     if (!result) throw new Error("The webhook relay returned an invalid response.");
@@ -388,6 +391,28 @@ const endpoints = {
     schedule(0);
     return { deliveryId: result.deliveryId };
   },
+  async githubWebhook(id: string, input: unknown): Promise<GitHubWebhookSettings> {
+    const { action, filter } = (input ?? {}) as { action?: unknown; filter?: unknown };
+    if (action !== "read" && action !== "save" && action !== "remove") throw new Error("Invalid GitHub webhook action");
+    const settings = action === "save" ? readGitHubWebhookFilter(filter) : undefined;
+    if (settings === null) throw new Error("Choose a GitHub event and valid action names.");
+    requireTarget(id);
+    const hook = readHook(id);
+    const origin = relayOrigin();
+    if (!hook?.registered || !origin || hook.relayUrl !== origin) throw new Error("Register the webhook first.");
+    if (configurations.has(id)) throw new Error("Webhook settings are already being saved.");
+    const connection = await connectRelay(origin);
+    if (!connection) throw new Error(STORAGE_ERROR);
+    const result = await connection.request<GitHubWebhookSettings>(`${hook.id}/github`, settings,
+      action === "save" ? "PUT" : action === "remove" ? "DELETE" : "GET");
+    requireTarget(id);
+    if (readHook(id)?.id !== hook.id || !connection.current() || configurations.has(id)) throw new Error("Webhook settings changed. Try again.");
+    if (result.webhook === null) return result;
+    const saved = readGitHubWebhookFilter(result.webhook);
+    const secret = result.webhook?.secret;
+    if (!saved || typeof secret !== "string" || !PULSE_WEBHOOK_TOKEN.test(secret)) throw new Error("The webhook relay returned invalid GitHub settings.");
+    return { webhook: { ...saved, url: new URL(`/hooks/github/${hook.id}`, origin).href, secret } };
+  },
   async configure(id: string, enabled: boolean): Promise<PulseWebhookSettings> {
     if (requireTarget(id).liveEntry && !enabled) throw new Error("Pause the playbook before removing its active webhook.");
     if (typeof enabled !== "boolean") throw new Error("Invalid webhook setting");
@@ -441,6 +466,7 @@ export const pulseWebhookService = {
   async settings(id: string) { return endpoints.settings(pulseKey(id)); },
   async configure(id: string, enabled: boolean) { return endpoints.configure(pulseKey(id), enabled); },
   async sendTestEvent(id: string) { return endpoints.sendTestEvent(pulseKey(id)); },
+  async githubWebhook(id: string, input: unknown) { return endpoints.githubWebhook(pulseKey(id), input); },
 };
 
 export const playbookWebhooks = {
@@ -458,4 +484,5 @@ export const playbookWebhooks = {
   settings(target: PlaybookWebhook) { return endpoints.settings(entryKey(target)); },
   configure(target: PlaybookWebhook, enabled: boolean) { return endpoints.configure(entryKey(target), enabled); },
   sendTestEvent(target: PlaybookWebhook) { return endpoints.sendTestEvent(entryKey(target)); },
+  githubWebhook(target: PlaybookWebhook, input: unknown) { return endpoints.githubWebhook(entryKey(target), input); },
 };

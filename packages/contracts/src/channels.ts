@@ -474,6 +474,7 @@ export const CHANNELS = {
     setSchedule: "playbooks:setSchedule",
     webhookSettings: "playbooks:webhookSettings",
     configureWebhook: "playbooks:configureWebhook",
+    githubWebhook: "playbooks:githubWebhook",
     sendWebhookTest: "playbooks:sendWebhookTest",
     runNow: "playbooks:runNow",
     getRun: "playbooks:getRun",
@@ -484,6 +485,7 @@ export const CHANNELS = {
   pulse: {
     webhookSettings: "pulse:webhookSettings",
     configureWebhook: "pulse:configureWebhook",
+    githubWebhook: "pulse:githubWebhook",
     sendWebhookTest: "pulse:sendWebhookTest",
     create: "pulse:create",
     createRoutine: "pulse:createRoutine",

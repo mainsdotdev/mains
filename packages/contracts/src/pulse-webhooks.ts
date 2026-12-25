@@ -1,5 +1,6 @@
 export const DEFAULT_PULSE_WEBHOOK_RELAY_URL = "https://hooks.mains.dev";
 export const PULSE_WEBHOOK_MAX_BYTES = 16_384;
+export const GITHUB_WEBHOOK_MAX_BYTES = 256 * 1024;
 export const PULSE_WEBHOOK_TTL_MS = 15 * 60_000;
 export const PULSE_WEBHOOK_ID = /^[A-Za-z0-9_-]{22}$/;
 export const PULSE_WEBHOOK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -40,6 +41,27 @@ export interface PulseWebhookSettings {
   lastDelivery: PulseWebhookReceipt | null;
   recentDeliveries?: PulseWebhookDeliveryReceipt[];
   canSendTest?: boolean;
+}
+
+export interface GitHubWebhookFilter {
+  event: string;
+  actions: string[];
+}
+
+export interface GitHubWebhookSettings {
+  webhook: (GitHubWebhookFilter & { url: string; secret: string }) | null;
+}
+export type GitHubWebhookRequest = { action: "read" | "remove" } | { action: "save"; filter: GitHubWebhookFilter };
+
+export const GITHUB_WEBHOOK_EVENT = /^[a-z][a-z0-9_]{0,63}$/;
+
+export function readGitHubWebhookFilter(input: unknown): GitHubWebhookFilter | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const { event, actions } = input as Record<string, unknown>;
+  if (typeof event !== "string" || !GITHUB_WEBHOOK_EVENT.test(event) || event === "ping" ||
+      !Array.isArray(actions) || actions.length > 32 ||
+      !actions.every(action => typeof action === "string" && GITHUB_WEBHOOK_EVENT.test(action))) return null;
+  return { event, actions: [...new Set<string>(actions)].sort() };
 }
 
 export function readPulseWebhookEvent(input: unknown): PulseWebhookEvent | null {

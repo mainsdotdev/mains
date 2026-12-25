@@ -37,6 +37,7 @@ import type {
 import type { AppIconId } from "../shared/app-icons";
 import type { TextSearchQuery } from "@mains/contracts/text-search";
 import type { ChatMessageSearchPage, ChatMessageSearchQuery } from "@mains/contracts/search";
+import type { GitHubWebhookRequest, GitHubWebhookSettings } from "@mains/contracts/pulse-webhooks";
 import type { ServiceResponse } from "@mains/contracts/service-response";
 import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
@@ -1537,6 +1538,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.playbooks.webhookSettings, target),
     configureWebhook: (target: PlaybookWebhook, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.configureWebhook, target, enabled),
+    githubWebhook: (target: PlaybookWebhook, request: GitHubWebhookRequest): Promise<ServiceResponse<GitHubWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.githubWebhook, target, request),
     sendWebhookTest: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.sendWebhookTest, target),
     getAll: (options?: PlaybookListOptions): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll, options),
@@ -1561,6 +1564,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pulse.webhookSettings, id),
     configureWebhook: (id: string, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
       ipcRenderer.invoke(CHANNELS.pulse.configureWebhook, id, enabled),
+    githubWebhook: (id: string, request: GitHubWebhookRequest): Promise<ServiceResponse<GitHubWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.pulse.githubWebhook, id, request),
     sendWebhookTest: (id: string): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
       ipcRenderer.invoke(CHANNELS.pulse.sendWebhookTest, id),
     getAll: () => ipcRenderer.invoke(CHANNELS.pulse.getAll),

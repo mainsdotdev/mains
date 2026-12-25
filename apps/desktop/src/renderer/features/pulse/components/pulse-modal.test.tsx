@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CHANNELS } from "@mains/contracts/channels";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import type { GitHubWebhookRequest } from "@mains/contracts/pulse-webhooks";
 import { ok } from "@mains/contracts/service-response";
 import { resetTransport, setTransport } from "@/lib/transport";
 import type { Pulse } from "@/lib/redux/api/pulseApi";
@@ -70,7 +71,14 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   const webhook = { url: "https://hooks.example.test/pulse", secret: "test-secret", registered: true };
-  const invoke = vi.fn(async () => ok({ available: true, lastDelivery: null, webhook }));
+  const github = { url: "https://hooks.example.test/github", secret: "github-test-secret" };
+  const invoke = vi.fn(async (channel: string, args: unknown[]) => {
+    if (channel === CHANNELS.pulse.githubWebhook) {
+      const request = args[1] as GitHubWebhookRequest;
+      return ok({ webhook: request.action === "save" ? { ...github, ...request.filter } : null });
+    }
+    return ok({ available: true, lastDelivery: null, webhook });
+  });
   setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
   mocks.create.mockReturnValue({ unwrap: () => Promise.resolve({ id: "new-pulse" }) });
   const user = userEvent.setup();
@@ -94,6 +102,29 @@ it("shows Pulse webhook credentials in the creation wizard before it closes", as
   expect(screen.getByLabelText("Webhook secret")).toHaveProperty("type", "password");
   expect(mocks.create).toHaveBeenCalledWith({ accountId: "account", input: expect.objectContaining({ scheduleEnabled: false, model: "codex-model" }) });
   expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.pulse.configureWebhook, ["new-pulse", true]);
+  await user.click(screen.getByRole("button", { name: "GitHub webhook" }));
+  await user.click(await screen.findByRole("button", { name: "GitHub event" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search GitHub events" }), "pull_request");
+  await user.click(screen.getByRole("option", { name: "pull_request" }));
+  const actions = screen.getByRole("button", { name: "Actions (optional)" });
+  await user.click(actions);
+  await user.click(screen.getByRole("option", { name: "opened" }));
+  await user.click(screen.getByRole("option", { name: "reopened" }));
+  expect(screen.getByRole("option", { name: "reopened" }).getAttribute("aria-selected")).toBe("true");
+  await user.click(actions);
+  await user.click(screen.getByRole("button", { name: "Enable GitHub webhook" }));
+  expect(await screen.findByLabelText("GitHub webhook URL")).toHaveProperty("value", github.url);
+  expect(screen.getByLabelText("GitHub webhook secret")).toHaveProperty("type", "password");
+  expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pulse.githubWebhook, ["new-pulse", {
+    action: "save", filter: { event: "pull_request", actions: ["opened", "reopened"] },
+  }]);
+  await user.click(screen.getByRole("button", { name: "GitHub event" }));
+  await user.click(screen.getByRole("option", { name: "push" }));
+  expect(actions).toHaveProperty("disabled", true);
+  await user.click(screen.getByRole("button", { name: "Save filter" }));
+  expect(invoke).toHaveBeenLastCalledWith(CHANNELS.pulse.githubWebhook, ["new-pulse", {
+    action: "save", filter: { event: "push", actions: [] },
+  }]);
   expect(onClose).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(onClose).toHaveBeenCalledOnce();

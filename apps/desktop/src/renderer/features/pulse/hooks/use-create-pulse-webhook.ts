@@ -9,7 +9,7 @@ export function useCreatePulseWebhook(createPulse: () => Promise<{ id: string }>
   const sameBackend = activeTransport === transport;
   const pulseId = useRef<string | null>(null);
   const pending = useRef(false);
-  const [saved, setSaved] = useState(false);
+  const [savedPulseId, setSavedPulseId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [webhook, setWebhook] = useState<PulseWebhookSettings["webhook"]>(null);
@@ -22,7 +22,7 @@ export function useCreatePulseWebhook(createPulse: () => Promise<{ id: string }>
     try {
       if (!pulseId.current) {
         pulseId.current = (await createPulse()).id;
-        setSaved(true);
+        setSavedPulseId(pulseId.current);
       }
       if (getTransport() !== transport) return;
       const result = await appApi.pulse.configureWebhook(pulseId.current, true);
@@ -38,7 +38,8 @@ export function useCreatePulseWebhook(createPulse: () => Promise<{ id: string }>
   }
 
   return {
-    saved,
+    saved: savedPulseId !== null,
+    pulseId: sameBackend ? savedPulseId : null,
     busy,
     sameBackend,
     webhook: sameBackend ? webhook : null,

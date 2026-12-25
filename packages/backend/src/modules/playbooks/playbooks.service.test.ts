@@ -481,6 +481,7 @@ function mockRelay() {
   const queued: PulseWebhookDelivery[] = [];
   const endpoints = new Map<string, string>();
   const ack = new Set<string>();
+  const githubFilters = new Map<string, { event: string; actions: string[] }>();
   const queue = async (hookId: string, body: string, receivedAt = Date.now()) => {
     const header = { id: randomUUID(), hookId, receivedAt, expiresAt: receivedAt + PULSE_WEBHOOK_TTL_MS };
     queued.push({ ...header, ciphertext: await sealPulseWebhook(endpoints.get(hookId)!, header, body) });
@@ -489,6 +490,14 @@ function mockRelay() {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     const id = url.pathname.split("/").at(-1)!;
+    if (id === "github") {
+      const hookId = url.pathname.split("/").at(-2)!;
+      if (!endpoints.has(hookId)) return Response.json({}, { status: 404 });
+      if (init?.method === "PUT") githubFilters.set(hookId, JSON.parse(String(init.body)));
+      if (init?.method === "DELETE") githubFilters.delete(hookId);
+      const filter = githubFilters.get(hookId);
+      return Response.json({ webhook: filter ? { ...filter, secret: "A".repeat(43) } : null });
+    }
     if (init?.method === "PUT") endpoints.set(id, JSON.parse(String(init.body)).publicKey);
     if (init?.method === "DELETE") endpoints.delete(id);
     if (url.pathname.startsWith("/hooks/pulse/")) {
@@ -515,6 +524,26 @@ function mockRelay() {
 describe("Playbook webhook Entries", () => {
   const hook = { kind: "entry", webhook: true } as const;
   const payload = JSON.stringify({ eventId: "sample-42", event: "release.ready", data: { build: 42 } });
+
+  it("configures a GitHub filter on the Entry and uses its encrypted event as the Output input", async () => {
+    const relay = mockRelay();
+    const book = books.create(draft(hook, notify));
+    const target = { playbookId: book.id, entryId: "0" };
+    await expect(books.githubWebhook(target, { action: "read" })).rejects.toThrow("Register");
+    const { url } = (await books.configureWebhook(target, true)).webhook!;
+    expect(await books.githubWebhook(target, { action: "read" })).toEqual({ webhook: null });
+    const filter = { event: "pull_request", actions: ["opened", "reopened"] };
+    const { webhook } = await books.githubWebhook(target, { action: "save", filter });
+    expect(webhook).toMatchObject({ ...filter, url: url.replace("/hooks/pulse/", "/hooks/github/") });
+    books.setSchedule({ ...key(book), enabled: true });
+    const event = JSON.stringify({ eventId: randomUUID(), event: "pull_request", data: { action: "opened", pull_request: { number: 42 } } });
+    await relay.receive(await relay.queue(webhook!.url, event));
+    const latest = books.getById(book.id)!.latest!;
+    expect(latest).toMatchObject({ source: "webhook", status: "completed" });
+    expect(current(latest.id)).toMatchObject({ stepId: "1", input: event });
+    expect(await books.githubWebhook(target, { action: "remove" })).toEqual({ webhook: null });
+    expect((await books.webhookSettings(target)).webhook?.url).toBe(url);
+  });
 
   it("delivers the webhook payload directly to an Output without a Mate", async () => {
     const relay = mockRelay();

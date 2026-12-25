@@ -39,11 +39,13 @@ export const appApi = {
     releaseUndoFiles: method<typeof window.api.playbooks.releaseUndoFiles>(CHANNELS.playbooks.releaseUndoFiles),
     webhookSettings: method<typeof window.api.playbooks.webhookSettings>(CHANNELS.playbooks.webhookSettings),
     configureWebhook: method<typeof window.api.playbooks.configureWebhook>(CHANNELS.playbooks.configureWebhook),
+    githubWebhook: method<typeof window.api.playbooks.githubWebhook>(CHANNELS.playbooks.githubWebhook),
     sendWebhookTest: method<typeof window.api.playbooks.sendWebhookTest>(CHANNELS.playbooks.sendWebhookTest),
   },
   pulse: {
     webhookSettings: method<typeof window.api.pulse.webhookSettings>(CHANNELS.pulse.webhookSettings),
     configureWebhook: method<typeof window.api.pulse.configureWebhook>(CHANNELS.pulse.configureWebhook),
+    githubWebhook: method<typeof window.api.pulse.githubWebhook>(CHANNELS.pulse.githubWebhook),
     sendWebhookTest: method<typeof window.api.pulse.sendWebhookTest>(CHANNELS.pulse.sendWebhookTest),
   },
   bridge: {
