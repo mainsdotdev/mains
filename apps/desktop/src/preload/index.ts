@@ -40,7 +40,7 @@ import type { ServiceResponse } from "@mains/contracts/service-response";
 import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
 import type { CreatePrPayload, CreatePrResult, PrAttachmentChunk } from "@mains/contracts/pr-attachments";
-import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
+import type { ReviewBranchDiff, ReviewCommitList, ReviewDiff } from "@mains/contracts/review-diff";
 import type { BrowserAnnotationTheme } from "../shared/browser-annotation";
 import type { BrowserOverlayFrame } from "../shared/browser-overlay-frame";
 import type { HtmlAppAppearance, HtmlAppIconTarget, InstalledHtmlApp } from "../shared/html-apps";
@@ -1062,6 +1062,11 @@ const api = {
     /** Whole branch against its PR base, uncommitted work included; read live from git */
     getBranchDiff: (workspaceId: string): Promise<ServiceResponse<ReviewBranchDiff>> =>
       ipcRenderer.invoke(CHANNELS.gitFlow.getBranchDiff, workspaceId),
+    /** The branch's own commits, or recent history when it has none */
+    listCommits: (workspaceId: string): Promise<ServiceResponse<ReviewCommitList>> =>
+      ipcRenderer.invoke(CHANNELS.gitFlow.listCommits, workspaceId),
+    getCommitDiff: (workspaceId: string, sha: string): Promise<ServiceResponse<ReviewDiff>> =>
+      ipcRenderer.invoke(CHANNELS.gitFlow.getCommitDiff, workspaceId, sha),
     /** Stage (+ optionally generate message) + commit, optionally pushing */
     commit: (payload: {
       workspaceId: string;

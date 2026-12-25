@@ -1,5 +1,6 @@
 import { parsePatchFiles, processFile, type BaseDiffOptions, type FileDiffMetadata } from "@pierre/diffs";
 import type { ReviewComment } from "@mains/contracts/review-comments";
+import type { ReviewSource } from "@mains/contracts/review-diff";
 
 export type ReviewDiffStyle = NonNullable<BaseDiffOptions["diffStyle"]>;
 
@@ -103,4 +104,10 @@ export function reviewCommentMatches(comment: ReviewComment, workspaceId: string
   return comment.workspaceId === workspaceId && comment.filePath === file.path &&
     comment.patchId === file.patchId && !!file.diff &&
     reviewLineRangeText(file.diff, comment.side, comment.lineNumber, comment.endLineNumber ?? comment.lineNumber) === comment.lineText;
+}
+
+/** Whether a comment was written on the diff now shown; another source's comments are neither shown nor outdated. */
+export function isCommentFromSource(comment: ReviewComment, source: ReviewSource, commitSha?: string): boolean {
+  if (source === "commit") return !!commitSha && comment.commitSha === commitSha;
+  return !comment.commitSha && !!comment.baseBranch === (source === "branch");
 }

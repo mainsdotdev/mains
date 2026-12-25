@@ -24,6 +24,7 @@ import { browserAnnotationAttachmentName } from "@mains/contracts/browser-annota
 import { presentationAnnotationAttachmentName } from "@mains/contracts/presentation-annotations";
 import { documentAnnotationAttachmentName, documentAnnotationPageLabel, readDocumentAnnotations } from "@mains/contracts/document-annotations";
 import { atlasPageHref, atlasPageMentionToken } from "@mains/contracts/atlas";
+import type { ReviewComment } from "@mains/contracts/review-comments";
 
 export type Attachments = Array<{
   name: string;
@@ -266,6 +267,12 @@ function orUndefined<T>(list: T[]): T[] | undefined {
   return list.length > 0 ? list : undefined;
 }
 
+/** Tells the agent which diff the line numbers belong to; plain for the uncommitted one. */
+function reviewCommentOrigin(comment: Pick<ReviewComment, "baseBranch" | "commitSha">): string {
+  if (comment.commitSha) return `, in commit ${comment.commitSha.slice(0, 12)}; the file may have changed since`;
+  return comment.baseBranch ? `, in the full branch diff against ${comment.baseBranch}` : "";
+}
+
 /**
  * Project the composer's context onto a run payload. `uploads` are the user's
  * own file attachments; Appshot and browser screenshots are appended so a run
@@ -309,7 +316,7 @@ export function buildRunContextPayload(
       kind: "selection" as const,
       ref: `${comment.absolutePath}#${comment.side === "deletions" ? "L" : "R"}${comment.lineNumber}${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `-${comment.endLineNumber}` : ""}`,
       content: [
-        `Review comment on ${comment.filePath} (${comment.side === "deletions" ? "old" : "new"} version, ${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `lines ${comment.lineNumber}-${comment.endLineNumber}` : `line ${comment.lineNumber}`}${comment.baseBranch ? `, in the full branch diff against ${comment.baseBranch}` : ""}):`,
+        `Review comment on ${comment.filePath} (${comment.side === "deletions" ? "old" : "new"} version, ${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `lines ${comment.lineNumber}-${comment.endLineNumber}` : `line ${comment.lineNumber}`}${reviewCommentOrigin(comment)}):`,
         `Code: ${comment.lineText}`,
         `User comment: ${comment.comment}`,
       ].join("\n"),

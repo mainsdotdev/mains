@@ -269,7 +269,7 @@ Core tables:
 - Semantics-bearing methods are tested against real temporary git repos, not a mocked `simple-git`
 
 **Git Flow Module** (`../../packages/backend/src/modules/gitFlow/`)
-- Deterministic commit / push / pull / PR orchestration for the UI git-actions panel: `getStatus`, `getBranchDiff` (Review's Branch view, read live and never stored), `generateCommitMessage`, `generatePrBody`, `commit`, `push`, `pull`, `createPr`, `publish`, `getPublishPreflight`
+- Deterministic commit / push / pull / PR orchestration for the UI git-actions panel: `getStatus`, `getBranchDiff` / `listCommits` / `getCommitDiff` (Review's Branch and Commits views, read live and never stored), `generateCommitMessage`, `generatePrBody`, `commit`, `push`, `pull`, `createPr`, `publish`, `getPublishPreflight`
 - The only home for that git work — there is no agent-facing commit/PR tool
 - Stages with `simple-git`, generates messages via a one-shot headless `adapter.generateText` call, creates PRs with `gh`
 - Renderer side: `features/workspace/components/session-panel/git-actions/` — one component per row (Files / Changes / branch / commit / pull / PR / publish). Files opens the shared workspace explorer. Git rows own their form state, with no form for Pull. `useGitActionsPanel` holds only what several rows share: the status query + `refreshStatus`, the accordion, and the single `pending` action. Publish replaces PR when the repo has no remote. See CONTEXT.md for the rules.

@@ -1,33 +1,34 @@
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { LazyMotion, domAnimation, m } from "motion/react";
 import { FileDiff, Virtualizer, useVirtualizer, type DiffLineAnnotation } from "@pierre/diffs/react";
 import { DEFAULT_VIRTUAL_FILE_METRICS, type SelectedLineRange } from "@pierre/diffs";
 import type { ReviewComment } from "@mains/contracts/review-comments";
-import type { ReviewSource } from "@mains/contracts/review-diff";
 import { Button, Checkbox, DiffFileHeader, Text, Tooltip, toast } from "@/components/ui";
 import { Refresh, Review } from "@/components/ui/icons";
 import { PreviewPanelControls } from "@/components/layout/preview-panel-controls";
-import { useGetBranchDiffQuery, useGetLatestWorkspaceDiffQuery, useResyncWorkspaceDiffMutation } from "@/lib/redux/api";
-import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { reconcileReviewFileStates, setReviewFileReviewed, setReviewFileCollapsed, type ReviewFileState } from "@/lib/redux/slices/workspaceSlice";
-import { workspaceReviewKey } from "../../../../shared/ui-state-keys";
+import { useResyncWorkspaceDiffMutation } from "@/lib/redux/api";
+import { useAppSelector } from "@/lib/redux/hooks";
+import type { ReviewFileState } from "@/lib/redux/slices/workspaceSlice";
 import { useIsDarkMode } from "@/hooks/use-is-dark-mode";
 import { DIFF_TYPOGRAPHY_STYLE, patchDiffOptions } from "@/lib/diff-style";
 import { DIFF_ADDED_TEXT, DIFF_REMOVED_TEXT } from "../lib/severity";
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { cn } from "@/lib/cn";
 import { useComposerContextActions, useComposerReviewComments } from "../hooks/use-composer-context";
+import { useReviewFileStates } from "../hooks/use-review-file-states";
 import { useReviewPanelTransition } from "../hooks/use-review-panel-transition";
-import { reviewFiles, reviewLineRangeText, reviewCommentMatches, type ReviewDiffStyle, type ReviewFile } from "../lib/review-diff";
+import { useReviewSource } from "../hooks/use-review-source";
+import { isCommentFromSource, reviewFiles, reviewLineRangeText, reviewCommentMatches, type ReviewDiffStyle, type ReviewFile } from "../lib/review-diff";
 import { useReviewFileNavigation, type ReviewFileNavigation, type ReviewFileTarget } from "../hooks/use-review-file-navigation";
 import { ReviewCommentCard, ReviewCommentEditor } from "./review-comment-card";
 import { ReviewDiffProvider } from "./review-diff-provider";
-import { ReviewSourceSelect } from "./review-source-select";
+import { ReviewCommitSelect, ReviewSourceSelect } from "./review-source-select";
 import { ReviewToolbar } from "./review-toolbar";
 
 interface DraftLine { side: ReviewComment["side"]; lineNumber: number; endLineNumber?: number; lineText: string }
 interface Annotation { comments: ReviewComment[]; draft?: DraftLine }
-const EMPTY_REVIEW_FILE_STATES: Readonly<Record<string, ReviewFileState>> = Object.freeze({});
+/** Says which diff a comment's line numbers belong to; empty for uncommitted changes. */
+type CommentOrigin = Pick<ReviewComment, "baseBranch" | "commitSha">;
 
 const ReviewGutterTooltip = forwardRef<{ attach: (button: HTMLButtonElement) => void }>(function ReviewGutterTooltip(_props, ref) {
   const [target, setTarget] = useState<HTMLButtonElement | null>(null);
@@ -37,12 +38,11 @@ const ReviewGutterTooltip = forwardRef<{ attach: (button: HTMLButtonElement) => 
     content="To comment on multiple lines, drag + from the first line to the last, or click the first line number, Shift-click the last, then click +." />;
 });
 
-const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPath, baseBranch, onCommentAdded, diffStyle, registerFile, reviewed, onReviewedChange, collapsed, onCollapsedChange }: {
+const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPath, commentOrigin, onCommentAdded, diffStyle, registerFile, reviewed, onReviewedChange, collapsed, onCollapsedChange }: {
   file: ReviewFile;
   workspaceId: string;
   rootPath: string;
-  /** Set in the Branch view, so a comment says which diff its line numbers belong to. */
-  baseBranch?: string;
+  commentOrigin: CommentOrigin;
   onCommentAdded?: () => void;
   diffStyle: ReviewDiffStyle;
   registerFile: (path: string, target: ReviewFileTarget) => () => void;
@@ -155,7 +155,7 @@ const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPat
               const line = metadata.draft!;
               add({ kind: "review", id: crypto.randomUUID(), workspaceId, filePath: file.path,
                 absolutePath: `${rootPath.replace(/\/$/, "")}/${line.side === "deletions" ? file.diff?.prevName ?? file.path : file.path}`,
-                patchId: file.patchId, ...line, comment, ...(baseBranch ? { baseBranch } : {}) });
+                patchId: file.patchId, ...line, comment, ...commentOrigin });
               setDraft(null);
               setSelectedLines(null);
               onCommentAdded?.();
@@ -166,11 +166,11 @@ const ReviewFileDiff = memo(function ReviewFileDiff({ file, workspaceId, rootPat
   </section>;
 });
 
-const ReviewFileList = memo(function ReviewFileList({ files, workspaceId, rootPath, baseBranch, onCommentAdded, diffStyle, navigationRef, fileStates, onReviewedChange, onCollapsedChange }: {
+const ReviewFileList = memo(function ReviewFileList({ files, workspaceId, rootPath, commentOrigin, onCommentAdded, diffStyle, navigationRef, fileStates, onReviewedChange, onCollapsedChange }: {
   files: readonly ReviewFile[];
   workspaceId: string;
   rootPath: string;
-  baseBranch?: string;
+  commentOrigin: CommentOrigin;
   onCommentAdded?: () => void;
   diffStyle: ReviewDiffStyle;
   navigationRef: Ref<ReviewFileNavigation>;
@@ -183,7 +183,7 @@ const ReviewFileList = memo(function ReviewFileList({ files, workspaceId, rootPa
     const saved = fileStates[file.path];
     const current = saved?.patchId === file.patchId ? saved : undefined;
     return <ReviewFileDiff key={`${workspaceId}:${file.path}:${file.patchId}`}
-      file={file} workspaceId={workspaceId} rootPath={rootPath} baseBranch={baseBranch} onCommentAdded={onCommentAdded}
+      file={file} workspaceId={workspaceId} rootPath={rootPath} commentOrigin={commentOrigin} onCommentAdded={onCommentAdded}
       diffStyle={diffStyle} registerFile={registerFile}
       reviewed={!file.reviewUnavailable && !!current?.reviewed} onReviewedChange={onReviewedChange}
       collapsed={!!current?.collapsed} onCollapsedChange={onCollapsedChange} />;
@@ -203,49 +203,31 @@ export function WorkspaceReview({ workspaceId, rootPath, embedded = false, isExp
 }) {
   const header = useRef<HTMLElement>(null);
   const navigation = useRef<ReviewFileNavigation>(null);
-  const dispatch = useAppDispatch();
-  const backendId = useAppSelector((state) => state.backends.activeBackendId);
-  const [source, setSource] = useState<ReviewSource>("uncommitted");
-  const reviewKey = workspaceReviewKey(backendId, workspaceId, source);
-  const fileStates = useAppSelector((state) => state.workspace.reviewFileStatesByWorkspace[reviewKey] ?? EMPTY_REVIEW_FILE_STATES);
   const [diffStyle, setDiffStyle] = useState<ReviewDiffStyle>("unified");
-  const showsBranch = source === "branch";
-  const uncommitted = useGetLatestWorkspaceDiffQuery(workspaceId, { skip: showsBranch });
-  const branch = useGetBranchDiffQuery(workspaceId, { skip: !showsBranch, refetchOnMountOrArgChange: true });
-  const branchDiff = showsBranch ? branch.currentData : undefined;
-  const branchError = showsBranch && branch.isError && !branch.isFetching
-    ? extractErrorMessage(branch.error, "Failed to load the branch changes.") : null;
-  const snapshot = showsBranch ? branchDiff : uncommitted.currentData;
-  const isFetching = showsBranch ? branch.isFetching : uncommitted.isFetching;
+  const { source, setSource, commits, commit, pickCommit, commitsBase, baseBranch, snapshot, liveDiff, isFetching, error } = useReviewSource(workspaceId);
+  const commitSha = commit?.sha;
   const sidebarCollapsed = useAppSelector((state) => state.appSettings.sidebarCollapsed);
   const { anchorRef, expandedBoundsRef, panelStyle, headerStyle, bodyStyle } = useReviewPanelTransition(isExpanded);
   const [resync, { isLoading: refreshing }] = useResyncWorkspaceDiffMutation();
   useEffect(() => {
     // Recompute the stored Git snapshot on open, just like the session panel.
-    // The Branch view reads git itself and leaves that snapshot alone.
-    if (!showsBranch) void resync(workspaceId);
-  }, [resync, workspaceId, showsBranch]);
+    // The other sources read git themselves and leave that snapshot alone.
+    if (source === "uncommitted") void resync(workspaceId);
+  }, [resync, workspaceId, source]);
   const files = useMemo(() => reviewFiles(snapshot?.diffText ?? "", snapshot?.files ?? []), [snapshot]);
+  const { fileStates, onReviewedChange, onCollapsedChange } = useReviewFileStates({
+    workspaceId, source, commitSha, files, isSettled: snapshot !== undefined && !isFetching,
+  });
   const reviewedCount = files.filter((file) => !file.reviewUnavailable && fileStates[file.path]?.patchId === file.patchId && fileStates[file.path].reviewed).length;
-  useEffect(() => {
-    // Undefined is still loading; null is an authoritative empty snapshot.
-    if (snapshot === undefined || isFetching) return;
-    dispatch(reconcileReviewFileStates({ backendId, workspaceId, source, files }));
-  }, [dispatch, backendId, workspaceId, source, snapshot, isFetching, files]);
-  const onReviewedChange = useCallback((file: ReviewFile, reviewed: boolean) => {
-    dispatch(setReviewFileReviewed({ backendId, workspaceId, source, path: file.path, patchId: file.patchId, reviewed }));
-  }, [dispatch, backendId, workspaceId, source]);
-  const onCollapsedChange = useCallback((file: ReviewFile, collapsed: boolean) => {
-    dispatch(setReviewFileCollapsed({ backendId, workspaceId, source, path: file.path, patchId: file.patchId, collapsed }));
-  }, [dispatch, backendId, workspaceId, source]);
+  const commentOrigin = useMemo<CommentOrigin>(() => commitSha ? { commitSha } : baseBranch ? { baseBranch } : {}, [commitSha, baseBranch]);
   const reviewComments = useComposerReviewComments(workspaceId);
   const filesByPath = useMemo(() => new Map(files.map((file) => [file.path, file])), [files]);
-  // A comment made in the other view is not outdated, just out of sight here.
+  // A comment made on another source is not outdated, just out of sight here.
   const stale = useMemo(() => snapshot === undefined ? [] : reviewComments.filter((comment) => {
-    if (!!comment.baseBranch !== showsBranch) return false;
+    if (!isCommentFromSource(comment, source, commitSha)) return false;
     const file = filesByPath.get(comment.filePath);
     return !file || !reviewCommentMatches(comment, workspaceId, file);
-  }), [snapshot, showsBranch, reviewComments, filesByPath, workspaceId]);
+  }), [snapshot, source, commitSha, reviewComments, filesByPath, workspaceId]);
   const refresh = async () => {
     try { await resync(workspaceId).unwrap(); }
     catch (error) { toast.error(extractErrorMessage(error, "Failed to refresh changes.")); }
@@ -271,10 +253,11 @@ export function WorkspaceReview({ workspaceId, rootPath, embedded = false, isExp
               <Review className="size-4 text-primary-500" /><span className="text-sm font-medium text-primary-500">Review</span>
             </>}
             <ReviewSourceSelect source={source} onChange={setSource} />
-            <span className="min-w-0 flex-1 truncate text-s ml-1 text-primary-500">{branchDiff ? `vs ${branchDiff.baseBranch} · ` : ""}{files.length} file{files.length === 1 ? "" : "s"} · {reviewedCount} reviewed</span>
-            {branchDiff && <Text as="span" size="xxs" weight="medium" className="flex shrink-0 gap-1 font-mono tabular-nums">
-              <span className={DIFF_ADDED_TEXT}>+{branchDiff.additions.toLocaleString("en-US")}</span>
-              <span className={DIFF_REMOVED_TEXT}>-{branchDiff.deletions.toLocaleString("en-US")}</span>
+            {commit && <ReviewCommitSelect commits={commits} commit={commit} baseBranch={commitsBase} onChange={pickCommit} />}
+            <span className="min-w-0 flex-1 truncate text-s ml-1 text-primary-500">{baseBranch ? `vs ${baseBranch} · ` : ""}{files.length} file{files.length === 1 ? "" : "s"} · {reviewedCount} reviewed</span>
+            {liveDiff && <Text as="span" size="xxs" weight="medium" className="flex shrink-0 gap-1 font-mono tabular-nums">
+              <span className={DIFF_ADDED_TEXT}>+{liveDiff.additions.toLocaleString("en-US")}</span>
+              <span className={DIFF_REMOVED_TEXT}>-{liveDiff.deletions.toLocaleString("en-US")}</span>
             </Text>}
             <ReviewToolbar files={files} anchorRef={header} onJump={(path) => navigation.current?.jumpToFile(path)}
               diffStyle={diffStyle} onStyleChange={setDiffStyle} />
@@ -287,19 +270,19 @@ export function WorkspaceReview({ workspaceId, rootPath, embedded = false, isExp
           <m.div className="pointer-events-auto relative isolate min-h-0 flex-1 overflow-hidden rounded-b-2xl bg-primary dark:bg-primary-950"
             style={embedded ? undefined : bodyStyle}>
             <ReviewDiffProvider>
-              <Virtualizer key={source} className="h-full overflow-y-auto" contentClassName={embedded ? "pb-4" : "pb-56"}>
+              <Virtualizer key={`${source}:${commitSha ?? ""}`} className="h-full overflow-y-auto" contentClassName={embedded ? "pb-4" : "pb-56"}>
                 {!!stale.length && <p className="border-b border-primary-200/60 px-4 py-3 text-xs text-primary-500 dark:border-primary-800/60">
                   {stale.length} comment{stale.length === 1 ? " refers" : "s refer"} to an earlier diff. Their original code is kept in the chat attachment.
                 </p>}
-                {branchError && <p role="alert" className="border-b border-primary-200/60 px-4 py-3 text-xs text-primary-500 dark:border-primary-800/60">{branchError}</p>}
-                {!!branchDiff?.omittedFiles && <p className="border-b border-primary-200/60 px-4 py-3 text-xs text-primary-500 dark:border-primary-800/60">
-                  This branch has a very large diff. The {branchDiff.omittedFiles === 1 ? "largest file is" : `${branchDiff.omittedFiles} largest files are`} listed without changes.
+                {error && <p role="alert" className="border-b border-primary-200/60 px-4 py-3 text-xs text-primary-500 dark:border-primary-800/60">{error}</p>}
+                {!!liveDiff?.omittedFiles && <p className="border-b border-primary-200/60 px-4 py-3 text-xs text-primary-500 dark:border-primary-800/60">
+                  This {source} has a very large diff. The {liveDiff.omittedFiles === 1 ? "largest file is" : `${liveDiff.omittedFiles} largest files are`} listed without changes.
                 </p>}
-                <ReviewFileList files={files} workspaceId={workspaceId} rootPath={rootPath} baseBranch={branchDiff?.baseBranch} onCommentAdded={onCommentAdded}
+                <ReviewFileList files={files} workspaceId={workspaceId} rootPath={rootPath} commentOrigin={commentOrigin} onCommentAdded={onCommentAdded}
                   diffStyle={diffStyle} navigationRef={navigation} fileStates={fileStates}
                   onReviewedChange={onReviewedChange} onCollapsedChange={onCollapsedChange} />
-                {!files.length && !branchError && <div className="flex h-60 flex-col items-center justify-center gap-2 text-primary-500">
-                  <Review className="size-5" /><p className="text-xs">{isFetching ? "Loading changes…" : "No changes detected."}</p>
+                {!files.length && !error && <div className="flex h-60 flex-col items-center justify-center gap-2 text-primary-500">
+                  <Review className="size-5" /><p className="text-xs">{isFetching ? "Loading changes…" : source !== "commit" ? "No changes detected." : commit ? "This commit changes no files." : "No commits yet."}</p>
                 </div>}
               </Virtualizer>
             </ReviewDiffProvider>

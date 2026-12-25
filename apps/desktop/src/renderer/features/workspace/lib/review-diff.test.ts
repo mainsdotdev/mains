@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readReviewComments, type ReviewComment } from "@mains/contracts/review-comments";
-import { reviewFiles, reviewLineText, reviewLineRangeText, reviewCommentMatches } from "./review-diff";
+import { isCommentFromSource, reviewFiles, reviewLineText, reviewLineRangeText, reviewCommentMatches } from "./review-diff";
 import { buildRunContextPayload } from "./run-context-payload";
 import { composerAnnotationPrompt } from "./composer-message";
 import { groupContextItems } from "./composer-context";
@@ -54,6 +54,22 @@ describe("review diffs and comments", () => {
     expect(text(comment({ baseBranch: "main" }))).toContain("(old version, line 11, in the full branch diff against main):");
     expect(readReviewComments([comment({ baseBranch: "main" })])).toEqual([comment({ baseBranch: "main" })]);
     expect(readReviewComments([{ ...comment(), baseBranch: 4 }])).toEqual([comment()]);
+    const commitSha = "abcdef0123456789".repeat(3).slice(0, 40);
+    expect(text(comment({ commitSha }))).toContain("(old version, line 11, in commit abcdef012345; the file may have changed since):");
+    expect(readReviewComments([comment({ commitSha })])).toEqual([comment({ commitSha })]);
+    expect(readReviewComments([{ ...comment(), commitSha: "HEAD" }])).toEqual([comment()]);
+  });
+
+  it("knows which source a comment was written on", () => {
+    const sha = "a".repeat(40);
+    const sources = (item: ReviewComment) => [
+      isCommentFromSource(item, "uncommitted"), isCommentFromSource(item, "branch"),
+      isCommentFromSource(item, "commit", sha), isCommentFromSource(item, "commit", "b".repeat(40)),
+    ];
+    expect(sources(comment())).toEqual([true, false, false, false]);
+    expect(sources(comment({ baseBranch: "main" }))).toEqual([false, true, false, false]);
+    expect(sources(comment({ commitSha: sha }))).toEqual([false, false, true, false]);
+    expect(isCommentFromSource(comment(), "commit", undefined)).toBe(false);
   });
 
   it("anchors comments after an insertion shifts the next hunk on the new side", () => {

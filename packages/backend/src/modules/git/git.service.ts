@@ -2,10 +2,11 @@ import { SimpleGit, StatusResult, LogResult, RemoteWithRefs } from "simple-git";
 import path from "path";
 import fs from "fs";
 import { cloneRepositoryName, WORKSPACE_CLONE_CANCELED } from "@mains/contracts/workspace-intake";
+import { isCommitSha, type ReviewCommit } from "@mains/contracts/review-diff";
 import { runCloneProcess } from "./clone-process";
 import { acquireRepository } from "./repository-acquisition";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
-import { captureDiffSnapshot, openGit, type DiffSnapshot } from "./git-snapshot";
+import { captureCommitDiff, captureDiffSnapshot, openGit, type DiffSnapshot } from "./git-snapshot";
 import {
   applyPatch,
   canApplyPatch,
@@ -329,6 +330,41 @@ export const gitService = {
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean);
+  },
+
+  /**
+   * The current branch's newest commits, merges included. With `since`, only the
+   * ones that ref does not have. Rejects on a missing ref or an unborn branch.
+   */
+  async listCommits(
+    rootPath: string,
+    options: { since?: string; limit: number },
+  ): Promise<ReviewCommit[]> {
+    const { since, limit } = options;
+    if (since?.startsWith("-")) throw new Error(`Invalid ref: ${since}`);
+    const raw = await getGit(rootPath).raw([
+      "log",
+      since ? `${since}..HEAD` : "HEAD",
+      "-z",
+      "--pretty=%H%x1f%an%x1f%cI%x1f%s",
+      "-n",
+      String(limit),
+      "--",
+    ]);
+    return raw.split("\0").filter(Boolean).map((record) => {
+      const [sha, author, committedAt, ...subject] = record.split("\x1f");
+      return { sha, author, committedAt, subject: subject.join("\x1f") };
+    });
+  },
+
+  /** What one commit changed, against its first parent. */
+  async getCommitDiff(
+    rootPath: string,
+    sha: string,
+  ): Promise<Pick<DiffSnapshot, "diffText" | "files" | "shortstat">> {
+    // The sha arrives from a client; only an object name may reach git.
+    if (!isCommitSha(sha)) throw new Error("Invalid commit");
+    return captureCommitDiff(rootPath, sha);
   },
 
   /**

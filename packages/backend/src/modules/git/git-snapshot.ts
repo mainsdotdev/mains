@@ -334,3 +334,27 @@ export async function captureDiffSnapshot(
 
   return { baseRef, diffText, files, untrackedFiles, shortstat };
 }
+
+/**
+ * What one commit changed, against its first parent: a merge shows what it
+ * brought in, a root commit shows every file as new. The working tree plays no
+ * part. All-or-throw, like `captureDiffSnapshot`.
+ */
+export async function captureCommitDiff(
+  rootPath: string,
+  sha: string,
+): Promise<Pick<DiffSnapshot, "diffText" | "files" | "shortstat">> {
+  const git = openGit(rootPath);
+  const show = (...format: string[]) =>
+    git.raw(["show", "--format=", "--root", "-m", "--first-parent", ...format, sha, "--"]);
+  const [diffText, names, shortstat] = await Promise.all([
+    show("--patch"),
+    show("--name-only", "-z"),
+    show("--shortstat"),
+  ]);
+  return {
+    diffText: diffText.replace(/^\n+/, ""),
+    files: names.split("\0").map((name) => name.replace(/^\n+/, "")).filter(Boolean),
+    shortstat: shortstat.trim(),
+  };
+}

@@ -33,6 +33,8 @@ vi.mock("../git", () => ({
     getCommitPreviewDiff: vi.fn(),
     getBranchDiff: vi.fn(),
     getMergeBase: vi.fn(),
+    listCommits: vi.fn(),
+    getCommitDiff: vi.fn(),
     getBranchLog: vi.fn(),
     pullFastForward: vi.fn(),
     getLog: vi.fn(),
@@ -288,6 +290,38 @@ describe("gitFlowService — live branch invariants", () => {
       workspaceMock.get.mockResolvedValue({ ...workspace!, baseBranch: null });
       getProject.mockResolvedValue({ defaultBranch: null });
       await expect(gitFlowService.getBranchDiff("ws-1")).rejects.toThrow("which branch to compare with");
+    });
+  });
+
+  describe("listCommits / getCommitDiff", () => {
+    const commit = { sha: "a".repeat(40), subject: "feat: a", author: "A", committedAt: "2026-01-01T00:00:00Z" };
+    // clearAllMocks keeps queued one-time results, so start each test clean.
+    beforeEach(() => { gitMock.listCommits.mockReset(); });
+
+    it("lists the branch's own commits, reading the local base when the remote copy is missing", async () => {
+      gitMock.listCommits.mockRejectedValueOnce(new Error("unknown revision")).mockResolvedValueOnce([commit]);
+      await expect(gitFlowService.listCommits("ws-1")).resolves.toEqual({ commits: [commit], baseBranch: "main" });
+      expect(gitMock.listCommits.mock.calls.map(([, options]) => options.since)).toEqual(["origin/main", "main"]);
+    });
+
+    it("falls back to recent history when the branch has no commits of its own", async () => {
+      gitMock.listCommits.mockResolvedValueOnce([]).mockResolvedValueOnce([commit]);
+      await expect(gitFlowService.listCommits("ws-1")).resolves.toEqual({ commits: [commit], baseBranch: null });
+      expect(gitMock.listCommits).toHaveBeenLastCalledWith("/repo", { limit: 100 });
+    });
+
+    it("lists nothing before the first commit", async () => {
+      gitMock.listCommits.mockRejectedValue(new Error("unknown revision"));
+      gitMock.getHeadSha.mockRejectedValue(new Error("unborn"));
+      await expect(gitFlowService.listCommits("ws-1")).resolves.toEqual({ commits: [], baseBranch: null });
+    });
+
+    it("returns one commit's diff with its totals", async () => {
+      gitMock.getCommitDiff.mockResolvedValue({ files: ["a.ts"], diffText: "diff --git a/a.ts b/a.ts\n", shortstat: "1 file changed, 4 deletions(-)" });
+      await expect(gitFlowService.getCommitDiff("ws-1", commit.sha)).resolves.toEqual({
+        files: ["a.ts"], diffText: "diff --git a/a.ts b/a.ts\n", additions: 0, deletions: 4, omittedFiles: 0,
+      });
+      expect(gitMock.getCommitDiff).toHaveBeenCalledWith("/repo", commit.sha);
     });
   });
 

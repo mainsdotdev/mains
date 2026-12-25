@@ -6,7 +6,7 @@ import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
 import type { GitHubCliStatus } from "@mains/contracts/github-cli";
 import type { CreatePrPayload, CreatePrResult } from "@mains/contracts/pr-attachments";
-import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
+import type { ReviewBranchDiff, ReviewCommitList, ReviewDiff } from "@mains/contracts/review-diff";
 
 export interface GitFlowStatus {
   branch: string;
@@ -124,6 +124,25 @@ export const gitFlowApi = baseApi.injectEndpoints({
       ],
     }),
 
+    getReviewCommits: builder.query<ReviewCommitList, string>({
+      query: (workspaceId) => ({
+        handler: CHANNELS.gitFlow.listCommits,
+        args: [workspaceId],
+      }),
+      keepUnusedDataFor: 15,
+      providesTags: (_result, _error, workspaceId) => [
+        { type: "WorkspaceDiffs", id: workspaceId },
+      ],
+    }),
+
+    // Untagged: a commit never changes, so nothing can make this diff outdated.
+    getCommitDiff: builder.query<ReviewDiff, { workspaceId: string; sha: string }>({
+      query: ({ workspaceId, sha }) => ({
+        handler: CHANNELS.gitFlow.getCommitDiff,
+        args: [workspaceId, sha],
+      }),
+    }),
+
     commitGitFlow: builder.mutation<CommitResult, CommitGitFlowPayload>({
       query: (payload) => ({
         handler: CHANNELS.gitFlow.commit,
@@ -231,6 +250,8 @@ export const gitFlowApi = baseApi.injectEndpoints({
 export const {
   useGetGitFlowStatusQuery,
   useGetBranchDiffQuery,
+  useGetReviewCommitsQuery,
+  useGetCommitDiffQuery,
   useCommitGitFlowMutation,
   usePushGitFlowMutation,
   usePullGitFlowMutation,

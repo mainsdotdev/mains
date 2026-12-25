@@ -21,6 +21,14 @@ export function registerGitFlowIpc(): void {
     CHANNELS.gitFlow.getBranchDiff,
     handle((workspaceId: string) => gitFlowService.getBranchDiff(workspaceId)),
   );
+  ipcMain.handle(
+    CHANNELS.gitFlow.listCommits,
+    handle((workspaceId: string) => gitFlowService.listCommits(workspaceId)),
+  );
+  ipcMain.handle(
+    CHANNELS.gitFlow.getCommitDiff,
+    handle((workspaceId: string, sha: string) => gitFlowService.getCommitDiff(workspaceId, sha)),
+  );
 
   ipcMain.handle(
     CHANNELS.gitFlow.commit,
@@ -117,6 +125,8 @@ export function unregisterGitFlowIpc(): void {
   [
     CHANNELS.gitFlow.getStatus,
     CHANNELS.gitFlow.getBranchDiff,
+    CHANNELS.gitFlow.listCommits,
+    CHANNELS.gitFlow.getCommitDiff,
     CHANNELS.gitFlow.commit,
     CHANNELS.gitFlow.push,
     CHANNELS.gitFlow.pull,

@@ -12,7 +12,6 @@ import {
 import { isRunTab } from "@/features/workspace/lib/repo-utils";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { snapshotRunSettingConfig, type ConversationSettings } from "@mains/contracts/run-settings";
-import type { ReviewSource } from "@mains/contracts/review-diff";
 import { transferRightPaneContext } from "../pane-actions";
 import {
   isWorkspaceDraftOwnerKey,
@@ -22,6 +21,7 @@ import {
   providerSettingsKey,
   viewKeyBelongsToBackend,
   workspaceReviewKey,
+  type StoredReviewSource,
 } from "../../../../shared/ui-state-keys";
 
 
@@ -565,7 +565,7 @@ const workspaceSlice = createSlice({
       state.reviewRunId = action.payload;
     },
     setReviewFileReviewed: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; source?: ReviewSource; path: string; patchId: string; reviewed: boolean;
+      backendId: string | null; workspaceId: string; source?: StoredReviewSource; path: string; patchId: string; reviewed: boolean;
     }>) => {
       const { backendId, workspaceId, source, path, patchId, reviewed } = action.payload;
       const key = workspaceReviewKey(backendId, workspaceId, source);
@@ -574,7 +574,7 @@ const workspaceSlice = createSlice({
       saveReviewFileState(state, key, path, { patchId, reviewed, collapsed: reviewed });
     },
     setReviewFileCollapsed: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; source?: ReviewSource; path: string; patchId: string; collapsed: boolean;
+      backendId: string | null; workspaceId: string; source?: StoredReviewSource; path: string; patchId: string; collapsed: boolean;
     }>) => {
       const { backendId, workspaceId, source, path, patchId, collapsed } = action.payload;
       const key = workspaceReviewKey(backendId, workspaceId, source);
@@ -583,7 +583,7 @@ const workspaceSlice = createSlice({
         reviewed: previous?.patchId === patchId && previous.reviewed });
     },
     reconcileReviewFileStates: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; source?: ReviewSource; files: readonly { path: string; patchId: string; reviewUnavailable?: boolean }[];
+      backendId: string | null; workspaceId: string; source?: StoredReviewSource; files: readonly { path: string; patchId: string; reviewUnavailable?: boolean }[];
     }>) => {
       const { backendId, workspaceId, source, files } = action.payload;
       const key = workspaceReviewKey(backendId, workspaceId, source);

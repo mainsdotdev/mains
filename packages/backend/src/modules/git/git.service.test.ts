@@ -832,6 +832,77 @@ describe("getMergeBase", () => {
   });
 });
 
+describe("listCommits / getCommitDiff", () => {
+  it("lists the branch's own commits newest first, and recent history without a base", async () => {
+    const repo = makeRepo();
+    git(repo, "checkout", "-b", "feat");
+    write(repo, "a.txt", "1\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "feat: first\n\nBody text stays out of the list.");
+    git(repo, "commit", "--allow-empty", "-m", "fix: ikinci değişiklik | ayraç");
+
+    const own = await gitService.listCommits(repo, { since: "main", limit: 100 });
+    expect(own.map((commit) => commit.subject)).toEqual(["fix: ikinci değişiklik | ayraç", "feat: first"]);
+    expect(own[0]).toMatchObject({ sha: git(repo, "rev-parse", "HEAD"), author: "Mains Test" });
+    expect(Number.isNaN(Date.parse(own[0].committedAt))).toBe(false);
+    expect((await gitService.listCommits(repo, { limit: 100 })).map((commit) => commit.subject)).toHaveLength(3);
+    expect(await gitService.listCommits(repo, { limit: 1 })).toHaveLength(1);
+    await expect(gitService.listCommits(repo, { since: "origin/main", limit: 5 })).rejects.toThrow();
+    await expect(gitService.listCommits(repo, { since: "--all", limit: 5 })).rejects.toThrow("Invalid ref");
+  });
+
+  it("shows only that commit, whatever came later or is still uncommitted", async () => {
+    const repo = makeRepo();
+    write(repo, "özet dosya.txt", "bir\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "feat: add");
+    const sha = git(repo, "rev-parse", "HEAD");
+    write(repo, "later.txt", "later\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "feat: later");
+    write(repo, "README.md", "# dirty\n");
+
+    const diff = await gitService.getCommitDiff(repo, sha);
+    expect(diff.files).toEqual(["özet dosya.txt"]);
+    expect(diff.diffText).toMatch(/^diff --git /);
+    expect(diff.diffText).toContain("+bir");
+    expect(diff.shortstat).toBe("1 file changed, 1 insertion(+)");
+  });
+
+  it("shows a root commit as new files even when git is told to hide it", async () => {
+    const repo = makeRepo();
+    git(repo, "config", "log.showRoot", "false");
+    const diff = await gitService.getCommitDiff(repo, git(repo, "rev-parse", "HEAD"));
+    expect(diff.files).toEqual(["README.md"]);
+    expect(diff.diffText).toContain("+# test");
+  });
+
+  it("shows what a merge brought into the branch", async () => {
+    const repo = makeRepo();
+    git(repo, "checkout", "-b", "feat");
+    write(repo, "feat.txt", "feat\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "feat");
+    git(repo, "checkout", "main");
+    write(repo, "main.txt", "main\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "main");
+    git(repo, "checkout", "feat");
+    git(repo, "merge", "--no-edit", "main");
+    const diff = await gitService.getCommitDiff(repo, git(repo, "rev-parse", "HEAD"));
+    expect(diff.files).toEqual(["main.txt"]);
+    expect(diff.diffText.match(/^diff --git /gm)).toHaveLength(1);
+  });
+
+  it("accepts nothing but a full commit name", async () => {
+    const repo = makeRepo();
+    for (const sha of ["HEAD", "--output=/tmp/x", "abc123", ""]) {
+      await expect(gitService.getCommitDiff(repo, sha)).rejects.toThrow("Invalid commit");
+    }
+    await expect(gitService.getCommitDiff(repo, "a".repeat(40))).rejects.toThrow();
+  });
+});
+
 describe("getBranchLog", () => {
   it("lists only commits unique to the branch", async () => {
     const repo = makeRepo();

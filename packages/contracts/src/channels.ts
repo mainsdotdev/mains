@@ -261,6 +261,8 @@ export const CHANNELS = {
   gitFlow: {
     getStatus: "gitFlow:getStatus",
     getBranchDiff: "gitFlow:getBranchDiff",
+    listCommits: "gitFlow:listCommits",
+    getCommitDiff: "gitFlow:getCommitDiff",
     commit: "gitFlow:commit",
     push: "gitFlow:push",
     pull: "gitFlow:pull",

@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
+import type { ReviewBranchDiff, ReviewCommitList, ReviewDiff } from "@mains/contracts/review-diff";
 import workspaceReducer, { addContextItem, setReviewFileReviewed } from "@/lib/redux/slices/workspaceSlice";
 import backendsReducer from "@/lib/redux/slices/backendsSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
@@ -21,12 +21,22 @@ const branchQuery = vi.hoisted(() => ({
   isFetching: false, isError: false, error: undefined as unknown,
 }));
 const useBranchDiff = vi.hoisted(() => vi.fn());
+const commitsQuery = vi.hoisted(() => ({
+  currentData: undefined as ReviewCommitList | undefined, isFetching: false, isError: false, error: undefined as unknown,
+}));
+const commitDiffs = vi.hoisted(() => ({ bySha: {} as Record<string, ReviewDiff>, error: undefined as unknown }));
+const useCommitDiff = vi.hoisted(() => vi.fn());
 const resyncWorkspaceDiff = vi.hoisted(() => vi.fn(() => ({ unwrap: () => Promise.resolve(null) })));
 const virtualizer = vi.hoisted(() => ({ markDOMDirty: vi.fn(), scrollTo: vi.fn(), getOffsetInScrollContainer: () => 0 }));
 vi.mock("@/lib/redux/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/redux/api")>(),
   useGetLatestWorkspaceDiffQuery: () => query,
   useGetBranchDiffQuery: (...args: unknown[]) => { useBranchDiff(...args); return branchQuery; },
+  useGetReviewCommitsQuery: () => commitsQuery,
+  useGetCommitDiffQuery: (arg: { sha: string }, options: { skip: boolean }) => {
+    useCommitDiff(arg, options);
+    return { currentData: options.skip ? undefined : commitDiffs.bySha[arg.sha], isFetching: false, isError: !options.skip && !!commitDiffs.error, error: commitDiffs.error };
+  },
   useResyncWorkspaceDiffMutation: () => [resyncWorkspaceDiff, { isLoading: false }],
 }));
 vi.mock("@pierre/diffs/react", () => ({
@@ -55,7 +65,17 @@ const branchDiff = (overrides: Partial<ReviewBranchDiff> = {}): ReviewBranchDiff
   baseBranch: "main", diffText: patch("a.ts", "branch") + patch("committed.ts"), files: ["a.ts", "committed.ts"],
   additions: 1204, deletions: 310, omittedFiles: 0, ...overrides,
 });
-const showSource = (name: "Uncommitted" | "Branch") => {
+const SHA = { newest: "a".repeat(40), older: "b".repeat(40) };
+const commitList = (overrides: Partial<ReviewCommitList> = {}): ReviewCommitList => ({ baseBranch: "main", commits: [
+  { sha: SHA.newest, subject: "fix: newest", author: "Ada", committedAt: "2026-01-02T00:00:00Z" },
+  { sha: SHA.older, subject: "feat: older", author: "Ada", committedAt: "2026-01-01T00:00:00Z" },
+], ...overrides });
+const commitDiff = (path: string, additions = 1): ReviewDiff => ({ diffText: patch(path), files: [path], additions, deletions: 1, omittedFiles: 0 });
+const pickCommit = (name: RegExp) => {
+  fireEvent.click(screen.getByRole("button", { name: "Commit to review" }));
+  fireEvent.click(screen.getByRole("option", { name }));
+};
+const showSource = (name: "Uncommitted" | "Branch" | "Commits") => {
   fireEvent.click(screen.getByRole("button", { name: "Changes to review" }));
   fireEvent.click(screen.getByRole("option", { name }));
 };
@@ -63,7 +83,9 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   query.currentData = snapshot(); query.isFetching = false;
   Object.assign(branchQuery, { currentData: branchDiff(), isFetching: false, isError: false, error: undefined });
-  resyncWorkspaceDiff.mockClear(); useBranchDiff.mockClear();
+  Object.assign(commitsQuery, { currentData: commitList(), isFetching: false, isError: false, error: undefined });
+  Object.assign(commitDiffs, { bySha: { [SHA.newest]: commitDiff("newest.ts", 42), [SHA.older]: commitDiff("older.ts") }, error: undefined });
+  resyncWorkspaceDiff.mockClear(); useBranchDiff.mockClear(); useCommitDiff.mockClear();
 });
 afterEach(cleanup);
 
@@ -240,5 +262,84 @@ describe("review branch source", () => {
     showSource("Branch");
     expect(screen.getByText(/The largest file is listed without changes/)).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Review unavailable for huge.lock" })).toBeTruthy();
+  });
+});
+
+describe("review commit source", () => {
+  const reviewed = (path: string) => (screen.getByRole("checkbox", { name: `Reviewed ${path}` }) as HTMLInputElement).checked;
+
+  it("opens the newest commit and switches to the one that is picked", () => {
+    const { view } = setup();
+    render(view());
+    expect(screen.queryByRole("button", { name: "Commit to review" })).toBeNull();
+    expect(useCommitDiff.mock.calls.every(([, options]) => options.skip)).toBe(true);
+    showSource("Commits");
+    expect(screen.getByRole("button", { name: "Commit to review" }).textContent).toContain("fix: newest");
+    expect(screen.getByTestId("diff-newest.ts")).toBeTruthy();
+    expect(screen.getByText("+42")).toBeTruthy();
+    pickCommit(/feat: older/);
+    expect(screen.getByTestId("diff-older.ts")).toBeTruthy();
+    expect(screen.queryByTestId("diff-newest.ts")).toBeNull();
+    expect(screen.getByText("1 file · 0 reviewed")).toBeTruthy();
+    // The stored uncommitted diff behind the session panel is not recomputed.
+    expect(resyncWorkspaceDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the base the commits are not on, or says they are recent history", () => {
+    const { view } = setup();
+    const { rerender } = render(view());
+    showSource("Commits");
+    fireEvent.click(screen.getByRole("button", { name: "Commit to review" }));
+    expect(screen.getByRole("group", { name: "Since main" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /aaaaaaa · Ada/ })).toBeTruthy();
+    commitsQuery.currentData = commitList({ baseBranch: null });
+    rerender(view({ isExpanded: true }));
+    expect(screen.getByRole("group", { name: "Recent commits" })).toBeTruthy();
+  });
+
+  it("remembers each commit's marks in this Review without saving them", () => {
+    const { store, view } = setup();
+    render(view());
+    showSource("Commits");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Reviewed newest.ts" }));
+    expect(screen.queryByTestId("diff-newest.ts")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle changes in newest.ts" }));
+    expect(screen.getByTestId("diff-newest.ts")).toBeTruthy();
+    expect(reviewed("newest.ts")).toBe(true);
+    pickCommit(/feat: older/);
+    expect(reviewed("older.ts")).toBe(false);
+    pickCommit(/fix: newest/);
+    expect(reviewed("newest.ts")).toBe(true);
+    showSource("Uncommitted");
+    showSource("Commits");
+    expect(reviewed("newest.ts")).toBe(true);
+    expect(store.getState().workspace.reviewFileStatesByWorkspace).toEqual({});
+  });
+
+  it("moves to the newest commit when the picked one was rewritten", () => {
+    const { view } = setup();
+    const { rerender } = render(view());
+    showSource("Commits");
+    pickCommit(/feat: older/);
+    commitsQuery.currentData = commitList({ commits: commitList().commits.slice(0, 1) });
+    rerender(view({ isExpanded: true }));
+    expect(screen.getByTestId("diff-newest.ts")).toBeTruthy();
+  });
+
+  it("tells apart no commits, an empty commit and a failed read", () => {
+    const { view } = setup();
+    const { rerender } = render(view());
+    showSource("Commits");
+    commitDiffs.bySha[SHA.newest] = { diffText: "", files: [], additions: 0, deletions: 0, omittedFiles: 0 };
+    rerender(view({ isExpanded: true }));
+    expect(screen.getByText("This commit changes no files.")).toBeTruthy();
+    commitDiffs.error = "Workspace has no root path";
+    rerender(view({ isExpanded: false }));
+    expect(screen.getByRole("alert").textContent).toBe("Workspace has no root path");
+    commitDiffs.error = undefined;
+    commitsQuery.currentData = { commits: [], baseBranch: null };
+    rerender(view({ isExpanded: true }));
+    expect(screen.getByText("No commits yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Commit to review" })).toBeNull();
   });
 });

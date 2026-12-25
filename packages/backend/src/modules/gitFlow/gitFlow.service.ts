@@ -31,7 +31,7 @@ import { budgetDiff } from "./diff-budget";
 import { budgetReviewDiff } from "./review-diff-budget";
 import { assertGitOperationsOpen, runGitOperation } from "../../runtime/git-operation-lifecycle";
 import type { GitHubCliStatus } from "@mains/contracts/github-cli";
-import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
+import { REVIEW_COMMIT_LIMIT, type ReviewBranchDiff, type ReviewCommitList, type ReviewDiff } from "@mains/contracts/review-diff";
 import { PR_ATTACHMENT_LIMIT, mapPrAttachmentUrls, type CreatePrPayload, type CreatePrResult, type PrAttachmentChunk } from "@mains/contracts/pr-attachments";
 // `createWorkAdapter` is imported lazily inside the generation methods to break
 // the gitFlow ↔ providers/adapters (mains-tools) require cycle.
@@ -218,6 +218,15 @@ async function resolvePrBranches(workspace: GitWorkspace, currentBranch?: string
     baseBranch: workspace.baseBranch && workspace.baseBranch !== head
       ? workspace.baseBranch
       : defaultBranch,
+  };
+}
+
+function toReviewDiff(diff: { diffText: string; files: string[]; shortstat: string }): ReviewDiff {
+  return {
+    files: diff.files,
+    additions: Number(diff.shortstat.match(/(\d+) insertion/)?.[1] ?? 0),
+    deletions: Number(diff.shortstat.match(/(\d+) deletion/)?.[1] ?? 0),
+    ...budgetReviewDiff(diff.diffText),
   };
 }
 
@@ -666,14 +675,33 @@ export const gitFlowService = {
     if (!mergeBase) {
       throw new Error(`Could not compare this branch with "${baseBranch}". Fetch that branch, then refresh.`);
     }
-    const snapshot = await gitService.captureDiffSnapshot(rootPath, mergeBase);
-    return {
-      baseBranch,
-      files: snapshot.files,
-      additions: Number(snapshot.shortstat.match(/(\d+) insertion/)?.[1] ?? 0),
-      deletions: Number(snapshot.shortstat.match(/(\d+) deletion/)?.[1] ?? 0),
-      ...budgetReviewDiff(snapshot.diffText),
-    };
+    return { baseBranch, ...toReviewDiff(await gitService.captureDiffSnapshot(rootPath, mergeBase)) };
+  },
+
+  /**
+   * The commits Review can open one at a time: the branch's own, or the recent
+   * history when it has none (the default branch, a fresh branch, no known base).
+   */
+  async listCommits(workspaceId: string): Promise<ReviewCommitList> {
+    const workspace = await this.resolveRoot(workspaceId);
+    const { rootPath } = workspace;
+    const limit = REVIEW_COMMIT_LIMIT;
+    const { baseBranch } = await resolvePrBranches(workspace);
+    for (const since of baseBranch ? baseRefCandidates(baseBranch) : []) {
+      const commits = await gitService.listCommits(rootPath, { since, limit }).catch(() => null);
+      if (commits === null) continue;
+      if (commits.length) return { commits, baseBranch };
+      break;
+    }
+    // An unborn branch has no HEAD to list from.
+    const hasCommits = await gitService.getHeadSha(rootPath).then(Boolean, () => false);
+    return { commits: hasCommits ? await gitService.listCommits(rootPath, { limit }) : [], baseBranch: null };
+  },
+
+  /** One commit's own changes for Review. */
+  async getCommitDiff(workspaceId: string, sha: string): Promise<ReviewDiff> {
+    const { rootPath } = await this.resolveRoot(workspaceId);
+    return toReviewDiff(await gitService.getCommitDiff(rootPath, sha));
   },
 
   /** Live status for the commit panel header + button enablement. */
