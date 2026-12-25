@@ -13,6 +13,7 @@ import type {
   PrComment,
   PrDiff,
   PrMergeMethod,
+  PrNewReview,
   PrNewReviewComment,
   PrRef,
   PrReviewThread,
@@ -143,6 +144,7 @@ const DETAIL_QUERY = `
         mergeable
         mergeStateStatus
         viewerCanUpdate
+        viewerDidAuthor
         autoMergeRequest {
           enabledAt
         }
@@ -299,6 +301,7 @@ interface GraphQlDetailNode extends GraphQlPullRequestNode {
   mergeable: string;
   mergeStateStatus: string | null;
   viewerCanUpdate: boolean;
+  viewerDidAuthor: boolean;
   autoMergeRequest: { enabledAt: string | null } | null;
   commits: {
     totalCount: number;
@@ -333,6 +336,12 @@ interface GraphQlDetailNode extends GraphQlPullRequestNode {
 interface GraphQlDetailResponse {
   repository: { pullRequest: GraphQlDetailNode | null } | null;
 }
+
+const REVIEW_EVENTS = {
+  comment: "COMMENT",
+  approve: "APPROVE",
+  request_changes: "REQUEST_CHANGES",
+} as const satisfies Record<PrNewReview["decision"], string>;
 
 /** GitHub caps search queries at 256 characters. */
 const MAX_SEARCH_QUERY_CHARS = 256;
@@ -527,6 +536,7 @@ function toDetail(node: GraphQlDetailNode): PullRequestDetail {
     mergeStateStatus: node.mergeStateStatus,
     autoMergeEnabled: node.autoMergeRequest != null,
     viewerCanUpdate: node.viewerCanUpdate,
+    viewerDidAuthor: node.viewerDidAuthor,
     comments: (node.comments?.nodes ?? [])
       .filter((c): c is GraphQlCommentNode => c != null)
       .map(toComment),
@@ -799,6 +809,17 @@ export function createGithubPrSource(options: { token: string }): PrSource {
         line: input.line,
         side: input.side === "left" ? "LEFT" : "RIGHT",
         body: input.body,
+      });
+    },
+
+    async submitReview(ref: PrRef, review: PrNewReview): Promise<void> {
+      await octokit.pulls.createReview({
+        owner: ref.owner,
+        repo: ref.repo,
+        pull_number: ref.number,
+        commit_id: review.headOid,
+        event: REVIEW_EVENTS[review.decision],
+        ...(review.body ? { body: review.body } : {}),
       });
     },
 

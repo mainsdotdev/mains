@@ -6,9 +6,10 @@ const ref = { provider: "github", owner: "ACME", repo: "Widget", number: 176 };
 const merge: PrAction = { kind: "merge", method: "squash" };
 const ready: PrAction = { kind: "ready" };
 const comment: PrAction = { kind: "comment", body: "Looks good" };
+const approve: PrAction = { kind: "submitReview", decision: "approve", body: "", headOid: "b".repeat(40) };
 const thread = { id: "thread-1", isResolved: false, viewerCanResolve: true, viewerCanUnresolve: false,
   path: "app.ts", line: 1, side: "right" as const, comments: [] };
-const context = (): PrActionContext => ({ prRef: ref, detail: { ...prFixture, reviewThreads: [thread] }, active: true, isError: false, isFetching: false });
+const context = (): PrActionContext => ({ prRef: ref, detail: { ...prFixture, viewerDidAuthor: false, reviewThreads: [thread] }, active: true, isError: false, isFetching: false });
 
 describe("PR write eligibility", () => {
   it("authorizes a canonical live reference without treating CI as provider permission", () => {
@@ -25,7 +26,7 @@ describe("PR write eligibility", () => {
     ["different provider", { prRef: { ...ref, provider: "gitlab" } }],
   ] satisfies [string, Partial<PrActionContext>][])("blocks every write from %s", (_name, patch) => {
     const ctx = { ...context(), ...patch };
-    const actions: PrAction[] = [merge, ready, comment, { kind: "reply", threadId: thread.id, body: "Reply" },
+    const actions: PrAction[] = [merge, ready, comment, approve, { kind: "reply", threadId: thread.id, body: "Reply" },
       { kind: "review", path: "app.ts", line: 1, side: "right", body: "Review" }, { kind: "resolve", threadId: thread.id, resolved: true }];
     expect(actions.some((action) => allowsPrAction(ctx, action))).toBe(false);
   });
@@ -47,6 +48,18 @@ describe("PR write eligibility", () => {
     const ctx = { ...context(), detail: { ...prFixture, state: "merged" as const } };
     expect(allowsPrAction(ctx, comment)).toBe(true);
     expect(allowsPrAction(ctx, { kind: "comment", body: " \n " })).toBe(false);
+  });
+  it("submits a decision only on someone else's PR, for a known commit", () => {
+    const ctx = context();
+    expect(allowsPrAction(ctx, approve)).toBe(true);
+    expect(allowsPrAction(ctx, { ...approve, headOid: "" })).toBe(false);
+    expect(allowsPrAction({ ...ctx, detail: { ...ctx.detail!, viewerDidAuthor: true } }, approve)).toBe(false);
+    // An older backend does not say whose PR it is.
+    expect(allowsPrAction({ ...ctx, detail: { ...ctx.detail!, viewerDidAuthor: undefined } }, approve)).toBe(false);
+  });
+  it.each(["comment", "request_changes"] as const)("requires a note to submit %s", (decision) => {
+    expect(allowsPrAction(context(), { ...approve, decision, body: " \n" })).toBe(false);
+    expect(allowsPrAction(context(), { ...approve, decision, body: "Why" })).toBe(true);
   });
   it("requires the current thread, its direction-specific permission and an actual transition", () => {
     const ctx = context();

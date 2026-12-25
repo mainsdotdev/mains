@@ -1519,6 +1519,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pullRequests.addComment, input),
     addReviewComment: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.addReviewComment, input),
+    submitReview: (input: unknown) =>
+      ipcRenderer.invoke(CHANNELS.pullRequests.submitReview, input),
     replyToThread: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.replyToThread, input),
     resolveThread: (input: unknown) =>

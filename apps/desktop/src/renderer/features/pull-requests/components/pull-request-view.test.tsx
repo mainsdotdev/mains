@@ -438,6 +438,74 @@ describe("shared pull request view", () => {
     expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.pullRequests.resolveThread)).toHaveLength(1);
     await act(async () => { finish({ success: true }); });
   });
+  describe("review submission", () => {
+    const revision = { baseOid: "a".repeat(40), headOid: "b".repeat(40) };
+    const target = { provider: "github", owner: "acme", repo: "widget", number: 176 };
+    const reviews = () => invoke.mock.calls.filter(([channel]) => channel === CHANNELS.pullRequests.submitReview);
+    const submitButton = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name }) as HTMLButtonElement;
+    const openReview = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+      return await screen.findByRole("textbox", { name: "Review note" }) as HTMLTextAreaElement;
+    };
+    beforeEach(() => { detail = { ...prFixture, viewerDidAuthor: false, revision }; });
+
+    it("approves without a note, closes the dialog and refreshes the PR", async () => {
+      harness(); await openReview();
+      expect(submitButton("Comment").disabled).toBe(true);
+      fireEvent.click(screen.getByRole("radio", { name: "Approve" }));
+      await waitFor(() => expect(submitButton("Approve").disabled).toBe(false));
+      const reads = invoke.mock.calls.filter(([channel]) => channel === CHANNELS.pullRequests.getDetail).length;
+      act(() => { fireEvent.click(submitButton("Approve")); fireEvent.click(submitButton("Approve")); });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(reviews()).toEqual([[CHANNELS.pullRequests.submitReview,
+        [{ ...target, decision: "approve", body: "", headOid: revision.headOid }]]]);
+      expect(toastStore.getSnapshot().map((toast) => toast.message)).toContain("Review submitted");
+      await waitFor(() => expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.pullRequests.getDetail).length).toBeGreaterThan(reads));
+    });
+
+    it("requires a note for requested changes and reviews the commit that was open", async () => {
+      harness(); const note = await openReview();
+      fireEvent.click(screen.getByRole("radio", { name: "Request changes" }));
+      fireEvent.keyDown(note, { key: "Enter", metaKey: true });
+      expect(reviews()).toHaveLength(0);
+      detail = { ...detail, title: "Pushed again", revision: { ...revision, headOid: "c".repeat(40) } };
+      fireEvent.click(screen.getByRole("button", { name: "Refresh pull request", hidden: true }));
+      await screen.findByRole("heading", { name: "Pushed again", hidden: true });
+      fireEvent.change(note, { target: { value: " Handle the empty case " } });
+      fireEvent.keyDown(note, { key: "Enter", metaKey: true });
+      await waitFor(() => expect(reviews()).toEqual([[CHANNELS.pullRequests.submitReview,
+        [{ ...target, decision: "request_changes", body: "Handle the empty case", headOid: revision.headOid }]]]));
+    });
+
+    it("keeps the note after a rejection and after closing the dialog", async () => {
+      const original = invoke.getMockImplementation()!;
+      invoke.mockImplementation((channel, args) => channel === CHANNELS.pullRequests.submitReview
+        ? Promise.resolve({ success: false, error: "GitHub rejected this review" }) : original(channel, args));
+      harness();
+      fireEvent.change(await openReview(), { target: { value: "Do not lose this" } });
+      await waitFor(() => expect(submitButton("Comment").disabled).toBe(false));
+      submitButton("Comment").focus();
+      fireEvent.click(submitButton("Comment"));
+      await waitFor(() => expect(toastStore.getSnapshot().some((toast) => toast.message === "GitHub rejected this review")).toBe(true));
+      const note = screen.getByRole("textbox", { name: "Review note" }) as HTMLTextAreaElement;
+      expect(note.value).toBe("Do not lose this");
+      // The busy submit button cannot hold focus; Escape must still reach the dialog.
+      expect(document.activeElement).toBe(note);
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((await openReview()).value).toBe("Do not lose this");
+    });
+
+    it.each([
+      ["the viewer's own PR", { viewerDidAuthor: true }],
+      ["a backend that does not report authorship", { viewerDidAuthor: undefined }],
+      ["a merged PR", { state: "merged" as const }],
+    ])("does not offer a review on %s", async (_name, patch) => {
+      detail = { ...detail, ...patch };
+      harness(); await screen.findByRole("textbox", { name: "Leave a comment" });
+      expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+    });
+  });
   it("loads from a URL reference without an inbox row, then opens Changes", async () => {
     harness();
     await screen.findByRole("heading", { name: prFixture.title });

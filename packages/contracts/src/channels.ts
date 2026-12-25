@@ -458,6 +458,7 @@ export const CHANNELS = {
     resolveThread: "pullRequests:resolveThread",
     search: "pullRequests:search",
     setWatch: "pullRequests:setWatch",
+    submitReview: "pullRequests:submitReview",
     watchUpdated: "pullRequests:watchUpdated",
   },
   playbooks: {

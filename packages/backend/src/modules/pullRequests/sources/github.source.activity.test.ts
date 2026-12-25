@@ -106,7 +106,7 @@ describe("GitHub PR check details", () => {
     id: "pr", number: 179, title: "Prepare release", url: "https://github.com/acme/widget/pull/179", body: "Description",
     isDraft: false, state: "OPEN", additions: 1, deletions: 0, baseRefName: "main", headRefName: "release",
     createdAt: at, updatedAt: at, author: actor, repository: { name: "widget", owner: { login: "acme" } },
-    mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", viewerCanUpdate: true, reviewDecision: null, mergedAt: null,
+    mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", viewerCanUpdate: true, viewerDidAuthor: true, reviewDecision: null, mergedAt: null,
     comments: { nodes: [] }, reviewThreads: { nodes: [] }, latestReviews: { nodes: [] },
     commits: { totalCount: 84, nodes: [{ commit: { statusCheckRollup: { id: "rollup", state: "PENDING", contexts: {
       nodes: [{ __typename: "CheckRun", id: "check-1", name: "Desktop", status: "IN_PROGRESS", conclusion: null,
@@ -123,6 +123,8 @@ describe("GitHub PR check details", () => {
     const detail = await source().getDetail(ref);
     expect(graphql).toHaveBeenNthCalledWith(2, expect.any(String), { id: "rollup", after: "checks-next" });
     expect(detail.commitCount).toBe(84);
+    expect(graphql.mock.calls[0][0]).toMatch(/\bviewerDidAuthor\b/);
+    expect(detail.viewerDidAuthor).toBe(true);
     expect(detail.checks).toEqual([
       { id: "check-1", name: "Desktop", status: "pending", url: "https://github.com/check/1", startedAt: at, completedAt: null },
       { id: "legacy", name: "External CI", status: "passing", url: "https://ci.example.com/1", startedAt: null, completedAt: null },

@@ -1,5 +1,8 @@
-import type { PrActivityFilter, PrActivityInput, PrActivityPage, PrCommitPage, PrPageInput } from "@mains/contracts/pull-requests";
-import { samePrRevision, type PrRevision } from "@mains/contracts/pull-requests";
+import type {
+  PrActivityFilter, PrActivityInput, PrActivityPage, PrCommitPage, PrPageInput, PrReviewDecision, SubmitPrReviewInput,
+} from "@mains/contracts/pull-requests";
+import { prReviewNeedsBody, samePrRevision, type PrRevision } from "@mains/contracts/pull-requests";
+import { isCommitSha } from "@mains/contracts/review-diff";
 // ─────────────────────────────────────────────────────────────
 // Pull Requests Service
 // Live PR inbox across providers. Throw-style: plain values out,
@@ -31,6 +34,7 @@ const RELATIONSHIPS: PrRelationship[] = [
 ];
 const LIFECYCLES: PrLifecycle[] = ["all", "open", "merged", "closed"];
 const MERGE_METHODS: PrMergeMethod[] = ["merge", "squash", "rebase"];
+const REVIEW_DECISIONS: PrReviewDecision[] = ["comment", "approve", "request_changes"];
 
 export interface PrAvailability {
   provider: string;
@@ -280,6 +284,23 @@ export const pullRequestsService = {
       side: input.side === "left" ? "left" : "right",
       body,
     });
+  },
+
+  async submitReview(input: SubmitPrReviewInput): Promise<void> {
+    const { decision, headOid } = input;
+    if (!REVIEW_DECISIONS.includes(decision)) {
+      throw new Error(`Unknown review decision "${decision}"`);
+    }
+    const body = typeof input.body === "string" ? input.body.trim() : "";
+    if (!body && prReviewNeedsBody(decision)) {
+      throw new Error("Add a note to explain this review");
+    }
+    if (!isCommitSha(headOid)) {
+      throw new Error("The reviewed commit is required");
+    }
+    const ref = validateRef(input);
+    const source = await requireSource(input.provider);
+    await source.submitReview(ref, { decision, body, headOid });
   },
 
   async replyToThread(input: {

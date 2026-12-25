@@ -1,6 +1,6 @@
 import { pullRequestKey, type PrActivityInput, type PrActivityPage, type PrCommitPage, type PrWatch, type SetPrWatchInput } from "@mains/contracts/pull-requests";
 export type { PrRefInput } from "@mains/contracts/pull-requests";
-import type { PrRefInput, PrRevision } from "@mains/contracts/pull-requests";
+import type { PrRefInput, PrRevision, SubmitPrReviewInput } from "@mains/contracts/pull-requests";
 import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
 
@@ -96,6 +96,8 @@ export interface PullRequestDetail extends PullRequestSummary {
   mergeStateStatus: string | null;
   autoMergeEnabled: boolean;
   viewerCanUpdate: boolean;
+  /** Missing from backends that predate review submission. */
+  viewerDidAuthor?: boolean;
   comments: PrComment[];
   reviewThreads: PrReviewThread[];
   latestReviews: { author: string | null; state: string }[];
@@ -237,6 +239,14 @@ export const pullRequestsApi = baseApi.injectEndpoints({
       invalidatesTags: (_result, _error, input) => [pullRequestDetailTag(input)],
     }),
 
+    submitPrReview: builder.mutation<void, SubmitPrReviewInput>({
+      query: (input) => ({
+        handler: CHANNELS.pullRequests.submitReview,
+        args: [input],
+      }),
+      invalidatesTags: (_result, _error, input) => ["PullRequests", pullRequestDetailTag(input)],
+    }),
+
     replyToPrThread: builder.mutation<
       void,
       PrRefInput & { threadId: string; body: string }
@@ -276,6 +286,7 @@ export const {
   useMarkPrReadyMutation,
   useAddPrCommentMutation,
   useAddPrReviewCommentMutation,
+  useSubmitPrReviewMutation,
   useReplyToPrThreadMutation,
   useResolvePrThreadMutation,
 } = pullRequestsApi;

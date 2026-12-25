@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncEx
 import {
   useMergePrMutation, useMarkPrReadyMutation, useAddPrCommentMutation,
   useResolvePrThreadMutation, useReplyToPrThreadMutation, useAddPrReviewCommentMutation,
+  useSubmitPrReviewMutation,
   pullRequestsApi, pullRequestDetailTag,
 } from "@/lib/redux/api/pullRequestsApi";
 import { useAppDispatch } from "@/lib/redux/hooks";
@@ -15,6 +16,7 @@ const messages: Record<PrAction["kind"], [string, string]> = {
   ready: ["Marked as ready for review", "Failed to mark as ready"],
   comment: ["Comment posted", "Failed to post comment"],
   review: ["Comment posted", "Failed to post comment"],
+  submitReview: ["Review submitted", "Failed to submit review"],
   reply: ["", "Failed to post reply"],
   resolve: ["", "Failed to update review thread"],
 };
@@ -27,6 +29,7 @@ export function usePullRequestActions(context: PrActionContext) {
   const [resolve] = useResolvePrThreadMutation();
   const [reply] = useReplyToPrThreadMutation();
   const [review] = useAddPrReviewCommentMutation();
+  const [submitReview] = useSubmitPrReviewMutation();
   const latest = useRef(context);
   useLayoutEffect(() => { latest.current = context; });
   const [transport] = useState(getTransport);
@@ -59,6 +62,7 @@ export function usePullRequestActions(context: PrActionContext) {
           case "resolve": await resolve({ ...prRef, threadId: action.threadId, resolved: action.resolved }).unwrap(); break;
           case "reply": await reply({ ...prRef, threadId: action.threadId, body: action.body.trim() }).unwrap(); break;
           case "review": await review({ ...prRef, path: action.path, line: action.line, side: action.side, body: action.body.trim() }).unwrap(); break;
+          case "submitReview": await submitReview({ ...prRef, decision: action.decision, body: action.body.trim(), headOid: action.headOid }).unwrap(); break;
         }
         if (!ticket.succeed()) return;
         onSuccess?.();

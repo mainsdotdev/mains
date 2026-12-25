@@ -22,6 +22,7 @@ import { PullRequestMateAction, PullRequestMateReviews } from "./pr-mate-review"
 import { Avatar, Markdown } from "./pr-content";
 import { PrActivitySection } from "./pr-activity";
 import { PrChecksCard } from "./pr-checks-card";
+import { PrReviewAction } from "./pr-review-action";
 import { PullRequestActionsContext, usePrDraft, usePullRequestActions } from "../hooks/use-pull-request-actions";
 
 const SHOW_MATE_REVIEW_ACTION = false;
@@ -166,7 +167,7 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true,
                 </span>}
               </span> },
             ]} panelId={panelId} aria-label="Pull request view" className="w-fit" />
-          <div className="ml-auto flex items-center gap-0.5">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-0.5 gap-y-2">
             {active && (watch || (watch === null && canStartWatching)) && (
               <Button variant={watch ? "bare" : "secondary"} onClick={() => void toggleWatch()} isLoading={isChangingWatch}
                 className={watch
@@ -193,6 +194,7 @@ function PullRequestContent({ prRef, initialPr, url: suppliedUrl, active = true,
               <PullRequestMateAction pr={ref} revision={detail.revision} disabled={isError || isFetching}
                 onReviewed={id => { setSelectedReview(previous => ({ id, version: (previous?.version ?? 0) + 1 })); setTab("summary"); }} />
             )}
+            {detail && <PrReviewAction detail={detail} active={active} disabled={isError || !active} />}
             {current?.state === "open" && (isDraft ? (
               <Button variant="secondary" disabled={!actions.can({ kind: "ready" })} isLoading={isMarkingReady}
                 onClick={handleMarkReady} className="ml-2">
