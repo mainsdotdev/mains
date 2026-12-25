@@ -48,6 +48,14 @@ describe("review diffs and comments", () => {
     expect(reviewCommentMatches(comment(), "ws", file)).toBe(false);
   });
 
+  it("tells the agent when a comment's lines belong to the full branch diff", () => {
+    const text = (item: ReviewComment) => buildRunContextPayload([{ kind: "review", ...item }], undefined).initialContext![0].content;
+    expect(text(comment())).toContain("(old version, line 11):");
+    expect(text(comment({ baseBranch: "main" }))).toContain("(old version, line 11, in the full branch diff against main):");
+    expect(readReviewComments([comment({ baseBranch: "main" })])).toEqual([comment({ baseBranch: "main" })]);
+    expect(readReviewComments([{ ...comment(), baseBranch: 4 }])).toEqual([comment()]);
+  });
+
   it("anchors comments after an insertion shifts the next hunk on the new side", () => {
     const shifted = patch.replace("+10,3", "+10,4").replace("+newValue", "+newValue\n+extra") +
       "@@ -20 +21 @@\n-oldTail\n+newTail\n";
@@ -88,6 +96,24 @@ describe("review diffs and comments", () => {
     expect(first.reviewUnavailable).not.toBe(true);
     expect(unrelated.patchId).toBe(first.patchId);
     expect(changed.patchId).not.toBe(first.patchId);
+  });
+
+  it("keeps identities when a commit replaces Mains' untracked patch with git's own", () => {
+    const tracked = patch.split("src/a.ts").join("src/m.ts");
+    const header = "diff --git a/z.txt b/z.txt\nnew file mode 100644\n";
+    // An untracked section follows the tracked ones after an extra newline and ends without one.
+    const before = reviewFiles(`${tracked}\n${header}--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1,1 @@\n+draft`, []);
+    const after = reviewFiles(`${tracked}${header}index 0000000..a92e05a\n--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1 @@\n+draft\n`, []);
+    const edited = reviewFiles(`${tracked}${header}index 0000000..b11e05a\n--- /dev/null\n+++ b/z.txt\n@@ -0,0 +1 @@\n+final\n`, []);
+    expect(before.map((file) => file.path)).toEqual(["src/m.ts", "z.txt"]);
+    expect(after.map((file) => file.patchId)).toEqual(before.map((file) => file.patchId));
+    expect(edited[0].patchId).toBe(before[0].patchId);
+    expect(edited[1].patchId).not.toBe(before[1].patchId);
+  });
+
+  it("tells apart new binary files, whose index line is their only version", () => {
+    const binary = (blob: string) => `diff --git a/new.png b/new.png\nnew file mode 100644\nindex 0000000..${blob}\nBinary files /dev/null and b/new.png differ\n`;
+    expect(reviewFiles(binary("1111111"), [])[0].patchId).not.toBe(reviewFiles(binary("2222222"), [])[0].patchId);
   });
 
   it("uses the malformed file's patch for fallback identity without invalidating it for unrelated edits", () => {

@@ -260,6 +260,7 @@ export const CHANNELS = {
   // operations. See CONTEXT.md "git module".
   gitFlow: {
     getStatus: "gitFlow:getStatus",
+    getBranchDiff: "gitFlow:getBranchDiff",
     commit: "gitFlow:commit",
     push: "gitFlow:push",
     pull: "gitFlow:pull",

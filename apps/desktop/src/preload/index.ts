@@ -40,6 +40,7 @@ import type { ServiceResponse } from "@mains/contracts/service-response";
 import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
 import type { CreatePrPayload, CreatePrResult, PrAttachmentChunk } from "@mains/contracts/pr-attachments";
+import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
 import type { BrowserAnnotationTheme } from "../shared/browser-annotation";
 import type { BrowserOverlayFrame } from "../shared/browser-overlay-frame";
 import type { HtmlAppAppearance, HtmlAppIconTarget, InstalledHtmlApp } from "../shared/html-apps";
@@ -1058,6 +1059,9 @@ const api = {
     /** Live branch + ahead/behind + pending +/- stats for the commit panel */
     getStatus: (workspaceId: string) =>
       ipcRenderer.invoke(CHANNELS.gitFlow.getStatus, workspaceId),
+    /** Whole branch against its PR base, uncommitted work included; read live from git */
+    getBranchDiff: (workspaceId: string): Promise<ServiceResponse<ReviewBranchDiff>> =>
+      ipcRenderer.invoke(CHANNELS.gitFlow.getBranchDiff, workspaceId),
     /** Stage (+ optionally generate message) + commit, optionally pushing */
     commit: (payload: {
       workspaceId: string;

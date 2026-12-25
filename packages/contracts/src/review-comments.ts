@@ -10,6 +10,8 @@ export interface ReviewComment {
   lineText: string;
   patchId: string;
   comment: string;
+  /** Set for a comment on the whole-branch diff: the branch it was compared with. */
+  baseBranch?: string;
 }
 
 /** Prompt metadata is also read from older and external provider events. */
@@ -36,6 +38,7 @@ export function readReviewComments(value: unknown): ReviewComment[] {
       lineText: record.lineText as string,
       patchId: record.patchId as string,
       comment: record.comment as string,
+      ...(typeof record.baseBranch === "string" && record.baseBranch ? { baseBranch: record.baseBranch } : {}),
     }];
   });
 }

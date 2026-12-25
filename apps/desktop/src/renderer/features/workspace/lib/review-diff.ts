@@ -20,12 +20,26 @@ function fingerprint(value: string): string {
   return (hash >>> 0).toString(36);
 }
 
+/**
+ * The part of a patch that identifies its change. Mains writes the patch of an
+ * untracked file and git writes it once the file is committed; the two differ in
+ * the index line, the one-line hunk header and the final newline. In the Branch
+ * view the change itself is the same before and after that commit, so its marks
+ * and comments must hold. Binary patches keep the index line, their only version.
+ */
+function patchIdentity(patch: string): string {
+  const text = patch.replace(/\n*$/, "\n");
+  return /^--- \/dev\/null\n\+\+\+ .*\n@@ /m.test(text)
+    ? text.replace(/^index .*\n/m, "").replace(/^@@ -0,0 \+1,1 @@/m, "@@ -0,0 +1 @@")
+    : text;
+}
+
 /** One broken/binary patch must not prevent the remaining files from rendering. */
 export function reviewFiles(diffText: string, paths: readonly string[]): ReviewFile[] {
   const files: ReviewFile[] = [];
   const parsedPaths = new Set<string>();
   for (const patch of diffText.split(/(?=^diff --git )/m).filter((part) => part.trim())) {
-    const patchId = fingerprint(patch);
+    const patchId = fingerprint(patchIdentity(patch));
     try {
       const parsed = parsePatchFiles(patch, {
         cacheKeyPrefix: `review:${patchId}:${patch.length}`,

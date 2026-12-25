@@ -28,8 +28,10 @@ import { projectsService } from "../projects";
 import { appSettingsService } from "../appSettings";
 import { prAttachmentStorage } from "./pr-attachment-storage";
 import { budgetDiff } from "./diff-budget";
+import { budgetReviewDiff } from "./review-diff-budget";
 import { assertGitOperationsOpen, runGitOperation } from "../../runtime/git-operation-lifecycle";
 import type { GitHubCliStatus } from "@mains/contracts/github-cli";
+import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
 import { PR_ATTACHMENT_LIMIT, mapPrAttachmentUrls, type CreatePrPayload, type CreatePrResult, type PrAttachmentChunk } from "@mains/contracts/pr-attachments";
 // `createWorkAdapter` is imported lazily inside the generation methods to break
 // the gitFlow ↔ providers/adapters (mains-tools) require cycle.
@@ -217,6 +219,11 @@ async function resolvePrBranches(workspace: GitWorkspace, currentBranch?: string
       ? workspace.baseBranch
       : defaultBranch,
   };
+}
+
+/** Where a base branch is read from: the remote copy a PR targets, then the local one. */
+function baseRefCandidates(baseBranch: string): string[] {
+  return [`origin/${baseBranch}`, baseBranch];
 }
 
 export const gitFlowService = {
@@ -546,7 +553,7 @@ export const gitFlowService = {
     let diff = "";
     let baseRef: string | null = null;
     if (baseBranch) {
-      for (const ref of [`origin/${baseBranch}`, baseBranch]) {
+      for (const ref of baseRefCandidates(baseBranch)) {
         const r = await gitService
           .getBranchDiff(rootPath, ref)
           .catch(() => null);
@@ -636,6 +643,38 @@ export const gitFlowService = {
   // ───────────────────────────────────────────────────────────
   // UI-facing deterministic operations
   // ───────────────────────────────────────────────────────────
+
+  /**
+   * Everything the checked-out branch changed since it left its PR base, for
+   * Review's Branch view: commits plus uncommitted and untracked work.
+   *
+   * Read live and never stored. `workspace_diffs` holds the uncommitted diff the
+   * sidebar and session panel count from, so a branch diff must not land there.
+   */
+  async getBranchDiff(workspaceId: string): Promise<ReviewBranchDiff> {
+    const workspace = await this.resolveRoot(workspaceId);
+    const { rootPath } = workspace;
+    const { baseBranch } = await resolvePrBranches(workspace);
+    if (!baseBranch) {
+      throw new Error("Mains could not tell which branch to compare with. Set the project's default branch in Settings.");
+    }
+    let mergeBase: string | null = null;
+    for (const ref of baseRefCandidates(baseBranch)) {
+      mergeBase = await gitService.getMergeBase(rootPath, ref).catch(() => null);
+      if (mergeBase) break;
+    }
+    if (!mergeBase) {
+      throw new Error(`Could not compare this branch with "${baseBranch}". Fetch that branch, then refresh.`);
+    }
+    const snapshot = await gitService.captureDiffSnapshot(rootPath, mergeBase);
+    return {
+      baseBranch,
+      files: snapshot.files,
+      additions: Number(snapshot.shortstat.match(/(\d+) insertion/)?.[1] ?? 0),
+      deletions: Number(snapshot.shortstat.match(/(\d+) deletion/)?.[1] ?? 0),
+      ...budgetReviewDiff(snapshot.diffText),
+    };
+  },
 
   /** Live status for the commit panel header + button enablement. */
   async getStatus(workspaceId: string): Promise<GitFlowStatus> {

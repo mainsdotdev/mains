@@ -32,6 +32,7 @@ vi.mock("../git", () => ({
     getDiff: vi.fn(),
     getCommitPreviewDiff: vi.fn(),
     getBranchDiff: vi.fn(),
+    getMergeBase: vi.fn(),
     getBranchLog: vi.fn(),
     pullFastForward: vi.fn(),
     getLog: vi.fn(),
@@ -81,7 +82,7 @@ vi.mock("../runs/run-session-registry", () => ({
 import { gitFlowService } from "./gitFlow.service";
 import { gitService } from "../git";
 import { projectsService } from "../projects";
-import { workspaceService } from "../workspace";
+import { recordWorkspaceDiff, workspaceService } from "../workspace";
 
 describe("gitFlowService — live branch invariants", () => {
   const gitMock = vi.mocked(gitService);
@@ -252,6 +253,41 @@ describe("gitFlowService — live branch invariants", () => {
         workspaceId: "ws-1", title: "Playbook", base: "feat/playbook",
       })).rejects.toThrow('Cannot create a pull request from "feat/playbook" to itself');
       expect(gitMock.push).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getBranchDiff", () => {
+    const snapshot = {
+      baseRef: "fork", files: ["a.ts"], untrackedFiles: [], diffText: "diff --git a/a.ts b/a.ts\n+x\n",
+      shortstat: "1 file changed, 12 insertions(+), 3 deletions(-)",
+    };
+
+    it("compares the working tree with the remote base's fork point and stores nothing", async () => {
+      gitMock.getMergeBase.mockResolvedValue("fork");
+      gitMock.captureDiffSnapshot.mockResolvedValue(snapshot);
+      await expect(gitFlowService.getBranchDiff("ws-1")).resolves.toEqual({
+        baseBranch: "main", files: ["a.ts"], diffText: snapshot.diffText, additions: 12, deletions: 3, omittedFiles: 0,
+      });
+      expect(gitMock.getMergeBase.mock.calls).toEqual([["/repo", "origin/main"]]);
+      expect(gitMock.captureDiffSnapshot).toHaveBeenCalledWith("/repo", "fork");
+      expect(workspaceMock.resyncDiff).not.toHaveBeenCalled();
+      expect(recordWorkspaceDiff).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the local base when the remote copy is missing", async () => {
+      gitMock.getMergeBase.mockRejectedValueOnce(new Error("unknown revision")).mockResolvedValueOnce("local-fork");
+      gitMock.captureDiffSnapshot.mockResolvedValue(snapshot);
+      await expect(gitFlowService.getBranchDiff("ws-1")).resolves.toMatchObject({ baseBranch: "main" });
+      expect(gitMock.captureDiffSnapshot).toHaveBeenCalledWith("/repo", "local-fork");
+    });
+
+    it("says which branch could not be compared, and when none is known", async () => {
+      gitMock.getMergeBase.mockRejectedValue(new Error("unknown revision"));
+      await expect(gitFlowService.getBranchDiff("ws-1")).rejects.toThrow('Could not compare this branch with "main"');
+      const workspace = await workspaceMock.get("ws-1");
+      workspaceMock.get.mockResolvedValue({ ...workspace!, baseBranch: null });
+      getProject.mockResolvedValue({ defaultBranch: null });
+      await expect(gitFlowService.getBranchDiff("ws-1")).rejects.toThrow("which branch to compare with");
     });
   });
 

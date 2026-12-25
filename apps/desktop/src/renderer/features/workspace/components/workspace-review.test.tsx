@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { configureStore } from "@reduxjs/toolkit";
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import workspaceReducer, { setReviewFileReviewed } from "@/lib/redux/slices/workspaceSlice";
+import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
+import workspaceReducer, { addContextItem, setReviewFileReviewed } from "@/lib/redux/slices/workspaceSlice";
 import backendsReducer from "@/lib/redux/slices/backendsSlice";
 import appSettingsReducer from "@/lib/redux/slices/appSettingsSlice";
 import { workspaceReviewKey } from "../../../../shared/ui-state-keys";
@@ -15,11 +16,17 @@ const query = vi.hoisted(() => ({
   currentData: undefined as { diffText: string; files: string[] } | null | undefined,
   isFetching: false,
 }));
+const branchQuery = vi.hoisted(() => ({
+  currentData: undefined as ReviewBranchDiff | undefined,
+  isFetching: false, isError: false, error: undefined as unknown,
+}));
+const useBranchDiff = vi.hoisted(() => vi.fn());
 const resyncWorkspaceDiff = vi.hoisted(() => vi.fn(() => ({ unwrap: () => Promise.resolve(null) })));
 const virtualizer = vi.hoisted(() => ({ markDOMDirty: vi.fn(), scrollTo: vi.fn(), getOffsetInScrollContainer: () => 0 }));
 vi.mock("@/lib/redux/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/redux/api")>(),
   useGetLatestWorkspaceDiffQuery: () => query,
+  useGetBranchDiffQuery: (...args: unknown[]) => { useBranchDiff(...args); return branchQuery; },
   useResyncWorkspaceDiffMutation: () => [resyncWorkspaceDiff, { isLoading: false }],
 }));
 vi.mock("@pierre/diffs/react", () => ({
@@ -44,7 +51,20 @@ const setup = () => {
   const view = (overrides: Partial<typeof props> = {}) => <Provider store={store}><WorkspaceReview {...props} {...overrides} /></Provider>;
   return { store, view };
 };
-beforeEach(() => { query.currentData = snapshot(); query.isFetching = false; resyncWorkspaceDiff.mockClear(); });
+const branchDiff = (overrides: Partial<ReviewBranchDiff> = {}): ReviewBranchDiff => ({
+  baseBranch: "main", diffText: patch("a.ts", "branch") + patch("committed.ts"), files: ["a.ts", "committed.ts"],
+  additions: 1204, deletions: 310, omittedFiles: 0, ...overrides,
+});
+const showSource = (name: "Uncommitted" | "Branch") => {
+  fireEvent.click(screen.getByRole("button", { name: "Changes to review" }));
+  fireEvent.click(screen.getByRole("option", { name }));
+};
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  query.currentData = snapshot(); query.isFetching = false;
+  Object.assign(branchQuery, { currentData: branchDiff(), isFetching: false, isError: false, error: undefined });
+  resyncWorkspaceDiff.mockClear(); useBranchDiff.mockClear();
+});
 afterEach(cleanup);
 
 describe("workspace reviewed files", () => {
@@ -79,7 +99,7 @@ describe("workspace reviewed files", () => {
     expect(checkbox.checked).toBe(true);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("diff-a.ts")).toBeNull();
-    expect(screen.getByText("Uncommitted changes · 2 files · 1 reviewed")).toBeTruthy();
+    expect(screen.getByText("2 files · 1 reviewed")).toBeTruthy();
     fireEvent.click(toggle);
     expect(screen.getByTestId("diff-a.ts")).toBeTruthy();
     expect(checkbox.checked).toBe(true);
@@ -89,7 +109,7 @@ describe("workspace reviewed files", () => {
     expect(screen.getByRole("button", { name: "Toggle changes in a.ts" }).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Toggle changes in a.ts" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Reviewed a.ts" }));
-    expect(screen.getByText("Uncommitted changes · 2 files · 0 reviewed")).toBeTruthy();
+    expect(screen.getByText("2 files · 0 reviewed")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Toggle changes in a.ts" }).getAttribute("aria-expanded")).toBe("true");
     expect(store.getState().workspace.reviewFileStatesByWorkspace).toEqual({});
   });
@@ -154,5 +174,71 @@ describe("workspace reviewed files", () => {
     render(view());
     expect((screen.getByRole("checkbox", { name: "Review unavailable for missing.bin" }) as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText("Review unavailable")).toBeTruthy();
+  });
+});
+
+describe("review branch source", () => {
+  it("opens on uncommitted changes and reads the branch only when it is picked", () => {
+    const { view } = setup();
+    render(view());
+    expect(useBranchDiff.mock.calls.every(([, options]) => options.skip)).toBe(true);
+    showSource("Branch");
+    expect(useBranchDiff).toHaveBeenLastCalledWith("ws", expect.objectContaining({ skip: false }));
+    expect(screen.getByText("vs main · 2 files · 0 reviewed")).toBeTruthy();
+    expect(screen.getByText("+1,204")).toBeTruthy();
+    expect(screen.getByText("-310")).toBeTruthy();
+    expect(screen.getByTestId("diff-committed.ts")).toBeTruthy();
+    expect(screen.queryByTestId("diff-b.ts")).toBeNull();
+    // The stored uncommitted diff behind the session panel is not recomputed.
+    expect(resyncWorkspaceDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps each source's reviewed marks when switching back and forth", () => {
+    const { store, view } = setup();
+    render(view());
+    fireEvent.click(screen.getByRole("checkbox", { name: "Reviewed b.ts" }));
+    showSource("Branch");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Reviewed committed.ts" }));
+    showSource("Uncommitted");
+    expect((screen.getByRole("checkbox", { name: "Reviewed b.ts" }) as HTMLInputElement).checked).toBe(true);
+    showSource("Branch");
+    expect((screen.getByRole("checkbox", { name: "Reviewed committed.ts" }) as HTMLInputElement).checked).toBe(true);
+    const saved = store.getState().workspace.reviewFileStatesByWorkspace;
+    expect(Object.keys(saved[workspaceReviewKey(null, "ws")])).toEqual(["b.ts"]);
+    expect(Object.keys(saved[workspaceReviewKey(null, "ws", "branch")])).toEqual(["committed.ts"]);
+  });
+
+  it("does not call a comment outdated because it belongs to the other source", () => {
+    const { store, view } = setup();
+    const file = reviewFiles(branchDiff().diffText, []).find((entry) => entry.path === "committed.ts")!;
+    act(() => { store.dispatch(addContextItem({ kind: "review", id: "c1", workspaceId: "ws", filePath: "committed.ts",
+      absolutePath: "/repo/committed.ts", side: "additions", lineNumber: 1, lineText: "new", patchId: file.patchId,
+      comment: "Why?", baseBranch: "main" })); });
+    render(view());
+    expect(screen.queryByText(/refers to an earlier diff/)).toBeNull();
+    showSource("Branch");
+    expect(screen.queryByText(/refers to an earlier diff/)).toBeNull();
+    act(() => { branchQuery.currentData = branchDiff({ diffText: patch("a.ts"), files: ["a.ts"] }); });
+    showSource("Uncommitted");
+    showSource("Branch");
+    expect(screen.getByText(/1 comment refers to an earlier diff/)).toBeTruthy();
+  });
+
+  it("explains a failed comparison instead of reporting no changes", () => {
+    Object.assign(branchQuery, { currentData: undefined, isError: true, error: 'Could not compare this branch with "main".' });
+    const { view } = setup();
+    render(view());
+    showSource("Branch");
+    expect(screen.getByRole("alert").textContent).toBe('Could not compare this branch with "main".');
+    expect(screen.queryByText("No changes detected.")).toBeNull();
+  });
+
+  it("lists files left out of a very large diff", () => {
+    branchQuery.currentData = branchDiff({ files: ["a.ts", "committed.ts", "huge.lock"], omittedFiles: 1 });
+    const { view } = setup();
+    render(view());
+    showSource("Branch");
+    expect(screen.getByText(/The largest file is listed without changes/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Review unavailable for huge.lock" })).toBeTruthy();
   });
 });

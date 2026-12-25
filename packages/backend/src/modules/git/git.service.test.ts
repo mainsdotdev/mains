@@ -796,6 +796,42 @@ describe("getBranchDiff", () => {
   });
 });
 
+describe("getMergeBase", () => {
+  it("anchors a snapshot at the branch point, so it holds commits and uncommitted work", async () => {
+    const repo = makeRepo();
+    const branchPoint = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "-b", "feat");
+    write(repo, "committed.txt", "committed\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "feat: committed");
+    git(repo, "checkout", "main");
+    write(repo, "base-only.txt", "main change\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "main: moves on");
+    git(repo, "checkout", "feat");
+    write(repo, "README.md", "# edited\n");
+    write(repo, "özet.txt", "untracked\n");
+
+    const mergeBase = await gitService.getMergeBase(repo, "main");
+    const snapshot = await gitService.captureDiffSnapshot(repo, mergeBase);
+
+    expect(mergeBase).toBe(branchPoint);
+    expect([...snapshot.files].sort()).toEqual(["README.md", "committed.txt", "özet.txt"].sort());
+    expect(snapshot.diffText).toContain("+committed");
+    expect(snapshot.diffText).toContain("+untracked");
+    expect(snapshot.diffText).not.toContain("base-only.txt");
+  });
+
+  it("throws for a missing ref, an option-like ref and unrelated histories", async () => {
+    const repo = makeRepo();
+    await expect(gitService.getMergeBase(repo, "origin/main")).rejects.toThrow();
+    await expect(gitService.getMergeBase(repo, "--all")).rejects.toThrow("Invalid ref");
+    git(repo, "checkout", "--orphan", "island");
+    git(repo, "commit", "-m", "unrelated root");
+    await expect(gitService.getMergeBase(repo, "main")).rejects.toThrow("share no history");
+  });
+});
+
 describe("getBranchLog", () => {
   it("lists only commits unique to the branch", async () => {
     const repo = makeRepo();

@@ -6,6 +6,7 @@ import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
 import type { GitHubCliStatus } from "@mains/contracts/github-cli";
 import type { CreatePrPayload, CreatePrResult } from "@mains/contracts/pr-attachments";
+import type { ReviewBranchDiff } from "@mains/contracts/review-diff";
 
 export interface GitFlowStatus {
   branch: string;
@@ -106,6 +107,21 @@ export const gitFlowApi = baseApi.injectEndpoints({
       // off the WorkspaceDiffs tag stops the on-open resync (which refreshes
       // the sidebar) from triggering a redundant refetch here. The component
       // refetches this explicitly after commit/push instead.
+    }),
+
+    // Review's Branch view. Computed from git on every read and never stored, so
+    // the uncommitted counts in the sidebar and session panel stay as they are.
+    // The shared tag refreshes it whenever the working tree or HEAD moves.
+    getBranchDiff: builder.query<ReviewBranchDiff, string>({
+      query: (workspaceId) => ({
+        handler: CHANNELS.gitFlow.getBranchDiff,
+        args: [workspaceId],
+      }),
+      // Diff text can be huge; drop it quickly when no subscribers remain.
+      keepUnusedDataFor: 15,
+      providesTags: (_result, _error, workspaceId) => [
+        { type: "WorkspaceDiffs", id: workspaceId },
+      ],
     }),
 
     commitGitFlow: builder.mutation<CommitResult, CommitGitFlowPayload>({
@@ -214,6 +230,7 @@ export const gitFlowApi = baseApi.injectEndpoints({
 
 export const {
   useGetGitFlowStatusQuery,
+  useGetBranchDiffQuery,
   useCommitGitFlowMutation,
   usePushGitFlowMutation,
   usePullGitFlowMutation,

@@ -297,6 +297,19 @@ export const gitService = {
   },
 
   /**
+   * The commit where the current branch left `baseRef`. Feeding it to
+   * `captureDiffSnapshot` gives the whole branch, uncommitted work included.
+   * Throws when the ref is missing or the two share no history.
+   */
+  async getMergeBase(rootPath: string, baseRef: string): Promise<string> {
+    if (baseRef.startsWith("-")) throw new Error(`Invalid ref: ${baseRef}`);
+    // Unrelated histories exit non-zero without a message, which reads as "".
+    const sha = (await getGit(rootPath).raw(["merge-base", baseRef, "HEAD"])).trim();
+    if (!sha) throw new Error(`"${baseRef}" and the current branch share no history`);
+    return sha;
+  },
+
+  /**
    * Commit subject lines unique to the current branch (`git log base..HEAD`),
    * i.e. excluding the base branch's own history. Used to summarize a PR;
    * all subjects are returned unless the caller explicitly supplies a limit.

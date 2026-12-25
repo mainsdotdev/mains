@@ -12,6 +12,7 @@ import {
 import { isRunTab } from "@/features/workspace/lib/repo-utils";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { snapshotRunSettingConfig, type ConversationSettings } from "@mains/contracts/run-settings";
+import type { ReviewSource } from "@mains/contracts/review-diff";
 import { transferRightPaneContext } from "../pane-actions";
 import {
   isWorkspaceDraftOwnerKey,
@@ -380,6 +381,7 @@ const workspaceSlice = createSlice({
     forgetWorkspaceUiState: (state, action: PayloadAction<{ backendId: string; workspaceId: string }>) => {
       const { backendId, workspaceId } = action.payload;
       delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId)];
+      delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId, "branch")];
       if (state.lastWorkspaceByBackend[backendId] === workspaceId) delete state.lastWorkspaceByBackend[backendId];
       for (const key of Object.keys(state.workspaceViews)) {
         if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.workspaceViews[key];
@@ -563,28 +565,28 @@ const workspaceSlice = createSlice({
       state.reviewRunId = action.payload;
     },
     setReviewFileReviewed: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; path: string; patchId: string; reviewed: boolean;
+      backendId: string | null; workspaceId: string; source?: ReviewSource; path: string; patchId: string; reviewed: boolean;
     }>) => {
-      const { backendId, workspaceId, path, patchId, reviewed } = action.payload;
-      const key = workspaceReviewKey(backendId, workspaceId);
+      const { backendId, workspaceId, source, path, patchId, reviewed } = action.payload;
+      const key = workspaceReviewKey(backendId, workspaceId, source);
       if (!reviewed && state.reviewFileStatesByWorkspace[key]?.[path]?.patchId !== patchId) return;
       // Collapse on the explicit check action, so manually reopening stays open.
       saveReviewFileState(state, key, path, { patchId, reviewed, collapsed: reviewed });
     },
     setReviewFileCollapsed: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; path: string; patchId: string; collapsed: boolean;
+      backendId: string | null; workspaceId: string; source?: ReviewSource; path: string; patchId: string; collapsed: boolean;
     }>) => {
-      const { backendId, workspaceId, path, patchId, collapsed } = action.payload;
-      const key = workspaceReviewKey(backendId, workspaceId);
+      const { backendId, workspaceId, source, path, patchId, collapsed } = action.payload;
+      const key = workspaceReviewKey(backendId, workspaceId, source);
       const previous = state.reviewFileStatesByWorkspace[key]?.[path];
       saveReviewFileState(state, key, path, { patchId, collapsed,
         reviewed: previous?.patchId === patchId && previous.reviewed });
     },
     reconcileReviewFileStates: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; files: readonly { path: string; patchId: string; reviewUnavailable?: boolean }[];
+      backendId: string | null; workspaceId: string; source?: ReviewSource; files: readonly { path: string; patchId: string; reviewUnavailable?: boolean }[];
     }>) => {
-      const { backendId, workspaceId, files } = action.payload;
-      const key = workspaceReviewKey(backendId, workspaceId);
+      const { backendId, workspaceId, source, files } = action.payload;
+      const key = workspaceReviewKey(backendId, workspaceId, source);
       const saved = state.reviewFileStatesByWorkspace[key];
       if (!saved) return;
       const current = new Map(files.map((file) => [file.path, file]));
