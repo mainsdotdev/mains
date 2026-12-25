@@ -120,6 +120,8 @@ import {
   validateConversationSettings,
 } from "./conversation-settings";
 import { resolveAtlasPageContext } from "./run-atlas-page";
+import { CHAT_MENTION_SOURCE, type MentionableChatsQuery } from "@mains/contracts/chat-mentions";
+import { listMentionableChats, prepareChatMentions, readMentionedChat, type ReadChatInput } from "./run-chat-mentions";
 import { emit } from "../../ipc-kit";
 import { runSessionRegistry } from "./run-session-registry";
 import { runQueueProjections } from "./run-queue-projection";
@@ -512,6 +514,12 @@ function generateRunId(): string {
 
 function hashContent(content: string): string {
   return createHash("sha256").update(content).digest("hex").substring(0, 16);
+}
+
+async function saveRunContext(runId: string, items: StartRunContextItem[] | undefined): Promise<void> {
+  for (const { kind, ref, content, metadata } of items ?? []) {
+    await runsRepo.insertContext({ runId, kind, ref, content, contentHash: content ? hashContent(content) : undefined, metadata });
+  }
 }
 
 /**
@@ -1646,6 +1654,15 @@ export const runsService = {
     return runsRepo.findRecentRunsByExperience(options, hiddenProviderId);
   },
 
+  listMentionableChats(input: MentionableChatsQuery, hiddenProviderId?: string) {
+    return listMentionableChats(input, hiddenProviderId);
+  },
+
+  /** For the ReadChat tool, called by the agent of `callerRunId`. */
+  readMentionedChat(callerRunId: string, input: ReadChatInput) {
+    return readMentionedChat(callerRunId, input);
+  },
+
   pendingApprovals(runId?: string, hiddenProviderId?: string) {
     const pending = listPendingApprovals(runId);
     if (!hiddenProviderId || !pending.length) return pending;
@@ -2626,7 +2643,7 @@ export const runsService = {
       );
       const toolPolicy = composeToolPolicy(mode, payload.toolPolicySnapshot);
       const mentions = prepareAssistantMentions({ accountId: payload.accountId, mode, assistantId: assistant?.id ?? null, prompt: payload.goal, promptId: payload.clientPromptId,
-        context: { initialContext: payload.initialContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
+        context: { initialContext: prepareChatMentions(payload.initialContext, payload.accountId), contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       payload = { ...payload, clientPromptId: mentions.promptId, initialContext: mentions.items };
       const execution = resolveRunExecution({ runId, mode, workspace });
       if (workspace) {
@@ -2673,18 +2690,7 @@ export const runsService = {
         atlasPage?.instructions ?? null,
       );
 
-      if (payload.initialContext && payload.initialContext.length > 0) {
-        for (const ctx of payload.initialContext) {
-          await runsRepo.insertContext({
-            runId,
-            kind: ctx.kind as "file" | "selection" | "diff" | "note",
-            ref: ctx.ref,
-            content: ctx.content,
-            contentHash: ctx.content ? hashContent(ctx.content) : undefined,
-            metadata: ctx.metadata,
-          });
-        }
-      }
+      await saveRunContext(runId, payload.initialContext);
 
       if (workspace) {
         const fresh = await workspaceService.get(workspace.id);
@@ -2926,7 +2932,7 @@ export const runsService = {
       }
       assertRunRunnable(existing);
       const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
-        context: { initialContext: additionalContext, contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
+        context: { initialContext: prepareChatMentions(additionalContext, accountId), contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
       payload = { ...payload, clientPromptId: mentions.promptId };
       if (existing.workspaceId) assertRecordAvailable(recordKey("workspace", existing.workspaceId));
@@ -3072,18 +3078,7 @@ export const runsService = {
           cwd: execution.workspaceId ? null : execution.cwd,
         });
 
-        if (additionalContext && additionalContext.length > 0) {
-          for (const ctx of additionalContext) {
-            await runsRepo.insertContext({
-              runId,
-              kind: ctx.kind as "file" | "selection" | "diff" | "note",
-              ref: ctx.ref,
-              content: ctx.content,
-              contentHash: ctx.content ? hashContent(ctx.content) : undefined,
-              metadata: ctx.metadata,
-            });
-          }
-        }
+        await saveRunContext(runId, additionalContext);
 
         if (workspace) {
           const fresh = await workspaceService.get(workspace.id);
@@ -3255,6 +3250,7 @@ export const runsService = {
       throw new Error("Invalid message.");
     if (payload.additionalContext?.some(item => item.metadata?.source === "assistant_mention"))
       throw new Error("Send a Mate request in the next turn.");
+    const context = prepareChatMentions(payload.additionalContext, run.accountId);
     const uploads = sanitizeRunAttachments(
       payload.attachments,
       await browserCaptureDir(),
@@ -3270,6 +3266,8 @@ export const runsService = {
       payload.clientUserMessageId,
     );
     if (payload.asyncQuestionReply) await assertAsyncQuestionCanReply(run.id, payload.asyncQuestionReply);
+    // ReadChat checks the saved mention, and the agent can call it as soon as the message arrives.
+    await saveRunContext(run.id, context?.filter((item) => item.metadata?.source === CHAT_MENTION_SOURCE));
     if (runSessionRegistry.get(run.id) !== activeSession || !canSteerRun(run.status, activeSession?.phase)) {
       throw new Error(RUN_INPUT_ERRORS.turnChanged);
     }
@@ -3280,7 +3278,7 @@ export const runsService = {
       clientUserMessageId: payload.clientUserMessageId,
       asyncQuestionReply: payload.asyncQuestionReply,
       attachments,
-      context: payload.additionalContext,
+      context,
       contextIssues: payload.contextIssues,
       contextFiles: payload.contextFiles,
       contextSignals: payload.contextSignals,
@@ -3410,6 +3408,7 @@ export const runsService = {
     if (message === undefined && (payload.attachments?.length || payload.additionalContext?.length)) {
       throw new Error("Send attachments and context with the first message in the new chat.");
     }
+    const additionalContext = prepareChatMentions(payload.additionalContext, accountId);
     const uploads = message === undefined ? [] : sanitizeRunAttachments(payload.attachments, await browserCaptureDir());
     const newRunId = generateRunId();
     // Hold the source still while taking both the provider and display snapshots.
@@ -3575,18 +3574,7 @@ export const runsService = {
         collectionId: sourceRun.collectionId,
         cwd: execution.workspaceId ? null : execution.cwd,
       });
-      if (payload.additionalContext) {
-        for (const item of payload.additionalContext) {
-          await runsRepo.insertContext({
-            runId: newRunId,
-            kind: item.kind,
-            ref: item.ref,
-            content: item.content,
-            contentHash: item.content ? hashContent(item.content) : undefined,
-            metadata: item.metadata,
-          });
-        }
-      }
+      await saveRunContext(newRunId, additionalContext);
 
       if (workspace) {
         const fresh = await workspaceService.get(workspace.id);
@@ -3630,7 +3618,7 @@ export const runsService = {
           ),
           toolPolicy,
           configSnapshot,
-          context: payload.additionalContext as
+          context: additionalContext as
             | WorkRunContextItem[]
             | undefined,
           attachments,

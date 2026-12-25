@@ -12,9 +12,12 @@ import { Button } from "@/components/ui";
 import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
-import { composerSkillDestination } from "../lib/composer-mention";
 import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
 import { atlasPageHref, atlasPageMentionToken, type AtlasPageMention } from "@mains/contracts/atlas";
+import { chatMentionToken, type ChatMention } from "@mains/contracts/chat-mentions";
+import { useOpenChatMention } from "../hooks/use-open-chat-mention";
+import { chatMentionLabel, composerSkillDestination } from "../lib/composer-mention";
+import { ChatMentionIcon } from "./chat-mention-icon";
 
 import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
 import type { AssistantAvatar as Avatar } from "@mains/contracts/assistants";
@@ -241,6 +244,23 @@ function PromptFileChip({ file }: { file: PromptMarkdownFile }) {
   );
 }
 
+const CHAT_CHIP = "inline-flex align-middle items-center gap-1 mb-0.5 h-6 mx-0.5 rounded-lg text-s font-medium leading-none select-none text-accent";
+
+function PromptChatChip({ chat }: { chat: ChatMention }) {
+  const openChat = useOpenChatMention();
+  return (
+    <Button
+      type="button"
+      onClick={() => void openChat(chat.runId)}
+      title={chat.title}
+      className={`${CHAT_CHIP} hover:decoration-dotted hover:underline cursor-pointer focus-visible:ring-2 focus-visible:ring-accent/40`}
+    >
+      <ChatMentionIcon providerId={chat.providerId} />
+      <span>{chatMentionLabel(chat.title)}</span>
+    </Button>
+  );
+}
+
 function PromptCodeChip({ token }: { token: string }) {
   const openFile = useOpenFileInEditor();
   const hashIndex = token.lastIndexOf("#L");
@@ -283,6 +303,9 @@ interface PromptMarkdownProps {
   children?: string;
   skills?: PromptMarkdownSkill[];
   atlasPages?: AtlasPageMention[];
+  chats?: ChatMention[];
+  /** Off for a chat synced from another computer: its mentions point to chats there. */
+  canOpenChats?: boolean;
   files?: PromptMarkdownFile[];
   providerId?: string;
 }
@@ -291,6 +314,8 @@ export function PromptMarkdown({
   children = "",
   skills = [],
   atlasPages,
+  chats,
+  canOpenChats = true,
   files = [],
   providerId,
 }: PromptMarkdownProps) {
@@ -310,13 +335,17 @@ export function PromptMarkdown({
     () => new Map(atlasPages?.map((page) => [atlasPageMentionToken(page.pageId), page])),
     [atlasPages],
   );
+  const chatsByToken = useMemo(
+    () => new Map(chats?.map((chat) => [chatMentionToken(chat.runId), chat])),
+    [chats],
+  );
   const contextPlugin = useMemo(
     () =>
       createPromptContextPlugin(
-        [...skillsByToken.keys(), ...atlasPagesByToken.keys()].sort((a, b) => b.length - a.length),
+        [...skillsByToken.keys(), ...atlasPagesByToken.keys(), ...chatsByToken.keys()].sort((a, b) => b.length - a.length),
         Array.from(filesByPath.keys()).sort((a, b) => b.length - a.length),
       ),
-    [skillsByToken, filesByPath, atlasPagesByToken],
+    [skillsByToken, filesByPath, atlasPagesByToken, chatsByToken],
   );
   const components = useMemo<Components>(
     () => ({
@@ -332,6 +361,13 @@ export function PromptMarkdown({
                 <span>{page.title}</span>
               </span>
             </MarkdownLink>
+          );
+          const chat = chatsByToken.get(context.value);
+          if (chat) return canOpenChats ? <PromptChatChip chat={chat} /> : (
+            <span className={CHAT_CHIP} title={chat.title}>
+              <ChatMentionIcon providerId={chat.providerId} />
+              <span>{chatMentionLabel(chat.title)}</span>
+            </span>
           );
           const skill = skillsByToken.get(context.value);
           if (skill) return <PromptSkillChip skill={skill} onOpen={openSkillMention} />;
@@ -350,7 +386,7 @@ export function PromptMarkdown({
         );
       },
     }),
-    [filesByPath, skillsByToken, atlasPagesByToken, openSkillMention],
+    [filesByPath, skillsByToken, atlasPagesByToken, chatsByToken, canOpenChats, openSkillMention],
   );
 
   return (

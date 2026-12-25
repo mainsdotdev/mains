@@ -7,6 +7,7 @@ import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { setContextItemsForKey, setDraftText } from "@/lib/redux/slices/workspaceSlice";
+import { useOpenChatMention } from "@/features/workspace/hooks/use-open-chat-mention";
 import { setTransientUploadsForOwner } from "@/features/workspace/hooks/use-transient-uploads";
 import type { ContextItem } from "@/features/workspace/lib/composer-context";
 import { deserializeBrowserChatUploads } from "@/features/workspace/lib/upload-bridge";
@@ -28,6 +29,7 @@ export function AssistantBrowserChatHost({ content, files, onSubmit, onSelectRun
   const visible = isExpanded && chatVisible && ownerKey === content.ownerKey;
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const openChat = useOpenChatMention();
   const openTool = useMcpAppPanel()?.openTool;
   useBrowserChatPublisher(visible ? { ...content, route: "/assistants", mode: chatMode } : null, files);
 
@@ -50,6 +52,7 @@ export function AssistantBrowserChatHost({ content, files, onSubmit, onSelectRun
         if (content.welcome?.runId === action.runId) onSelectRun(action.runId);
         break;
       case "openAtlasPage": void navigate(atlasPageHref(action.pageId)); break;
+      case "openChat": void openChat(action.runId); break;
       case "openMcpApp":
         if (action.result.runId === content.selectedRunId) openTool?.(action.result, action.automatic);
         break;
@@ -59,6 +62,6 @@ export function AssistantBrowserChatHost({ content, files, onSubmit, onSelectRun
         break;
     }
   }), [visible, chatMode, setChatMode, content.ownerKey, content.selectedRunId, content.welcome?.runId,
-    dispatch, navigate, onSubmit, onSelectRun, onOpenChats, onOpenDetails, openTool, openHtmlAppPreview]);
+    dispatch, navigate, openChat, onSubmit, onSelectRun, onOpenChats, onOpenDetails, openTool, openHtmlAppPreview]);
   return null;
 }

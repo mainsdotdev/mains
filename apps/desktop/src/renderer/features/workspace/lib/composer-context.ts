@@ -20,6 +20,7 @@ import type { ReviewComment } from "@mains/contracts/review-comments";
 import type { PresentationAnnotation } from "@mains/contracts/presentation-annotations";
 import type { DocumentAnnotation } from "@mains/contracts/document-annotations";
 import type { AtlasPageMention } from "@mains/contracts/atlas";
+import type { ChatMention } from "@mains/contracts/chat-mentions";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { AppshotCapture } from "../../../../shared/appshots";
 import type { BrowserSelectionElement } from "../../../../shared/browser-annotation";
@@ -98,11 +99,13 @@ export interface ContextMcpAppItem {
 
 export type ContextAssistantItem = { kind: "assistant"; id: string; assistantId: string; name: string; token: string };
 export type ContextAtlasPageItem = { kind: "atlas-page" } & AtlasPageMention;
+export type ContextChatItem = { kind: "chat" } & ChatMention;
 
 export type ContextItem =
   | ContextFileItem
   | ContextAssistantItem
   | ContextAtlasPageItem
+  | ContextChatItem
   | ContextIssueItem
   | ContextSkillItem
   | ContextBrowserItem
@@ -131,6 +134,8 @@ export function contextItemKey(item: ContextItem): string {
       return item.name;
     case "atlas-page":
       return item.pageId;
+    case "chat":
+      return item.runId;
     case "browser":
     case "appshot":
     case "code":
@@ -178,6 +183,7 @@ export function withoutSubmittedContext(current: readonly ContextItem[], submitt
 export interface GroupedContext {
   readonly assistants: readonly ContextAssistantItem[];
   readonly atlasPages: readonly ContextAtlasPageItem[];
+  readonly chats: readonly ContextChatItem[];
   readonly files: readonly ContextFileItem[];
   readonly issues: readonly ContextIssueItem[];
   readonly skills: readonly ContextSkillItem[];
@@ -201,6 +207,7 @@ type MutableGroupedContext = {
 const EMPTY_GROUPED: GroupedContext = Object.freeze({
   assistants: [],
   atlasPages: [],
+  chats: [],
   files: [],
   issues: [],
   skills: [],
@@ -223,6 +230,7 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
   const grouped: MutableGroupedContext = {
     assistants: [],
     atlasPages: [],
+    chats: [],
     files: [],
     issues: [],
     skills: [],
@@ -240,6 +248,9 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
         break;
       case "atlas-page":
         grouped.atlasPages.push(item);
+        break;
+      case "chat":
+        grouped.chats.push(item);
         break;
       case "file":
         grouped.files.push(item);

@@ -133,6 +133,13 @@ describe("buildSessionResources", () => {
           ref: "Trip Planner",
           metadata: { source: "assistant_mention", assistantId: "mate-2" },
         }),
+        context({
+          id: 4,
+          kind: "note",
+          ref: "Fix login",
+          content: "@chat-login refers to another chat",
+          metadata: { source: "chat_mention", runId: "login", title: "Fix login", providerId: "codex" },
+        }),
       ],
       artifacts: [],
       toolCalls: [],

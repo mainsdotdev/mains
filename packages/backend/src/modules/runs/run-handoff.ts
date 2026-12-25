@@ -18,6 +18,7 @@ import { assertRunCanContinue, claimRunResponse, isRunResponseStarting, realtime
 import { runSessionRegistry } from "./run-session-registry";
 import { formatRunLabel, type RunResponse, type StartRunPayload, type StartRunResponse } from "./runs.dto";
 import { runsRepo } from "./runs.repo";
+import { excerpt, messageExcerpt } from "./text-excerpt";
 
 const SOURCE_ID = /^[\w-]{1,150}$/;
 const REQUEST_ID = /^[\w-]{16,80}$/;
@@ -34,12 +35,6 @@ const pendingHandoffs = new Map<string, { requestHash: string; result: Promise<S
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-function excerpt(value: string, limit: number): string {
-  const text = value.trim();
-  if (text.length <= limit) return text;
-  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
 function assertSourceSettled(run: RunResponse) {
@@ -128,13 +123,6 @@ async function readLineage(run: RunResponse) {
       source.mode === "developer" && !source.isReplica ? source : null;
   }
   return lineage;
-}
-
-function messageExcerpt(start: string, end: string, limit: number) {
-  if (!end && start.trim().length <= limit) return start.trim();
-  const head = excerpt(start, Math.floor(limit * 0.7));
-  const tail = (end || start).trimEnd().slice(-(limit - head.length - 2)).replace(/^[\uDC00-\uDFFF]/, "");
-  return `${head}\n\n${tail.trimStart()}`;
 }
 
 function makeContext(

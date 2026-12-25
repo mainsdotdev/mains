@@ -99,6 +99,8 @@ function validAction(value: unknown): value is BrowserChatAction {
     }
     case "openAtlasPage": return typeof action.ownerKey === "string" &&
       typeof action.pageId === "string" && /^[\w-]{1,100}$/.test(action.pageId);
+    case "openChat": return typeof action.ownerKey === "string" &&
+      typeof action.runId === "string" && /^[\w-]{1,150}$/.test(action.runId);
     case "openHtmlApp": {
       const app = action.app as Record<string, unknown> | null;
       return typeof action.ownerKey === "string" && !!app &&

@@ -4,6 +4,7 @@ import type {
   RunOutputFile,
   ToolCall,
 } from "@/lib/redux/api";
+import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
 import { classifyDocType } from "@/lib/document-viewer";
 import { resolveTool } from "@/features/workspace/lib/resolve-tool";
 
@@ -180,7 +181,7 @@ function contextResources(context: readonly SessionSourceContextRow[]): SessionR
     const metadata = record(item.metadata) ?? {};
     const ref = item.ref ?? "";
     const source = text(metadata.source);
-    if (source === "assistant_mention") continue;
+    if (source === "assistant_mention" || source === CHAT_MENTION_SOURCE) continue;
     const origin = text(metadata.origin);
     const createdAt = timestamp(item.createdAt);
 

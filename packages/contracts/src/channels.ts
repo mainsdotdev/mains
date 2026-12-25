@@ -583,6 +583,7 @@ export const CHANNELS = {
     listActive: "runs:listActive",
     listPendingApprovals: "runs:listPendingApprovals",
     listRecent: "runs:listRecent",
+    listMentionableChats: "runs:listMentionableChats",
     listChatSections: "runs:listChatSections",
     listMobileCodeChats: "runs:listMobileCodeChats",
     listChatSectionChats: "runs:listChatSectionChats",

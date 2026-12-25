@@ -45,6 +45,14 @@ describe("resolveTool — registration tools", () => {
   });
 });
 
+it("shows ReadChat as a chat, not as a file Read", () => {
+  for (const wireName of ["ReadChat", "mcp__mains__ReadChat"]) {
+    expect(resolveTool(`${wireName}: {"chatId":"login"}`)).toMatchObject({ displayName: "Read chat", groupKey: "readchat", isBuiltin: true });
+    expect(resolveTool(wireName).vendorId).toBeUndefined();
+  }
+  expect(resolveTool("mcp__other__ReadChat").vendorId).toBe("other");
+});
+
 describe("resolveTool — legacy Copilot permission labels", () => {
   it.each([["write", "Edit"], ["shell", "Bash"], ["read", "Read"], ["url", "WebFetch"]])("recognizes %s with and without a JSON payload", (kind, displayName) => {
       for (const name of [`[permission:${kind}]`, `[permission:${kind}]: {"toolCallId":"internal"}`]) {

@@ -86,6 +86,7 @@ export type BrowserChatAction =
   | { type: "directories"; ownerKey: string; directories: string[] }
   | { type: "selectRun"; ownerKey: string; runId: string; submitted?: { settings: ConversationSettings; order: number; targetSpaceId?: string } }
   | { type: "openAtlasPage"; ownerKey: string; pageId: string }
+  | { type: "openChat"; ownerKey: string; runId: string }
   | { type: "openMcpApp"; ownerKey: string; result: McpAppToolOpen; automatic: boolean }
   | { type: "openHtmlApp"; ownerKey: string; app: PreviewHtmlAppPayload }
   | { type: "providerChanged"; providerId: string }

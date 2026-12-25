@@ -29,3 +29,10 @@ it.each(["persist", "reject", "unmount"])("owns image previews independently of 
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:submitted-image");
   expect(revokeObjectURL.mock.calls.filter(([url]) => url === "blob:submitted-image")).toHaveLength(1);
 });
+
+it("shows a mentioned chat in the message before it is saved", () => {
+  const view = renderHook(() => useSubmittedPrompts({ ownerKey: "draft", viewKey: "local/workspace", activeRunId: null, events: [], runs: [], historical: false }));
+  const chat = { runId: "login", title: "Fix login", providerId: "codex" };
+  act(() => { view.result.current.begin("Continue @chat-login", [{ kind: "chat", ...chat }], [], null); });
+  expect(view.result.current.currentEvents[0].metadata?.chatMentions).toEqual([chat]);
+});

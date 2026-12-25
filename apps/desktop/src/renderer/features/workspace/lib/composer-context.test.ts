@@ -137,3 +137,14 @@ describe("groupContextItems", () => {
     expect(grouped.codeSelections).toHaveLength(1);
   });
 });
+
+describe("mentioned chats", () => {
+  it("are grouped together and identified by their run", () => {
+    const chat = (runId: string, title = "Fix login"): ContextItem => ({ kind: "chat", runId, title, providerId: "codex" });
+    expect(groupContextItems([chat("a"), skill("review"), chat("b")]).chats).toEqual([chat("a"), chat("b")]);
+    expect(groupContextItems([]).chats).toEqual([]);
+    expect(contextItemKey(chat("a"))).toBe("a");
+    expect(isSameContextItem(chat("a"), chat("a", "Renamed"))).toBe(true);
+    expect(isSameContextItem(chat("a"), chat("b"))).toBe(false);
+  });
+});

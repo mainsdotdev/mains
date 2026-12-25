@@ -5,6 +5,25 @@ import { artifactHistoryTime, runShareCredentials, runShareMedia, runShares } fr
 
 export type RunShareRow = typeof runShares.$inferSelect;
 
+/** The typed prompts and final replies of a chat, without tool, subagent or progress records. */
+export const savedMessage = sql`
+  content IS NOT NULL AND trim(content) <> ''
+  AND (metadata IS NULL OR json_valid(metadata))
+  AND coalesce(json_extract(metadata, '$.isFromSubagent'), 0) = 0
+  AND json_extract(metadata, '$.agentId') IS NULL
+  AND json_extract(metadata, '$.parentToolCallId') IS NULL
+  AND json_extract(metadata, '$.parentToolUseId') IS NULL
+  AND json_extract(metadata, '$.assistantTaskInput') IS NULL
+  AND coalesce(json_extract(metadata, '$.kind'), '') NOT IN ('thinking', 'tool_progress')
+  AND coalesce(json_extract(metadata, '$.streaming'), 0) = 0
+  AND coalesce(json_extract(metadata, '$.working'), 0) = 0
+  AND coalesce(json_extract(metadata, '$.viewed'), 0) = 0
+  AND ((kind='user-prompt' AND coalesce(json_extract(metadata, '$.source'), '') IN ('', 'user'))
+    OR (kind='report' AND json_extract(metadata, '$.source') IN ('agent_message', 'assistant.message', 'result.message')
+      AND coalesce(json_extract(metadata, '$.messagePhase'), '') <> 'commentary'
+      AND (coalesce(json_extract(metadata, '$.inputSource'), '') <> 'voice' OR json_extract(metadata, '$.voice') = 1)
+      AND json_extract(metadata, '$.voiceWorkId') IS NULL))`;
+
 export const runShareRepo = {
   source(runId: string) {
     return getDb().get<{ title: string | null; goal: string | null; providerId: string; ownerId: string; localOnly: number }>(sql`
@@ -20,22 +39,7 @@ export const runShareRepo = {
       WITH candidates AS (
         SELECT id, ${artifactHistoryTime} AS time, length(CAST(content AS BLOB)) AS bytes
         FROM run_artifacts
-        WHERE run_id=${runId} AND content IS NOT NULL AND trim(content) <> ''
-          AND (metadata IS NULL OR json_valid(metadata))
-          AND coalesce(json_extract(metadata, '$.isFromSubagent'), 0) = 0
-          AND json_extract(metadata, '$.agentId') IS NULL
-          AND json_extract(metadata, '$.parentToolCallId') IS NULL
-          AND json_extract(metadata, '$.parentToolUseId') IS NULL
-          AND json_extract(metadata, '$.assistantTaskInput') IS NULL
-          AND coalesce(json_extract(metadata, '$.kind'), '') NOT IN ('thinking', 'tool_progress')
-          AND coalesce(json_extract(metadata, '$.streaming'), 0) = 0
-          AND coalesce(json_extract(metadata, '$.working'), 0) = 0
-          AND coalesce(json_extract(metadata, '$.viewed'), 0) = 0
-          AND ((kind='user-prompt' AND coalesce(json_extract(metadata, '$.source'), '') IN ('', 'user'))
-            OR (kind='report' AND json_extract(metadata, '$.source') IN ('agent_message', 'assistant.message', 'result.message')
-              AND coalesce(json_extract(metadata, '$.messagePhase'), '') <> 'commentary'
-              AND (coalesce(json_extract(metadata, '$.inputSource'), '') <> 'voice' OR json_extract(metadata, '$.voice') = 1)
-              AND json_extract(metadata, '$.voiceWorkId') IS NULL))
+        WHERE run_id=${runId} AND ${savedMessage}
         ORDER BY time, id
         LIMIT ${CONVERSATION_SHARE_MAX_MESSAGES + 1}
       )

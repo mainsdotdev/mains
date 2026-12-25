@@ -6,6 +6,7 @@ import {
   Bash,
   Box,
   BrowserCursor,
+  Chat,
   Check,
   Edit,
   EnterPlan,
@@ -118,6 +119,17 @@ export const REGISTER_TOOLS: BuiltinTool[] = [
     category: "Deliverables",
     icon: <Export className="size-4" />,
     aliases: ["registerdeliverable"],
+  },
+];
+
+/** Reads a chat the user mentioned. Without its own entry it would pass for a file Read. */
+export const CHAT_TOOLS: BuiltinTool[] = [
+  {
+    displayName: "Read chat",
+    groupKey: "readchat",
+    category: "Chats",
+    icon: <Chat className="size-4" />,
+    aliases: ["readchat"],
   },
 ];
 
@@ -557,6 +569,9 @@ export const PHRASES_BY_GROUP_KEY: Record<string, ToolPhrase> = {
     many: "tried to browse Atlas covers",
     rank: 30,
   },
+  readchat: { one: "read a chat", many: "read chats", rank: 30 },
+  "readchat:failed": { one: "tried to read a chat", many: "tried to read chats", rank: 30 },
+
   // Setup / intent — what the agent reached for before doing the work.
   skill: { one: "loaded a tool", many: "loaded tools", rank: 10 },
   intent: { one: "stated its intent", many: "stated its intent", rank: 10 },

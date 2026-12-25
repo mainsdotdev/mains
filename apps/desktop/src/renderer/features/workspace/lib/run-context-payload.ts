@@ -24,6 +24,7 @@ import { browserAnnotationAttachmentName } from "@mains/contracts/browser-annota
 import { presentationAnnotationAttachmentName } from "@mains/contracts/presentation-annotations";
 import { documentAnnotationAttachmentName, documentAnnotationPageLabel, readDocumentAnnotations } from "@mains/contracts/document-annotations";
 import { atlasPageHref, atlasPageMentionToken } from "@mains/contracts/atlas";
+import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
 import type { ReviewComment } from "@mains/contracts/review-comments";
 
 export type Attachments = Array<{
@@ -285,6 +286,7 @@ export function buildRunContextPayload(
   const {
     assistants,
     atlasPages,
+    chats,
     files,
     issues,
     skills,
@@ -307,6 +309,12 @@ export function buildRunContextPayload(
       ref: atlasPageHref(pageId),
       content: `${atlasPageMentionToken(pageId)} refers to Atlas page ${JSON.stringify(title)}. Use AtlasReadPage with pageId ${JSON.stringify(pageId)} to read its current content.`,
       metadata: { source: "atlas_page_mention", pageId, title, icon },
+    })),
+    // Only a pointer: the backend writes what the agent reads about the chat.
+    ...chats.map(({ runId, title, providerId }) => ({
+      kind: "note" as const,
+      ref: title,
+      metadata: { source: CHAT_MENTION_SOURCE, runId, title, providerId },
     })),
     ...capturedWindows.initialContext,
     ...browser.initialContext,

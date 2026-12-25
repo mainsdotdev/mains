@@ -7,8 +7,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import workspaceReducer, { rememberRunSettings, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
+import workspaceReducer, { rememberRunSettings, setComposerContextKey, setSelectedCollectionId } from "@/lib/redux/slices/workspaceSlice";
 import appSettingsReducer, { setDictationHintSeen, setDictationLanguage } from "@/lib/redux/slices/appSettingsSlice";
+import { toast } from "@/components/ui";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
 import { PaneFocusContext } from "@/hooks/pane-context";
 import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
@@ -20,12 +21,14 @@ import type { Space } from "@/lib/redux/api/spaceApi";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 import type { DictationEvent } from "../../../../shared/dictation";
 
-const { space, plugin, page, openLink, atlasQuery, followUpQuery } = vi.hoisted(() => ({
+const { space, plugin, page, openLink, openChat, atlasQuery, chatsQuery, followUpQuery } = vi.hoisted(() => ({
   space: { id: "work-space", mode: "work", providerId: "codex" },
   plugin: { name: "demo-plugin", displayName: "Demo Plugin", scope: "plugin" },
   page: { id: "roadmap-1", kind: "page", title: "Product Roadmap", metadata: { icon: "emoji:🗺️" } },
   openLink: vi.fn(),
   atlasQuery: vi.fn(),
+  openChat: vi.fn(),
+  chatsQuery: vi.fn(),
   followUpQuery: vi.fn(),
 }));
 
@@ -61,18 +64,23 @@ vi.mock("@/lib/redux/api/providersApi", async (load) => ({
 vi.mock("@/lib/redux/api/runsApi", async (load) => ({
   ...await load<typeof import("@/lib/redux/api/runsApi")>(),
   useGetRunFollowUpSuggestionQuery: followUpQuery,
+  useListMentionableChatsQuery: chatsQuery,
 }));
 vi.mock("@/lib/platform", async (load) => {
   const platform = await load<typeof import("@/lib/platform")>();
   return { ...platform, isElectron: true, capabilities: { ...platform.capabilities, get dictation() { return !!window.api?.dictation; } } };
 });
 vi.mock("@/features/atlas/hooks/use-open-atlas-page", () => ({ useOpenAtlasPage: () => openLink }));
+vi.mock("../hooks/use-open-chat-mention", () => ({ useOpenChatMention: () => openChat }));
 vi.mock("../hooks/use-context-usage", () => ({ useContextUsage: () => null }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => vi.fn() }));
 vi.mock("../hooks/use-open-composer-mention", () => ({ useOpenComposerMention: () => vi.fn() }));
 vi.mock("../hooks/use-realtime-voice", () => ({
   useRealtimeVoice: () => ({ state: { phase: "idle", runId: null, muted: false } }),
 }));
+
+const chats = ["Fix login", "Login page design", "Login errors", "Login tests"].map((title, index) => (
+  { runId: `run-${index + 1}`, title, providerId: "codex", context: index ? null : "Web app", updatedAt: index }));
 
 function Location() {
   const { pathname, search } = useLocation();
@@ -116,7 +124,11 @@ beforeEach(() => {
   atlasQuery.mockReset().mockImplementation(({ query }, { skip }) => ({
     currentData: skip ? undefined : { items: !query || page.title.toLowerCase().includes(query.toLowerCase()) ? [{ saved: page }] : [] },
   }));
+  chatsQuery.mockReset().mockImplementation(({ query, limit }, { skip }) => ({
+    currentData: skip ? undefined : chats.filter((chat) => !query || chat.title.toLowerCase().includes(query.toLowerCase())).slice(0, limit),
+  }));
   openLink.mockClear();
+  openChat.mockClear();
   followUpQuery.mockReset().mockReturnValue({});
 });
 
@@ -583,6 +595,72 @@ describe("Atlas page mentions", () => {
       expect(screen.queryByRole("menuitem", { name: page.title })).toBeNull();
     },
   );
+});
+
+describe("chat mentions", () => {
+  beforeEach(() => {
+    const none = vi.fn().mockResolvedValue({ success: true, data: [] });
+    vi.stubGlobal("api", { fileExplorer: { listDir: none, searchFiles: none } });
+  });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it("searches chats, inserts a chip, opens it and passes only a pointer as context", async () => {
+    const { store, user, editor } = renderComposer("developer", { workspacePath: "/repo" });
+    await user.type(editor, "Continue @fix");
+    await user.click(await screen.findByRole("menuitem", { name: /Fix login.*Web app/ }));
+    expect(chatsQuery).toHaveBeenLastCalledWith({ accountId: "account-1", query: undefined, workspacePath: "/repo", collectionId: undefined, limit: 3 }, { skip: true });
+    expect(chatsQuery).toHaveBeenCalledWith({ accountId: "account-1", query: "fix", workspacePath: "/repo", collectionId: undefined, limit: 5 }, { skip: false });
+
+    const chip = screen.getByRole("link", { name: "Fix login" });
+    const context = store.getState().workspace.contextItems;
+    expect(context).toEqual([{ kind: "chat", runId: "run-1", title: "Fix login", providerId: "codex" }]);
+    expect(buildRunContextPayload(context).initialContext).toEqual([
+      { kind: "note", ref: "Fix login", metadata: { source: "chat_mention", runId: "run-1", title: "Fix login", providerId: "codex" } }]);
+
+    await user.click(chip);
+    expect(openChat).toHaveBeenCalledExactlyOnceWith("run-1");
+    await user.click(screen.getByRole("button", { name: "Remove Fix login" }));
+    expect(store.getState().workspace.contextItems).toEqual([]);
+  });
+
+  it("places an open chat by its own project and a new Work chat by the selected collection", async () => {
+    const run = { id: "open-chat", mode: "work", status: "succeeded" } as ComponentProps<typeof WorkspaceInput>["activeRun"];
+    const { user, editor } = renderComposer("work", { activeRun: run, workspacePath: "/repo" });
+    await user.type(editor, "@");
+    expect(chatsQuery).toHaveBeenLastCalledWith({ accountId: "account-1", query: undefined, runId: "open-chat", limit: 3 }, { skip: false });
+    cleanup();
+
+    const next = renderComposer("work");
+    act(() => { next.store.dispatch(setSelectedCollectionId("thesis")); });
+    await next.user.type(next.editor, "@");
+    expect(chatsQuery.mock.lastCall?.[0]).toMatchObject({ collectionId: "thesis" });
+  });
+
+  it("stops at three chats and says why", async () => {
+    const toastError = vi.spyOn(toast, "error").mockReturnValue("toast");
+    const { store, user, editor } = renderComposer("chat");
+    for (const title of ["Fix login", "Login page design", "Login errors", "Login tests"]) {
+      await user.type(editor, `@${title.split(" ").at(-1)}`);
+      await user.click(await screen.findByRole("menuitem", { name: new RegExp(title) }));
+    }
+    expect(store.getState().workspace.contextItems).toHaveLength(3);
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Mention up to 3 chats in one message.");
+    toastError.mockRestore();
+  });
+
+  it.each([
+    ["the / menu", "/", {}],
+    ["a Mate chat", "@", { assistantComposer: true }],
+    ["the image creator", "@", { attachmentMode: "images" }],
+    ["a chat synced from another computer", "@", { activeRun: { id: "synced", mode: "work", status: "succeeded", isReplica: true } }],
+  ] as Array<[string, string, Partial<ComponentProps<typeof WorkspaceInput>>]>)("does not offer chats in %s", async (_label, trigger, props) => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const { user, editor } = renderComposer("work", props);
+    await user.type(editor, `${trigger}login`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(chatsQuery.mock.calls.every(([, options]) => options.skip)).toBe(true);
+    expect(screen.queryByText("Chats")).toBeNull();
+  });
 });
 
 describe("sent prompt recall", () => {

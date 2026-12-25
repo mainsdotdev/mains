@@ -22,7 +22,8 @@ vi.hoisted(() => {
 });
 
 vi.mock("../prompt-markdown", () => ({
-  PromptMarkdown: ({ children }: { children: string }) => <div>{children}</div>,
+  PromptMarkdown: ({ children, chats, canOpenChats }: { children: string; chats: { title: string }[]; canOpenChats: boolean }) =>
+    <div data-testid="prompt" data-chats={chats.map((chat) => chat.title).join()} data-open-chats={canOpenChats}>{children}</div>,
   promptMessageMentionsFile: () => false,
 }));
 vi.mock("@/lib/local-image-url", async (importOriginal) => ({
@@ -43,6 +44,7 @@ vi.mock("@/lib/redux/api", () => ({ useLazyGetAppsForFileQuery: () => [vi.fn(), 
 vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView: vi.fn() }));
 vi.mock("@/features/assistants/components/assistant-task-card", () => ({ AssistantTaskCard: ({ assignmentId }: { assignmentId: string }) => <article aria-label="Assistant task">Task {assignmentId}</article> }));
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
+import { ReplicaViewContext } from "@/hooks/use-replica-view";
 import { InfoGroup } from "./info-group";
 
 const annotations: BrowserAnnotation[] = [
@@ -514,3 +516,11 @@ describe("prompt browser annotations", () => {
 });
 
 vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () => ({ currentData: undefined }) }));
+
+it("names a prompt's mentioned chats, which open only on the computer that owns them", () => {
+  const group = prompt({ browserAnnotations: [], attachments: [], chatMentions: [{ runId: "login", title: "Fix login", providerId: "codex" }] });
+  const view = render(<InfoGroup group={group} />);
+  expect({ ...screen.getByTestId("prompt").dataset }).toMatchObject({ chats: "Fix login", openChats: "true" });
+  view.rerender(<ReplicaViewContext.Provider value={{ label: "MacBook", online: true }}><InfoGroup group={group} /></ReplicaViewContext.Provider>);
+  expect({ ...screen.getByTestId("prompt").dataset }).toMatchObject({ chats: "Fix login", openChats: "false" });
+});

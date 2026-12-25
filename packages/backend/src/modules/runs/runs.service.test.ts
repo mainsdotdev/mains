@@ -33,7 +33,7 @@ import {
   createRunTurn,
 } from "../../../test/factories";
 import { eq } from "drizzle-orm";
-import { assistants, collections, providers } from "../../db/schema";
+import { assistants, collections, providers, runArtifacts } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
 import type { RealtimeWorkHandlers, WorkRunAdapter, WorkRunRealtimeRequest } from "../../../shared/adapter.types";
@@ -4025,6 +4025,29 @@ describe("runsService", () => {
       } finally { runSessionRegistry.unregister("steer-run"); }
     });
 
+    it("saves a mentioned chat before the agent receives the message, so ReadChat can open it", async () => {
+      createRun(db, { id: "steer-run", providerId: "claude_code", accountId: "default", status: "running" });
+      createRun(db, { id: "mentioned", title: "Fix login", status: "succeeded" });
+      createRunArtifact(db, { runId: "mentioned", kind: "report", content: "Renewed the token", metadata: JSON.stringify({ source: "assistant.message" }) });
+      runSessionRegistry.register("steer-run", { runId: "steer-run", phase: "active", project: vi.fn(), abort: vi.fn(), finalize: vi.fn(), updateBaseRef: vi.fn() });
+      const read = vi.fn();
+      const steerRun = vi.fn(async (request) => {
+        read(await runsService.readMentionedChat("steer-run", { chatId: "mentioned" }));
+        return { turnId: "native-turn", request };
+      });
+      vi.mocked(createWorkAdapter).mockReturnValue({ steerRun } as any);
+      try {
+        await runsService.steerRun({ runId: "steer-run", accountId: "default", clientUserMessageId: "input", message: "See @chat-mentioned",
+          additionalContext: [
+            { kind: "note", metadata: { source: "chat_mention", runId: "mentioned", title: "Old title", providerId: "claude_code" } },
+            { kind: "note", content: "Another note" },
+          ] });
+        expect(read).toHaveBeenCalledWith(expect.objectContaining({ messages: [{ role: "agent", text: "Renewed the token" }] }));
+        expect(steerRun.mock.calls[0][0].context[0]).toMatchObject({ ref: "Fix login", content: expect.stringContaining("Renewed the token") });
+        expect((await runsRepo.findContextByRun("steer-run")).map((row) => row.ref)).toEqual(["Fix login"]);
+      } finally { runSessionRegistry.unregister("steer-run"); }
+    });
+
     it("recovers an accepted native message once across concurrent delivery checks", async () => {
       createProvider(db, { id: "codex" });
       createRun(db, { id: "uncertain-run", providerId: "codex", accountId: "default", status: "succeeded" });
@@ -4656,6 +4679,25 @@ describe("runsService", () => {
       expect(forkIdleSession).toHaveBeenCalledOnce();
       expect(adapter.forkRun).not.toHaveBeenCalled();
       expect(adapter.generateTitle).not.toHaveBeenCalled();
+    });
+
+    it("keeps the chats mentioned in the copied messages, and only those, readable in the fork", async () => {
+      const source = sourceWithReplies();
+      for (const id of ["early", "late"]) {
+        createRun(db, { id, title: `Chat ${id}` });
+        createRunArtifact(db, { runId: id, kind: "report", content: `Reply in ${id}`, metadata: JSON.stringify({ source: "assistant.message" }) });
+      }
+      const mentioned = { runId: "early", title: "Chat early", providerId: "claude_code" };
+      for (const [content, chatMentions] of [["Question 1", [mentioned]], ["Question 2", [{ ...mentioned, runId: "late" }]]] as const) {
+        const prompt = db.select().from(runArtifacts).where(eq(runArtifacts.content, content)).get()!;
+        db.update(runArtifacts).set({ metadata: JSON.stringify({ ...JSON.parse(prompt.metadata!), chatMentions }) })
+          .where(eq(runArtifacts.id, prompt.id)).run();
+      }
+      setupForkAdapter({ forkIdleSession: vi.fn().mockResolvedValue({ sessionId: "branch" }) });
+      const { runId } = await runsService.forkRun({ ...source, lastTurnId: "turn-1" });
+      expect(runsRepo.findHistoryPage({ runId }).artifacts[0].metadata).toMatchObject({ chatMentions: [mentioned] });
+      await expect(runsService.readMentionedChat(runId, { chatId: "early" })).resolves.toMatchObject({ messages: [{ text: "Reply in early" }] });
+      await expect(runsService.readMentionedChat(runId, { chatId: "late" })).rejects.toThrow("only read chats the user mentioned");
     });
 
     it("can branch an inherited reply after deleting the original and never copies later attachments", async () => {

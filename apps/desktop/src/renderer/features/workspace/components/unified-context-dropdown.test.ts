@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UnifiedContextDropdown } from "./unified-context-dropdown";
 import type { SkillInfo } from "@/lib/redux/api/providersApi";
+import type { MentionableChat } from "@mains/contracts/chat-mentions";
 import type { Assistant, AssistantOverview, AssistantWelcome } from "@mains/contracts/assistants";
 
 const getMentionableApps = vi.hoisted(() => vi.fn());
@@ -22,10 +23,11 @@ const directory = {
   hasChildren: true,
 };
 
-function renderDropdown(overrides: { filterText?: string; providerId?: string; workspacePath?: string; skills?: SkillInfo[]; isLoadingSkills?: boolean; assistantOverview?: Pick<AssistantOverview, "assistants" | "welcomes"> } = {}) {
+function renderDropdown(overrides: { filterText?: string; providerId?: string; workspacePath?: string; skills?: SkillInfo[]; isLoadingSkills?: boolean; assistantOverview?: Pick<AssistantOverview, "assistants" | "welcomes">; chats?: MentionableChat[]; isLoadingChats?: boolean } = {}) {
   const onSelectFile = vi.fn();
   const onSelectSkill = vi.fn();
   const onSelectAssistant = vi.fn();
+  const onSelectChat = vi.fn();
   const onNavigateFile = vi.fn();
   const onClose = vi.fn();
 
@@ -40,6 +42,9 @@ function renderDropdown(overrides: { filterText?: string; providerId?: string; w
       skills: overrides.skills ?? [],
       assistantOverview: overrides.assistantOverview,
       onSelectAssistant,
+      chats: overrides.chats,
+      isLoadingChats: overrides.isLoadingChats,
+      onSelectChat,
       isLoadingSkills: overrides.isLoadingSkills,
       onSelectCommand: vi.fn(),
       onSelectSkill,
@@ -50,7 +55,7 @@ function renderDropdown(overrides: { filterText?: string; providerId?: string; w
     }),
   );
 
-  return { onSelectFile, onSelectSkill, onSelectAssistant, onNavigateFile, onClose };
+  return { onSelectFile, onSelectSkill, onSelectAssistant, onSelectChat, onNavigateFile, onClose };
 }
 
 beforeEach(() => {
@@ -178,6 +183,60 @@ describe("UnifiedContextDropdown assistant calls", () => {
     expect(onSelectAssistant).toHaveBeenCalledExactlyOnceWith(assistant);
     expect(onSelectSkill).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("UnifiedContextDropdown chats", () => {
+  const chat: MentionableChat = { runId: "login", title: "Refactor components", providerId: "codex", context: "Web app", updatedAt: 1 };
+  const files = (searchFiles: () => Promise<unknown>) => Object.defineProperty(window, "api", {
+    configurable: true, value: { fileExplorer: { listDir: vi.fn(), searchFiles: vi.fn(searchFiles) } },
+  });
+  const active = () => document.querySelector('[data-dropdown-active="true"]')?.textContent;
+
+  it("lists a chat with its project above the files, while Enter still picks the file", async () => {
+    files(async () => ({ success: true, data: [directory] }));
+    const { onSelectFile, onSelectChat } = renderDropdown({ filterText: "components", chats: [chat] });
+    // Nothing but the chat has loaded yet.
+    expect(active()).toContain("Refactor components");
+    await screen.findByRole("button", { name: "Browse components folder" });
+    expect(screen.getAllByRole("menuitem").map((row) => row.textContent)).toEqual(["Refactor componentsWeb app", expect.stringContaining("components")]);
+    expect(active()).not.toContain("Refactor");
+    await userEvent.setup().keyboard("{Enter}");
+    expect(onSelectFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(directory));
+    expect(onSelectChat).not.toHaveBeenCalled();
+  });
+
+  it("selects a chat with the arrow keys, or with Enter when nothing else matches", async () => {
+    files(async () => ({ success: true, data: [directory] }));
+    const first = renderDropdown({ filterText: "components", chats: [chat] });
+    await screen.findByRole("button", { name: "Browse components folder" });
+    await userEvent.setup().keyboard("{ArrowUp}{Enter}");
+    expect(first.onSelectChat).toHaveBeenCalledExactlyOnceWith(chat);
+    cleanup();
+
+    const only = renderDropdown({ filterText: "refactor", workspacePath: "", chats: [chat] });
+    await userEvent.setup().keyboard("{Enter}");
+    expect(only.onSelectChat).toHaveBeenCalledExactlyOnceWith(chat);
+    expect(only.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a row the user moved to when files load later", async () => {
+    let finish = (_result: unknown) => {};
+    files(() => new Promise((resolve) => { finish = resolve; }));
+    const { onSelectChat } = renderDropdown({ filterText: "components", chats: [chat, { ...chat, runId: "second", title: "Second chat" }] });
+    await waitFor(() => expect(window.api.fileExplorer.searchFiles).toHaveBeenCalled());
+    const user = userEvent.setup();
+    await user.keyboard("{ArrowDown}");
+    finish({ success: true, data: [directory] });
+    await screen.findByRole("button", { name: "Browse components folder" });
+    await user.keyboard("{Enter}");
+    expect(onSelectChat).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: "second" }));
+  });
+
+  it("waits for chats before saying nothing matches", () => {
+    renderDropdown({ filterText: "login", workspacePath: "", isLoadingChats: true });
+    expect(screen.getByText("Loading...")).toBeTruthy();
+    expect(screen.queryByText("No matches")).toBeNull();
   });
 });
 

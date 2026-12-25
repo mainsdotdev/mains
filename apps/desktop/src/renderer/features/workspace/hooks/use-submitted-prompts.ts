@@ -60,6 +60,7 @@ export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, ru
         files: payload.contextFiles, skills: payload.contextSkills,
         assistantMentions: context.flatMap(item => item.kind === "assistant" ? [{ id: item.assistantId, name: item.name, token: item.token }] : []),
         atlasPageMentions: context.flatMap(item => item.kind === "atlas-page" ? [{ pageId: item.pageId, title: item.title, icon: item.icon }] : []),
+        chatMentions: context.flatMap(item => item.kind === "chat" ? [{ runId: item.runId, title: item.title, providerId: item.providerId }] : []),
         attachments: [
           ...attachments,
           ...(payload.attachments ?? []).map(({ name, type, mimeType, sourcePath }) => ({ name, type, mimeType, sourcePath })),

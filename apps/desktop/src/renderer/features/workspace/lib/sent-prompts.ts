@@ -1,5 +1,6 @@
 import { DEFAULT_RUN_HANDOFF_MESSAGE } from "@mains/contracts/run-handoff";
 import { atlasPageMentionToken, readAtlasPageMentions } from "@mains/contracts/atlas";
+import { chatMentionToken, readChatMentions } from "@mains/contracts/chat-mentions";
 import { fileBasename } from "@/lib/file-path";
 import type { FileNodeType } from "../types/file-explorer";
 import type { RunEvent } from "../types";
@@ -47,6 +48,9 @@ function sentMentions(text: string, metadata: Record<string, unknown>): ContextI
     })),
     ...readAtlasPageMentions(metadata.atlasPageMentions).map((page) => ({
       token: atlasPageMentionToken(page.pageId), item: { kind: "atlas-page" as const, ...page },
+    })),
+    ...readChatMentions(metadata.chatMentions).map((chat) => ({
+      token: chatMentionToken(chat.runId), item: { kind: "chat" as const, ...chat },
     })),
   ];
   return candidates.filter(({ token }) => text.includes(token)).map(({ item }) => item);

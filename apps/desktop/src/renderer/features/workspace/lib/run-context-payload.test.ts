@@ -246,3 +246,9 @@ it("persists assistant mention identities separately from skills", () => {
   expect(payload.contextSkills).toBeUndefined();
   expect(payload.initialContext).toEqual([{ kind: "note", ref: "TestFlight", metadata: { source: "assistant_mention", assistantId: "testflight", name: "TestFlight", token: "@assistant-testflight", requestId: "selection-1" } }]);
 });
+
+it("sends a mentioned chat as a pointer, without any of its text", () => {
+  expect(buildRunContextPayload([{ kind: "chat", runId: "login", title: "Fix login", providerId: "codex" }]).initialContext).toEqual([
+    { kind: "note", ref: "Fix login", metadata: { source: "chat_mention", runId: "login", title: "Fix login", providerId: "codex" } },
+  ]);
+});

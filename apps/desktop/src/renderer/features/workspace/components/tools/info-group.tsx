@@ -14,6 +14,7 @@ import { AssistantProfileSetupHistory, AssistantSetupMessage } from "@/features/
 import { AssistantTaskCard } from "@/features/assistants/components/assistant-task-card";
 import { readAssistantTaskInput, type AssistantWelcomeQuestion } from "@mains/contracts/assistants";
 import { readAtlasPageMentions } from "@mains/contracts/atlas";
+import { readChatMentions } from "@mains/contracts/chat-mentions";
 import { AgentMarkdown } from "@/components/agent-markdown";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import type { EventGroup } from "../../lib/group-events";
@@ -431,6 +432,8 @@ function InfoGroupImpl({
                   <PromptMarkdown
                     skills={skills}
                     atlasPages={atlasPages}
+                    chats={readChatMentions(event.metadata?.chatMentions)}
+                    canOpenChats={!replica}
                     files={files}
                     providerId={providerId}
                   >

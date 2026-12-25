@@ -7,6 +7,7 @@ import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { BackendOwnership } from "@mains/contracts/bridge";
 import type { RunExperienceOptions, RunOutputFile } from "@mains/contracts/runs";
 import type { Assistant } from "@mains/contracts/assistants";
+import type { MentionableChat, MentionableChatsQuery } from "@mains/contracts/chat-mentions";
 import type { AppDispatch, RootState } from "../index";
 import { forgetDeletedUiContext } from "../ui-state-cleanup";
 import { detachArchivedRun } from "../slices/workspaceSlice";
@@ -285,6 +286,15 @@ export const runsApi = baseApi.injectEndpoints({
       // Coarse "Runs" keeps every run mutation refreshing this for free;
       // "RunsRecent" lets the runs:updated title event invalidate only this.
       providesTags: ["Runs", "RunsRecent", "Collections"],
+    }),
+
+    /** Chats offered in the composer's `@` menu. */
+    listMentionableChats: builder.query<MentionableChat[], MentionableChatsQuery>({
+      query: (input) => ({
+        handler: CHANNELS.runs.listMentionableChats,
+        args: [input],
+      }),
+      providesTags: ["Runs", "RunsRecent"],
     }),
 
     // Absence rule: a missing run arrives as null data, not an error.
@@ -609,6 +619,7 @@ export const {
   useListArchivedRunsQuery,
   useListActiveRunsQuery,
   useListRecentRunsQuery,
+  useListMentionableChatsQuery,
   useGetRunByIdQuery,
   useLazyGetRunByIdQuery,
   useListRunOutputFilesQuery,

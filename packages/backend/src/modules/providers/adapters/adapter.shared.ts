@@ -1,5 +1,6 @@
 import { readReviewComments } from "@mains/contracts/review-comments";
 import { readAtlasPageMentions } from "@mains/contracts/atlas";
+import { CHAT_MENTION_SOURCE, readChatMentions } from "@mains/contracts/chat-mentions";
 import { presentationAnnotationAttachmentName, readPresentationAnnotations } from "@mains/contracts/presentation-annotations";
 import { documentAnnotationAttachmentName, readDocumentAnnotations } from "@mains/contracts/document-annotations";
 import type { ProviderTurnLineage } from "@mains/contracts/realtime";
@@ -571,6 +572,9 @@ export async function emitUserPromptArtifact(
   const atlasPageMentions = readAtlasPageMentions(
     options?.context?.flatMap(({ metadata }) => metadata?.source === "atlas_page_mention" ? [metadata] : []),
   );
+  const chatMentions = readChatMentions(
+    options?.context?.flatMap(({ metadata }) => metadata?.source === CHAT_MENTION_SOURCE ? [metadata] : []),
+  );
   const reviewComments = readReviewComments((options?.context ?? []).flatMap(({ metadata }) => metadata?.source === "review" ? [metadata] : []));
   const documentAnnotations = readDocumentAnnotations((options?.context ?? []).flatMap(({ metadata }) => metadata?.source === "document" ? [metadata] : []))
     .map((annotation) => {
@@ -634,6 +638,7 @@ export async function emitUserPromptArtifact(
       })),
       ...(assistantMentions.length ? { assistantMentions } : {}),
       ...(atlasPageMentions.length ? { atlasPageMentions } : {}),
+      ...(chatMentions.length ? { chatMentions } : {}),
       issues: options?.contextIssues,
       signals: options?.contextSignals,
       files: options?.contextFiles,

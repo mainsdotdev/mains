@@ -51,6 +51,7 @@ import { useSetMainHeader } from "@/hooks/use-main-header";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
+import { useOpenChatMention } from "../hooks/use-open-chat-mention";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
@@ -123,6 +124,7 @@ function InteractiveWorkspaceProviderPage({
 }: WorkspaceProviderPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const openChat = useOpenChatMention();
   const dispatch = useAppDispatch();
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const browserPanel = useBrowserPanel();
@@ -351,6 +353,9 @@ function InteractiveWorkspaceProviderPage({
         case "openAtlasPage":
           if (action.ownerKey === browserOwnerKey) void navigate(atlasPageHref(action.pageId));
           break;
+        case "openChat":
+          if (action.ownerKey === browserOwnerKey) void openChat(action.runId);
+          break;
         case "openMcpApp":
           if (action.ownerKey === browserOwnerKey && action.result.runId === chatComposerRunId) {
             openMcpAppTool?.(action.result, action.automatic);
@@ -392,7 +397,7 @@ function InteractiveWorkspaceProviderPage({
   }, [
     browserChatOnly, nativeOverlay, browserExpanded, browserChatMode,
     browserOwnerKey, setBrowserChatMode, modeConfig.showTabs,
-    navigate, variant, providerId, backendId, ws.contextParts.spaceId, ws.providerSpaces, setChatDraft, changeChatModel, changeDraftSpace, changeRunProvider, selectChatRunTab,
+    navigate, openChat, variant, providerId, backendId, ws.contextParts.spaceId, ws.providerSpaces, setChatDraft, changeChatModel, changeDraftSpace, changeRunProvider, selectChatRunTab,
     setChatUploads, dispatch, openMcpAppTool, openHtmlAppPreview, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
   ]);
   useLayoutEffect(() => {

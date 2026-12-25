@@ -49,11 +49,12 @@ describe("collectSentPrompts", () => {
 
   it("restores the context of mentions that are in the text", () => {
     const [{ mentions }] = collectSentPrompts([prompt("1",
-      "Check @/repo/src/a.ts in @/repo/docs with $review, @Notes, @assistant-m1 and @atlas-page-p1", {
+      "Check @/repo/src/a.ts in @/repo/docs with $review, @Notes, @assistant-m1, @chat-login and @atlas-page-p1", {
         files: [{ path: "/repo/src/a.ts" }, { path: "/repo/docs", type: "directory" }, { path: "/repo/other.ts" }],
         skills: [{ name: "review", path: "/skills/review/SKILL.md" }, { name: "notes-app", displayName: "Notes", scope: "computer" }, { name: "unused" }],
         assistantMentions: [{ id: "m1", name: "Ada", token: "@assistant-m1" }],
         atlasPageMentions: [{ pageId: "missing", title: "Not in the text" }],
+        chatMentions: [{ runId: "login", title: "Fix login", providerId: "codex" }, { runId: "other", title: "Not in the text", providerId: "codex" }],
       })]);
     expect(mentions).toEqual([
       { kind: "file", name: "a.ts", fullPath: "/repo/src/a.ts", type: "file" },
@@ -61,6 +62,7 @@ describe("collectSentPrompts", () => {
       { kind: "skill", name: "review", path: "/skills/review/SKILL.md" },
       { kind: "skill", name: "notes-app", displayName: "Notes", scope: "computer" },
       { kind: "assistant", id: "m1", assistantId: "m1", name: "Ada", token: "@assistant-m1" },
+      { kind: "chat", runId: "login", title: "Fix login", providerId: "codex" },
     ]);
   });
 });

@@ -376,6 +376,17 @@ describe("emitUserPromptArtifact", () => {
     }));
   });
 
+  it("persists the chats a message mentions", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const login = { runId: "run-1", title: "Fix login", providerId: "codex" };
+    await emitUserPromptArtifact(onEvent, "Continue @chat-run-1", {
+      context: [{ kind: "note", ref: "Fix login", content: "Summary for the agent", metadata: { source: "chat_mention", ...login } }],
+    });
+    expect(onEvent.mock.calls[0][0].metadata.chatMentions).toEqual([login]);
+    await emitUserPromptArtifact(onEvent, "No mention", { context: [] });
+    expect(onEvent.mock.calls[1][0].metadata).not.toHaveProperty("chatMentions");
+  });
+
   it.each(["pptx", "pdf", "docx"])("retains common %s annotations with text anchors and a durable screenshot", async (documentType) => {
     const onEvent = vi.fn().mockResolvedValue(undefined);
     await emitUserPromptArtifact(onEvent, "rewrite it", {

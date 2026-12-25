@@ -12,7 +12,8 @@ import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
-import { forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
+import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
+import { forkedChatMentions, forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
   artifactHistoryTime,
@@ -664,6 +665,10 @@ export const runsRepo = {
             content: message.content, contentHash: message.contentHash,
             createdAt: message.createdAt, metadata: JSON.stringify(message.metadata),
           }).run();
+        }
+        for (const mention of forkedChatMentions(initial.history.messages)) {
+          tx.insert(runContext).values({ runId: payload.id, kind: "note", ref: mention.title,
+            metadata: JSON.stringify({ source: CHAT_MENTION_SOURCE, ...mention }) }).run();
         }
         this.inheritAttachmentRefs(initial.sourceRunId, payload.id, initial.history.attachmentIds);
       });

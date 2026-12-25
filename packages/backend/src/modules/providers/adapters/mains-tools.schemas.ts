@@ -25,6 +25,11 @@ export const RegisterDeliverableSchema = z.object({
   role: z.enum(["deliverable", "working", "preview"]).optional().describe("Defaults to deliverable. Working material and render previews are excluded from final outputs."),
 });
 
+export const ReadChatSchema = z.object({
+  chatId: z.string().trim().min(1).max(150).describe("ID of a chat the user mentioned in this conversation, given next to its @chat- token."),
+  before: z.number().int().min(1).optional().describe("nextBefore from the previous result, to read the messages before it. Omit to start with the newest messages."),
+});
+
 export const RegisterAppSchema = z.object({
   name: z.string().trim().min(1).max(120).describe("Short display name for the app"),
   entry: z.string().trim().min(1).max(4096)
