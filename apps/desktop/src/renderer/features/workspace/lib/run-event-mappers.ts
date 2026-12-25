@@ -68,6 +68,7 @@ export function mapArtifactToEvent(artifact: MappableArtifact): RunEvent {
       ? metadata.voiceStartedAt : undefined;
     return {
       id: voiceStreamId ? `stream-${voiceStreamId}` : `artifact-${artifact.id}`,
+      ...(voiceStreamId ? { voiceArtifactId: artifact.id } : {}),
       type: artifact.kind === "log" ? "log" : "artifact",
       content: artifact.content ?? artifact.path ?? JSON.stringify(artifact),
       timestamp: voiceStartedAt !== undefined ? new Date(voiceStartedAt)
@@ -135,7 +136,7 @@ export function stableEqual(a: unknown, b: unknown, depth = 0): boolean {
  */
 export function eventsValueEqual(a: RunEvent, b: RunEvent): boolean {
   if (a === b) return true;
-  if (a.id !== b.id || a.type !== b.type || a.content !== b.content) return false;
+  if (a.id !== b.id || a.type !== b.type || a.content !== b.content || a.voiceArtifactId !== b.voiceArtifactId) return false;
   const am = (a.metadata ?? {}) as Record<string, unknown>;
   const bm = (b.metadata ?? {}) as Record<string, unknown>;
   const ak = Object.keys(am);

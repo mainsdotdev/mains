@@ -36,6 +36,7 @@ import type {
 } from "../shared/keyboard-shortcuts";
 import type { AppIconId } from "../shared/app-icons";
 import type { TextSearchQuery } from "@mains/contracts/text-search";
+import type { ChatMessageSearchPage, ChatMessageSearchQuery } from "@mains/contracts/search";
 import type { ServiceResponse } from "@mains/contracts/service-response";
 import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
@@ -165,6 +166,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.entities.search, query, options),
   },
   search: {
+    chatMessages: (input: ChatMessageSearchQuery): Promise<ServiceResponse<ChatMessageSearchPage>> =>
+      ipcRenderer.invoke(CHANNELS.search.chatMessages, input),
     query: (input: {
       query: string;
       accountId?: string;

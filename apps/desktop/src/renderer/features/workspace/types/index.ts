@@ -3,6 +3,8 @@ export type { Workspace } from "@/lib/redux/api/workspaceApi";
 export type { Provider } from "@/lib/redux/api/providersApi";
 
 export interface RunEvent {
+  /** Persisted voice rows keep their stream id for reconciliation. */
+  voiceArtifactId?: number;
   id: string;
   type: "log" | "tool_call" | "artifact" | "status";
   content: string;

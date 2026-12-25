@@ -353,7 +353,7 @@ function InfoGroupImpl({
                   </div>
                 </div>
                 {message && (
-                  <Text size="xs" tone="inherit" className="text-accent mt-1.5">
+                  <Text size="xs" tone="inherit" className="text-accent mt-1.5" data-chat-search-text="">
                     {message}
                   </Text>
                 )}
@@ -423,6 +423,7 @@ function InfoGroupImpl({
                 className={`min-w-13 max-w-full ${isAsyncQuestionReply ? "px-3 py-1.5" : "px-3.5 py-2"} ${promptBubbleStyle}`}
               >
                 <div
+                  data-chat-search-text=""
                   className={`prose prose-sm dark:prose-invert mx-auto w-fit max-w-full text-left [&>.document-list:last-child]:mb-0 ${
                     isAsyncQuestionReply
                       ? "[&_.document-paragraph]:text-sm [&_.document-paragraph]:leading-5 [&_.document-paragraph]:my-0.5 [&_.document-divider]:my-2 [&>p:is(:first-child,hr+p)]:text-s [&>p:is(:first-child,hr+p)]:text-primary-700 dark:[&>p:is(:first-child,hr+p)]:text-primary-200"
@@ -599,7 +600,7 @@ function InfoGroupImpl({
 
   if (event.type === "artifact" && event.metadata?.source === "assistant_welcome") {
     const setup = (event.metadata.question as AssistantWelcomeQuestion | undefined)?.profileSetup;
-    const body = <div className={bubble ? MESSAGE_BUBBLE : "py-3"}><AgentMarkdown>{event.content}</AgentMarkdown></div>;
+    const body = <div data-chat-search-text="" className={bubble ? MESSAGE_BUBBLE : "py-3"}><AgentMarkdown>{event.content}</AgentMarkdown></div>;
     return <div className="space-y-3 text-sm text-primary-900 dark:text-primary-100">
       {setup?.saved && <AssistantProfileSetupHistory setup={setup} recordedAt={event.timestamp} showFooter={bubble} />}
       {bubble ? <AssistantSetupMessage content={event.content} receivedAt={setup?.savedAt ?? event.timestamp}>{body}</AssistantSetupMessage> : body}
@@ -1113,7 +1114,7 @@ function ArtifactBody({
 
   return (
     <div className={`overflow-hidden ${bubble ? MESSAGE_BUBBLE : ""}`}>
-      <div className="prose prose-sm dark:prose-invert max-w-none relative">
+      <div data-chat-search-text="" className="prose prose-sm dark:prose-invert max-w-none relative">
         <AgentMarkdown
           className={isRevealing ? "streaming-text" : undefined}
           isStreaming={isRevealing || interrupted}

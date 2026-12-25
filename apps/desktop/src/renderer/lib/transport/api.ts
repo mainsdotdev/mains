@@ -30,6 +30,9 @@ function method<F extends AsyncFn>(channel: string): F {
 }
 
 export const appApi = {
+  search: {
+    chatMessages: method<typeof window.api.search.chatMessages>(CHANNELS.search.chatMessages),
+  },
   playbooks: {
     uploadFile: method<typeof window.api.playbooks.uploadFile>(CHANNELS.playbooks.uploadFile),
     readFile: method<typeof window.api.playbooks.readFile>(CHANNELS.playbooks.readFile),

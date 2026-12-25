@@ -1,7 +1,16 @@
 import type { Assistant } from "@mains/contracts/assistants";
 import { runHandoffSourceId } from "@mains/contracts/run-handoff";
 import type { PlanDecisionResult } from "@mains/contracts/plan-decision";
-import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useContext, useEffect } from "react";
+import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect } from "react";
+import { CHAT_SEARCH_QUERY_LIMIT } from "@mains/contracts/search";
+import type { RunHistoryCursor } from "@mains/contracts/runs";
+import { PaneFocusContext } from "@/hooks/pane-context";
+import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
+import { matchesKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
+import { getCommandMenuOpen } from "@/features/command-menu/command-menu-bridge";
+import { BrowserFindBar } from "./browser-find-bar";
+import { useChatSearch } from "../hooks/use-chat-search";
+import { chatSearchArtifactId, highlightChatMatch } from "../lib/chat-search-highlight";
 import { OpenWorkspaceEditorPaneContext } from "@/components/layout/split/context";
 import {
   ToolCallGroup,
@@ -241,6 +250,7 @@ function AgentTurnMessagesAccordion({
   previousToolSummary,
   renderGroup,
   isRunInProgress,
+  showSearchMatch,
 }: {
   previousSegments: number[][];
   planBreakoutIndices: number[];
@@ -250,6 +260,7 @@ function AgentTurnMessagesAccordion({
   previousToolSummary: string;
   renderGroup: (index: number) => ReactNode;
   isRunInProgress: boolean;
+  showSearchMatch: boolean;
 }) {
   const [open, setOpen] = useTranscriptValue("turn-open", false);
 
@@ -258,7 +269,14 @@ function AgentTurnMessagesAccordion({
     queueMicrotask(() => setOpen(false));
   }, [isRunInProgress, setOpen]);
 
-  const expanded = isRunInProgress || open;
+  useLayoutEffect(() => {
+    if (!showSearchMatch || isRunInProgress) return;
+    let current = true;
+    queueMicrotask(() => { if (current) setOpen(true); });
+    return () => { current = false; };
+  }, [isRunInProgress, setOpen, showSearchMatch]);
+
+  const expanded = isRunInProgress || open || showSearchMatch;
 
   const messageLabel =
     previousMessageCount === 0
@@ -291,11 +309,12 @@ function AgentTurnMessagesAccordion({
             <Button
               type="button"
               onClick={() => setOpen((v) => !v)}
+              aria-expanded={expanded}
               className="group w-full flex flex-wrap items-center gap-x-1 gap-y-0.5 text-left text-s text-primary-600 dark:text-primary-400 font-sans cursor-pointer hover:text-primary-800 dark:hover:text-primary-200 transition-colors"
             >
               <span className="min-w-0 wrap-break-word">{label}</span>
               <ArrowUp
-                className={`size-3.5 shrink-0 translate-y-px opacity-70 transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-90"}`}
+                className={`size-3.5 shrink-0 translate-y-px opacity-70 transition-transform duration-300 ease-out ${expanded ? "rotate-180" : "rotate-90"}`}
               />
             </Button>
           </div>
@@ -304,7 +323,7 @@ function AgentTurnMessagesAccordion({
 
       <div className="flex flex-col gap-1">
         <div
-          className={`grid transition-all duration-300 ease-out ${
+          className={`grid ${showSearchMatch ? "" : "transition-all duration-300 ease-out"} ${
             expanded
               ? "grid-rows-[1fr] opacity-100"
               : "grid-rows-[0fr] opacity-0 pointer-events-none"
@@ -561,9 +580,85 @@ export function WorkspaceEvents({
   // Left-edge navigator: one tick per user message. Built from the same groups
   // the transcript renders, so it can address a turn by group index.
   const turnMarkers = useMemo(() => buildTurnMarkers(eventGroups), [eventGroups]);
-  const { container: transcriptRef, onScroll: onTranscriptScroll, page: pageHistory, onResize: onTranscriptResize } = useTranscriptScroll(
+  const { container: transcriptRef, onScroll: onTranscriptScroll, page: pageHistory, onResize: onTranscriptResize, landOnMessage } = useTranscriptScroll(
     activeTab, currentEvents, hasRunContent, history, transcriptView,
   );
+  const canSearch = isRunTabActive && !!activeRunId && !!history?.loadAt && (!replica || replica.online === true);
+  const search = useChatSearch(canSearch ? activeRunId : null);
+  const hitId = search.hit?.id;
+  const hitTime = search.hit?.timestamp;
+  const matchCursor = useMemo<RunHistoryCursor | undefined>(() => hitId === undefined || hitTime === undefined
+    ? undefined : { id: hitId, timestamp: hitTime, source: "artifact" }, [hitId, hitTime]);
+  const [landing, setLanding] = useState<{ cursor: RunHistoryCursor; error?: string }>();
+  const landingError = landing?.cursor === matchCursor ? landing?.error : undefined;
+  const selectedArtifact = matchCursor && landing?.cursor === matchCursor && !landingError ? matchCursor.id : undefined;
+  const searchBar = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const restoreSearchFocus = useRef(false);
+  const paneFocused = useContext(PaneFocusContext);
+  const findShortcut = useKeyboardShortcutBinding("chat.find");
+  const handleFindShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || getCommandMenuOpen() ||
+        !matchesKeyboardShortcut(event, findShortcut)) return;
+    if (event.target instanceof Element && event.target.closest(
+      'diffs-container, .cm-editor, .monaco-editor, .xterm, [data-browser-panel], [role="dialog"], [data-shortcut-recorder]',
+    )) return;
+    event.preventDefault();
+    const input = searchBar.current?.querySelector("input");
+    if (input) {
+      input.focus();
+      input.select();
+    } else {
+      previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      search.show();
+    }
+  });
+  useEffect(() => {
+    if (!canSearch || !paneFocused) return;
+    const onKeyDown = (event: KeyboardEvent) => handleFindShortcut(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canSearch, paneFocused]);
+  useLayoutEffect(() => {
+    if (search.open || !restoreSearchFocus.current) return;
+    restoreSearchFocus.current = false;
+    const previous = previousFocus.current;
+    if (previous?.isConnected) previous.focus();
+    previousFocus.current = null;
+  }, [search.open]);
+
+  const loadSearchMatch = useEffectEvent(async (hit: RunHistoryCursor, signal: AbortSignal) => {
+    if (!eventGroups.some(group => chatSearchArtifactId(group.events[0]) === hit.id)) {
+      await history?.loadAt?.(hit, signal);
+    }
+  });
+  useEffect(() => {
+    if (!matchCursor) return;
+    const request = new AbortController();
+    void loadSearchMatch(matchCursor, request.signal).then(
+      () => { if (!request.signal.aborted) setLanding({ cursor: matchCursor }); },
+      () => { if (!request.signal.aborted) setLanding({ cursor: matchCursor, error: "Couldn't load message" }); },
+    );
+    return () => request.abort();
+  }, [matchCursor]);
+
+  const scrolledMatch = useRef<typeof search.hit>(undefined);
+  const paintSearchMatch = useEffectEvent((message: HTMLElement, hit: NonNullable<typeof search.hit>) => {
+    const highlight = highlightChatMatch(message, search.query.trim(), hit.occurrence);
+    if (scrolledMatch.current !== hit) {
+      landOnMessage(highlight.target);
+      scrolledMatch.current = hit;
+    }
+    return highlight.clear;
+  });
+  useLayoutEffect(() => {
+    if (!selectedArtifact || !matchCursor || !search.hit) { scrolledMatch.current = undefined; return; }
+    const message = transcriptRef.current?.querySelector<HTMLElement>(`[data-search-artifact="${selectedArtifact}"]`);
+    if (message) return paintSearchMatch(message, search.hit);
+    // A history projection can replace an artifact with another presentation.
+    const ticket = requestAnimationFrame(() => setLanding({ cursor: matchCursor, error: "Message unavailable" }));
+    return () => cancelAnimationFrame(ticket);
+  }, [selectedArtifact, eventGroups, matchCursor, search.hit, transcriptRef]);
   const scrollToTurn = useCallback((marker: TurnMarker) => {
     transcriptRef.current
       ?.querySelector(`[data-group-index="${marker.index}"]`)
@@ -595,6 +690,7 @@ export function WorkspaceEvents({
       if (!group) return null;
       const modelChange = modelChanges.get(index);
       const firstEvent = group.events[0];
+      const searchArtifact = chatSearchArtifactId(firstEvent);
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
       const artifactId = sessionBarForThis?.forkMessageArtifactId;
@@ -623,6 +719,8 @@ export function WorkspaceEvents({
             canUndo={!isRunning}
           />
         ) : null;
+      const info = <InfoGroup group={group} bubble={appearance === "assistant"} runId={activeRun?.id}
+        providerId={promptProviders.get(index) ?? transcriptProviderId} floatingChat={floatingChat} />;
 
       return (
         <TranscriptItemScope key={group.id} id={group.id}>
@@ -675,15 +773,13 @@ export function WorkspaceEvents({
             ) : (
               <ToolCallGroup group={group} />
             )
-          ) : (
-            <InfoGroup
-              group={group}
-              bubble={appearance === "assistant"}
-              runId={activeRun?.id}
-              providerId={promptProviders.get(index) ?? transcriptProviderId}
-              floatingChat={floatingChat}
-            />
-          )}
+          ) : searchArtifact ? (
+            <div data-search-artifact={searchArtifact}
+              data-search-selected={searchArtifact === selectedArtifact || undefined}
+              className="flow-root">
+              {info}
+            </div>
+          ) : info}
           {group.type !== "prompt_suggestion" && turnChangesCard}
           {group.type !== "prompt_suggestion" && (sessionBarForThis ? (
             <SessionTimeBar
@@ -722,6 +818,7 @@ export function WorkspaceEvents({
       modelChanges,
       providerModels,
       activeCompaction,
+      selectedArtifact,
     ],
   );
 
@@ -733,8 +830,11 @@ export function WorkspaceEvents({
       render: () => <TranscriptItemScope id={id}><div className={hasWelcomeMessages ? "space-y-4" : "group/agent-turn space-y-4"}>{row.kind === "flat"
         ? row.indices.map(renderGroupAt)
         : <AgentTurnMessagesAccordion {...row} renderGroup={renderGroupAt}
+          showSearchMatch={!!selectedArtifact && row.previousSegments.some(segment => segment.some(
+            index => chatSearchArtifactId(eventGroups[index]?.events[0]) === selectedArtifact,
+          ))}
           isRunInProgress={isRunning && !history?.historical && !suppressLiveAccordionForStaleEvents && rowIndex === turnRenderRows.length - 1} />}{row.suggestionIndices?.map(renderGroupAt)}</div></TranscriptItemScope> };
-  }), [turnRenderRows, eventGroups, renderGroupAt, isRunning, history?.historical, suppressLiveAccordionForStaleEvents, appearance]);
+  }), [turnRenderRows, eventGroups, renderGroupAt, isRunning, history?.historical, suppressLiveAccordionForStaleEvents, appearance, selectedArtifact]);
 
   const activeTool = useMemo(() => selectActiveTool(currentEvents), [currentEvents]);
   const hasStreamingResponse = useMemo(() => appearance === "assistant" ? isAssistantReplyStreaming(displayEvents) : displayEvents.some((event) =>
@@ -776,6 +876,27 @@ export function WorkspaceEvents({
     <TranscriptViewProvider view={transcriptView}><ToolActivityPresenceProvider><Text as="div" size="sm" tone="inherit" className="group/voice-chat relative h-full flex flex-col">
       {/* Content area */}
       <div className="flex-1 min-h-0 overflow-hidden relative">
+        {search.open && (
+          <div ref={searchBar} role="search"
+            className="absolute top-2 right-3 z-10 w-88 max-w-[calc(100%-1.5rem)] rounded-xl border border-primary-200 bg-primary-50 shadow-lg dark:border-primary-800 dark:bg-primary-950"
+            onKeyDown={(event) => {
+              if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                search.move(event.key === "ArrowDown" ? 1 : -1);
+              }
+            }}>
+            <BrowserFindBar label="Find in conversation" className="border-b-0" query={search.query} maxLength={CHAT_SEARCH_QUERY_LIMIT}
+              matches={search.total} activeMatchOrdinal={search.ordinal}
+              status={landingError ?? search.status}
+              onQueryChange={search.change} onPrevious={() => search.move(-1)} onNext={() => search.move(1)}
+              onClose={() => { restoreSearchFocus.current = true; search.close(); }} />
+            {(search.error || landingError) && <div className="flex items-center gap-2 border-t border-primary-200/50 px-2 py-1 text-xs dark:border-primary-800/50">
+              {search.error && <span className="min-w-0 wrap-break-word">{search.error}</span>}
+              <Button variant="ghost" onClick={search.retry}>Retry</Button>
+            </div>}
+          </div>
+        )}
         {isNewRunActive && !isSubmitting && (
           <div className="h-full min-h-0 shrink-0" aria-hidden />
         )}

@@ -1,6 +1,6 @@
 import { getRuntimeOS } from "./runtime-platform";
 
-export type KeyboardShortcutScope = "app" | "browser" | "composer" | "editor" | "settings";
+export type KeyboardShortcutScope = "app" | "browser" | "chat" | "composer" | "editor" | "settings";
 
 export type KeyboardShortcutCategory =
   | "General"
@@ -145,6 +145,14 @@ export const KEYBOARD_SHORTCUTS = [
     category: "Browser",
     scope: "browser",
     defaultBinding: "Command+L",
+  },
+  {
+    id: "chat.find",
+    title: "Find in conversation",
+    description: "Search messages in the active conversation",
+    category: "Navigation",
+    scope: "chat",
+    defaultBinding: "Command+F",
   },
   {
     id: "browser.find",

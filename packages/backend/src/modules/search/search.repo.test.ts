@@ -15,6 +15,7 @@ vi.mock("../../db/client", () => ({
 
 import { buildFtsQuery, searchRepo } from "./search.repo";
 import { searchService } from "./search.service";
+import { runsRepo } from "../runs/runs.repo";
 
 describe("searchRepo full-text chat search", () => {
   beforeEach(() => {
@@ -67,6 +68,56 @@ describe("searchRepo full-text chat search", () => {
       '"C"* AND "gyro"* AND "OR"* AND "precession"*',
     );
     expect(buildFtsQuery("🛰️")).toBeNull();
+  });
+
+  it("pages matches within one conversation and uses the same message cursor as bounded history", () => {
+    const insert = sqlite.prepare("INSERT INTO run_artifacts(run_id, kind, content, metadata, created_at) VALUES (?, ?, ?, ?, ?)");
+    const first = Number(insert.run("run-1", "report", "Optik ölçüm", "{}", 11).lastInsertRowid);
+    for (let turn = 0; turn < 140; turn++) {
+      insert.run("run-1", "user-prompt", `Question ${turn}`, "{}", 20 + turn * 2);
+      insert.run("run-1", "report", `Ölçüm ${turn}`, "{}", 21 + turn * 2);
+    }
+    const speech = '{"voice":true,"streamId":"speech","voiceStartedAt":12000}';
+    insert.run("run-1", "report", "Önceki sesli ölçüm", speech, 399);
+    const voice = Number(insert.run("run-1", "report", "Sesli ölçüm", speech, 400).lastInsertRowid);
+    const otherVoice = Number(insert.run("run-1", "report", "Başka ölçüm", '{"voice":true,"streamId":"other","voiceStartedAt":13000}', 401).lastInsertRowid);
+    insert.run("run-2", "report", "Ölçüm", "{}", 10);
+    insert.run("run-1", "report", "Ölçüm", '{"inputSource":"voice"}', 10);
+    insert.run("run-1", "report", "Ölçüm", '{"isFromSubagent":true}', 10);
+    insert.run("run-1", "user-prompt", "Ölçüm", '{"assistantTaskInput":{"kind":"status"}}', 10);
+    insert.run("run-1", "log", "Ölçüm", "{}", 10);
+
+    const input = { accountId: "account-1", runId: "run-1", query: "olcu", offset: 0 };
+    const matches = searchRepo.findChatMessages(input);
+    expect(matches.total).toBe(143);
+    expect(matches.items).toHaveLength(50);
+    expect(matches.items.slice(0, 3)).toEqual([
+      { id: first, timestamp: 11000, source: "artifact", occurrence: 0 },
+      { id: voice, timestamp: 12000, source: "artifact", occurrence: 0 },
+      { id: otherVoice, timestamp: 13000, source: "artifact", occurrence: 0 },
+    ]);
+    expect(searchRepo.findChatMessages({ ...input, offset: 100 }).items).toHaveLength(43);
+    expect(searchRepo.findChatMessages({ ...input, accountId: "account-2" })).toEqual({ items: [], total: 0 });
+    expect(searchRepo.findChatMessages({ ...input, hiddenProviderId: "codex" })).toEqual({ items: [], total: 0 });
+    expect(runsRepo.findHistoryPage({ runId: input.runId, direction: "latest" }).artifacts.some(row => row.id === first)).toBe(false);
+    const window = runsRepo.findHistoryPage({ runId: input.runId, direction: "newer", cursor: matches.items[0] });
+    expect(window.hasNewer).toBe(true);
+    expect(window.artifacts.map(row => row.id)).toEqual(expect.arrayContaining([first, voice]));
+    expect(window.artifacts.length).toBeLessThan(100);
+  });
+
+  it("counts visible word occurrences and pages through repeated words in the same message", () => {
+    const insert = sqlite.prepare("INSERT INTO run_artifacts(run_id, kind, content, metadata, created_at) VALUES ('run-1', 'report', ?, '{}', ?)");
+    const id = Number(insert.run(`**Blow** ${"blow-up ".repeat(51)} [details](https://example.test/blow) \`blown\``, 1).lastInsertRowid);
+    const lastId = Number(insert.run("A blow", 2).lastInsertRowid);
+    const input = { accountId: "account-1", runId: "run-1", query: "BLOW", offset: 0 };
+    const firstPage = searchRepo.findChatMessages(input);
+    expect(firstPage.total).toBe(54);
+    expect(firstPage.items).toHaveLength(50);
+    expect(firstPage.items.at(-1)).toMatchObject({ id, occurrence: 49 });
+    const secondPage = searchRepo.findChatMessages({ ...input, offset: 50 });
+    expect(secondPage.total).toBe(54);
+    expect(secondPage.items.map(hit => [hit.id, hit.occurrence])).toEqual([[id, 50], [id, 51], [id, 52], [lastId, 0]]);
   });
 
   it("finds account-owned Atlas items, active Mates and Playbooks without exposing their contents", async () => {

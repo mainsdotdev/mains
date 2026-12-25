@@ -15,6 +15,8 @@ import { mergeTranscriptStreams } from "../lib/merge-transcript-streams";
 import type { Run, RunEvent } from "../types";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
+import { PaneFocusContext } from "@/hooks/pane-context";
+import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
 
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
 const auth = vi.hoisted(() => ({
@@ -64,6 +66,64 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("opens chat find in the focused pane and steps through each word occurrence", async () => {
+  const hit = { source: "artifact" as const, id: 5, timestamp: 4000, occurrence: 0 };
+  const old = { ...prompt, id: "artifact-5", timestamp: new Date(4000), content: "Telescope commentary, more on the telescope",
+    metadata: { kind: "report", messagePhase: "commentary" } };
+  const final = { ...prompt, id: "artifact-6", timestamp: new Date(5000), content: "Telescope answer",
+    metadata: { kind: "report", messagePhase: "final_answer" } };
+  const invoke = vi.fn().mockResolvedValue(ok({ items: [hit, { ...hit, occurrence: 1 }, { ...hit, id: 6, timestamp: 5000 }], total: 3 }));
+  setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+  vi.stubGlobal("Highlight", Set);
+  const active = () => [...(highlights.get("mains-chat-search-active") ?? [])][0];
+  try {
+    const history = { hasOlder: false, hasNewer: false, loading: false, error: null, following: true, historical: false,
+      loadOlder: vi.fn(), loadNewer: vi.fn(), loadLatest: vi.fn(), loadAt: vi.fn(), retry: vi.fn(), setFollowing: vi.fn() };
+    const contents = <WorkspaceEvents {...props} runs={[{ ...run, status: "succeeded" }]} currentEvents={[prompt, old, final]} history={history} />;
+    const pane = (focused: boolean) => <PaneFocusContext.Provider value={focused}>
+      <button type="button">Composer control</button>{contents}
+    </PaneFocusContext.Provider>;
+    const view = render(pane(false));
+    const pressFind = (target: Document | HTMLElement) => fireEvent.keyDown(target,
+      { key: "f", code: "KeyF", metaKey: resolveKeyboardShortcut("chat.find", {}) === "Command+F", ctrlKey: resolveKeyboardShortcut("chat.find", {}) === "Control+F" });
+    pressFind(document);
+    expect(view.queryByRole("textbox", { name: "Find in conversation" })).toBeNull();
+    view.rerender(pane(true));
+    expect(view.queryByRole("button", { name: "Find in conversation" })).toBeNull();
+    expect(view.queryByRole("search")).toBeNull();
+    expect(view.queryByText(old.content)).toBeNull();
+    const composer = view.getByRole("button", { name: "Composer control" });
+    composer.focus();
+    pressFind(composer);
+    const input = view.getByRole("textbox", { name: "Find in conversation" });
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "tele" } });
+    await waitFor(() => expect(view.getByText(old.content)).toBeTruthy());
+    expect(view.getByText("1/3 matches")).toBeTruthy();
+    expect(active()?.startOffset).toBe(0);
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.search.chatMessages, [{ query: "tele", runId: run.id, offset: 0 }]);
+    expect(history.loadAt).not.toHaveBeenCalled();
+    expect(history.setFollowing).toHaveBeenCalledWith(false);
+    fireEvent.click(view.getByRole("button", { name: "Next match" }));
+    expect(view.getByText("2/3 matches")).toBeTruthy();
+    expect(active()?.startOffset).toBe(old.content.lastIndexOf("telescope"));
+    expect(history.loadAt).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(view.container.querySelector("[data-search-selected]")?.textContent).toContain(final.content));
+    expect(view.getByText("3/3 matches")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    await waitFor(() => expect(active()?.startOffset).toBe(old.content.lastIndexOf("telescope")));
+    expect(view.getByText("2/3 matches")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(view.queryByRole("textbox", { name: "Find in conversation" })).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(view.getByText(old.content)).toBeTruthy();
+    expect(highlights.size).toBe(0);
+  } finally { vi.unstubAllGlobals(); resetTransport(); }
+});
 
 it("rechecks the failed run's account and models without opening sign-in", async () => {
   const failed: Run = { ...run, providerId: "claude_code", status: "failed", lastError: "Invalid API key" };

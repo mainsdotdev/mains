@@ -1,5 +1,11 @@
+import { sql } from "drizzle-orm";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import type { Nodes } from "mdast";
 import { getSqlite } from "../../db/client";
-import type { ConversationSearchCursor } from "@mains/contracts/search";
+import { CHAT_SEARCH_PAGE_SIZE, chatSearchTerms, chatSearchWordMatcher,
+  type ChatMessageSearchPage, type ConversationSearchCursor } from "@mains/contracts/search";
+import { artifactHistoryTime } from "../../db/schema";
 
 export interface ConversationMatchRow {
   id: string; title: string | null; goal: string | null; providerId: string; mode: string;
@@ -56,22 +62,14 @@ interface MessageSearchRow extends RunSearchRow {
   relevance: number;
 }
 
-const MAX_FTS_TERMS = 12;
-const MAX_FTS_TERM_LENGTH = 64;
-
 /**
  * Turn arbitrary command-menu input into a literal, prefix-enabled FTS5 query.
  * Keeping operators out of user input both avoids syntax errors and makes
  * punctuation-heavy prompts (quotes, paths, C++, etc.) safe to search.
  */
 export function buildFtsQuery(value: string): string | null {
-  const terms = value
-    .normalize("NFKC")
-    .match(/[\p{L}\p{N}]+/gu)
-    ?.slice(0, MAX_FTS_TERMS)
-    .map((term) => term.slice(0, MAX_FTS_TERM_LENGTH))
-    .filter(Boolean);
-  if (!terms?.length) return null;
+  const terms = chatSearchTerms(value);
+  if (!terms.length) return null;
   return terms.map((term) => `"${term}"*`).join(" AND ");
 }
 
@@ -90,11 +88,77 @@ function bindings({ accountId, query, limit }: SearchRepoOptions) {
   };
 }
 
+/** Visit the displayed Markdown text, including link labels and code. */
+function countChatWordMatches(content: string, words: ReturnType<typeof chatSearchWordMatcher>): number {
+  function count(node: Nodes): number {
+    if (node.type === "text" || node.type === "inlineCode" || node.type === "code") {
+      let total = 0;
+      for (const _match of words(node.value)) total++;
+      return total;
+    }
+    return "children" in node ? node.children.reduce((total, child) => total + count(child), 0) : 0;
+  }
+  return count(fromMarkdown(content));
+}
+
 /**
  * Read-only global search projection. Queries stay intentionally bounded and
  * return only the fields the command menu needs to rank and navigate.
  */
 export const searchRepo = {
+  findChatMessages({ accountId, runId, query, offset, hiddenProviderId }: {
+    accountId: string; runId: string; query: string; offset: number; hiddenProviderId?: string;
+  }): ChatMessageSearchPage {
+    const ftsQuery = buildFtsQuery(query);
+    if (!ftsQuery) return { items: [], total: 0 };
+    const metadata = sql`CASE WHEN json_valid(run_artifacts.metadata) THEN run_artifacts.metadata ELSE '{}' END`;
+    const statement = new SQLiteSyncDialect().sqlToQuery(sql`
+      SELECT id, ${artifactHistoryTime} AS timestamp, content
+      FROM run_artifacts
+      WHERE run_id = ${runId} AND EXISTS (
+        SELECT 1 FROM runs WHERE id = ${runId} AND account_id = ${accountId}
+        ${hiddenProviderId ? sql`AND provider_id <> ${hiddenProviderId}` : sql``}
+      )
+        AND id IN (SELECT rowid FROM run_artifacts_fts WHERE run_artifacts_fts MATCH ${ftsQuery})
+        AND kind IN ('user-prompt', 'report', 'result')
+        AND coalesce(json_extract(${metadata}, '$.kind'), '') NOT IN ('thinking', 'tool_progress')
+        AND coalesce(json_extract(${metadata}, '$.source'), '') NOT IN (
+          'agent_thinking_streaming', 'assistant.reasoning_delta', 'codex_async_questions', 'assistant_assignment', 'html_app_edit_welcome'
+        )
+        AND json_extract(${metadata}, '$.assistantTaskInput') IS NULL
+        AND coalesce(json_extract(${metadata}, '$.isFromSubagent'), 0) <> 1
+        AND json_extract(${metadata}, '$.agentId') IS NULL
+        AND json_extract(${metadata}, '$.parentToolCallId') IS NULL
+        AND json_extract(${metadata}, '$.parentToolUseId') IS NULL
+        AND NOT (coalesce(json_extract(${metadata}, '$.source'), '') = 'agent_message'
+          AND coalesce(json_extract(${metadata}, '$.messagePhase'), '') = 'commentary'
+          AND rtrim(content) GLOB '::browser-complete{title="*"}')
+        AND NOT (kind = 'report' AND coalesce(json_extract(${metadata}, '$.voice'), 0) <> 1
+          AND (coalesce(json_extract(${metadata}, '$.inputSource'), '') = 'voice'
+            OR coalesce(json_type(${metadata}, '$.voiceWorkId'), '') = 'text'))
+        AND (coalesce(json_extract(${metadata}, '$.voice'), 0) <> 1 OR NOT EXISTS (
+          SELECT 1 FROM run_artifacts newer
+          WHERE newer.run_id = ${runId} AND newer.id > run_artifacts.id AND json_valid(newer.metadata)
+            AND (newer.metadata ->> '$.voice') = 1
+            AND (newer.metadata ->> '$.streamId') = json_extract(${metadata}, '$.streamId')
+        ))
+      ORDER BY timestamp, id
+    `);
+    const candidates = getSqlite().prepare<unknown[], { id: number; timestamp: number; content: string }>(statement.sql);
+    const words = chatSearchWordMatcher(query);
+    const items: ChatMessageSearchPage["items"] = [];
+    const end = offset + CHAT_SEARCH_PAGE_SIZE;
+    let total = 0;
+    for (const { id, timestamp, content } of candidates.iterate(...statement.params)) {
+      const next = total + countChatWordMatches(content, words);
+      for (let index = Math.max(total, offset); index < Math.min(next, end); index++) {
+        items.push({ id, timestamp, source: "artifact", occurrence: index - total });
+      }
+      total = next;
+    }
+    return { items, total };
+  },
+
   findConversations(options: SearchRepoOptions & { cursor?: ConversationSearchCursor; hiddenProviderId?: string }): ConversationMatchRow[] {
     const cursor = options.cursor;
     const ftsQuery = buildFtsQuery(options.query);

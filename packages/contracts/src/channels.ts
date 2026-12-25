@@ -523,6 +523,7 @@ export const CHANNELS = {
   search: {
     query: "search:query",
     conversations: "search:conversations",
+    chatMessages: "search:chatMessages",
     workspaceFiles: "search:workspaceFiles",
   },
   runs: {
