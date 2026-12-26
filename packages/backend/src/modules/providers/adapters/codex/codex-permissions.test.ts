@@ -30,7 +30,10 @@ describe("Codex permission discovery and execution policy", () => {
     await expect(readCodexPermissions(h.server)).rejects.toThrow("repeated");
   });
 
-  it.each([{}, { requirements: "invalid" }, { requirements: { allowedSandboxModes: "read-only" } }])("rejects malformed requirements instead of enabling unrestricted choices", async (response) => {
+  it.each([
+    {}, { requirements: "invalid" }, { requirements: { allowedSandboxModes: "read-only" } },
+    { requirements: { allowedApprovalsReviewers: "user" } },
+  ])("rejects malformed requirements instead of enabling unrestricted choices", async (response) => {
     const h = harness();
     h.sendRequest.mockResolvedValueOnce(response);
     await expect(readCodexPermissions(h.server)).rejects.toThrow("invalid managed");
@@ -61,6 +64,17 @@ describe("Codex permission discovery and execution policy", () => {
     expect(() => validateCodexPermissions(catalog, { sandboxMode: "workspace-write" }, "on-request")).toThrow("sandbox mode");
     expect(() => validateCodexPermissions(catalog, { sandboxMode: "read-only" }, "never")).toThrow("approval policy");
     expect(() => validateCodexPermissions({ ...catalog, allowedSandboxModes: [] }, { sandboxMode: "read-only" }, "on-request")).toThrow("sandbox mode");
+  });
+
+  it("normalizes the legacy auto reviewer and leaves the native default available", async () => {
+    const h = harness({ allowedApprovalsReviewers: ["guardian_subagent"] });
+    const catalog = await readCodexPermissions(h.server);
+    expect(catalog.allowedApprovalsReviewers).toEqual(["auto_review"]);
+    expect(() => validateCodexPermissions(catalog, { approvalsReviewer: "auto_review" }, "on-request")).not.toThrow();
+    expect(() => validateCodexPermissions(catalog, { approvalsReviewer: "user" }, "on-request")).toThrow("approval reviewer");
+    const restricted = { ...catalog, allowedApprovalsReviewers: [] };
+    expect(() => validateCodexPermissions(restricted, {}, "on-request")).not.toThrow();
+    expect(() => validateCodexPermissions(restricted, { approvalsReviewer: "auto_review" }, "on-request")).toThrow("approval reviewer");
   });
 
   it("enforces a complete named-profile allowlist even if a profile claims to be allowed", async () => {

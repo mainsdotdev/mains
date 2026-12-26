@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
   voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null; onSelectVoice(voice: string): Promise<boolean> }) => null),
   allowedApprovalPolicies: null as string[] | null,
+  allowedApprovalsReviewers: null as string[] | null,
+  approvalsReviewer: undefined as CodexAdapterConfig["approvalsReviewer"],
   permissionProfile: "",
   memorySettings: {
     supported: true,
@@ -45,7 +47,10 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
   useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
   useConsumeProviderRateLimitResetCreditMutation: () => [mocks.consumeCredit, { isLoading: false }],
-  useGetCodexPermissionsQuery: () => ({ currentData: { allowedApprovalPolicies: mocks.allowedApprovalPolicies } }),
+  useGetCodexPermissionsQuery: () => ({ currentData: {
+    allowedApprovalPolicies: mocks.allowedApprovalPolicies,
+    allowedApprovalsReviewers: mocks.allowedApprovalsReviewers,
+  } }),
   useListWorkspacesQuery: () => ({ currentData: [] }),
   useListCodexHooksQuery: () => ({ currentData: { supported: true, hooks: [], notices: [] }, refetch: vi.fn() }),
   useSetCodexHookEnabledMutation: () => [vi.fn(), { isLoading: false }],
@@ -58,7 +63,10 @@ vi.mock("./provider-settings-shared", () => ({
     provider: { id: "codex", isEnabled: true },
     isLoading: false,
     error: null,
-    config: { sandboxMode: "workspace-write", permissionProfile: mocks.permissionProfile, webSearchMode: mocks.webSearchMode },
+    config: {
+      sandboxMode: "workspace-write", permissionProfile: mocks.permissionProfile,
+      webSearchMode: mocks.webSearchMode, approvalsReviewer: mocks.approvalsReviewer,
+    },
     updateConfig: mocks.updateConfig,
     updating: false,
   }),
@@ -84,6 +92,8 @@ beforeEach(() => {
   mocks.updateConfig.mockReset().mockResolvedValue(true);
   mocks.webSearchMode = undefined;
   mocks.allowedApprovalPolicies = null;
+  mocks.allowedApprovalsReviewers = null;
+  mocks.approvalsReviewer = undefined;
   mocks.permissionProfile = "";
   mocks.accountInfo = undefined;
   mocks.testConnection.mockReset();
@@ -361,6 +371,53 @@ describe("Codex Web Search settings", () => {
 });
 
 describe("Codex provider settings", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("starts on Codex Default without saving an override and lists all three reviewers", () => {
+    render(<CodexSettings />);
+    const picker = screen.getByRole("button", { name: "Approval reviewer" });
+    expect(picker.textContent).toBe("Codex Default");
+    expect(screen.getByText(/Existing chats may keep their current reviewer/)).toBeTruthy();
+    fireEvent.click(picker);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(screen.getByRole("option", { name: /Codex Default/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("option", { name: /Manual/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Auto Review/ })).toBeTruthy();
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [undefined, "Codex Default", /Manual/, "user"],
+    ["user", "Manual", /Auto Review/, "auto_review"],
+    ["auto_review", "Auto Review", /Codex Default/, undefined],
+  ] as const)("changes only the reviewer from %s", async (initial, label, next, value) => {
+    mocks.approvalsReviewer = initial;
+    const success = vi.spyOn(toast, "success").mockReturnValue("");
+    render(<CodexSettings />);
+    const picker = screen.getByRole("button", { name: "Approval reviewer" });
+    expect(picker.textContent).toBe(label);
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("option", { name: next }));
+    expect(mocks.updateConfig.mock.calls).toStrictEqual([[{ approvalsReviewer: value }]]);
+    await waitFor(() => expect(success).toHaveBeenCalledOnce());
+  });
+
+  it("lets users clear a reviewer blocked by managed policy without reporting a failed save as successful", async () => {
+    mocks.allowedApprovalsReviewers = ["user"];
+    mocks.approvalsReviewer = "auto_review";
+    mocks.updateConfig.mockResolvedValueOnce(false);
+    const success = vi.spyOn(toast, "success").mockReturnValue("");
+    render(<CodexSettings />);
+    const picker = screen.getByRole("button", { name: "Approval reviewer" });
+    expect(picker.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(picker);
+    expect(screen.queryByRole("option", { name: /Auto Review/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Manual/ })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name: /Codex Default/ })); });
+    expect(mocks.updateConfig.mock.calls).toStrictEqual([[{ approvalsReviewer: undefined }]]);
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it("keeps approval policy and network access without a permission picker", () => {
     mocks.allowedApprovalPolicies = ["on-request", "untrusted"];
     render(<CodexSettings />);

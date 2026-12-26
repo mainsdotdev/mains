@@ -23,7 +23,7 @@ const binary = process.env.CODEX_BINARY;
 type ResponsesTool = { type: string; external_web_access?: boolean };
 
 /** Local Responses fixture. No model account or user thread is needed. */
-async function localCodex({ goals = false } = {}) {
+async function localCodex({ goals = false, reviewer }: { goals?: boolean; reviewer?: CodexAdapterConfig["approvalsReviewer"] } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mains-native-codex-"));
   const home = path.join(root, "codex");
   const cwd = path.join(root, "workspace");
@@ -105,6 +105,7 @@ async function localCodex({ goals = false } = {}) {
     `openai_base_url = "${apiUrl}"`,
     `chatgpt_base_url = "${apiUrl}"`,
     "check_for_update_on_startup = false",
+    ...(reviewer ? [`approvals_reviewer = "${reviewer}"`] : []),
     'model_provider = "mains-smoke"',
     "[model_providers.mains-smoke]",
     'name = "Mains smoke"',
@@ -138,6 +139,35 @@ it.skipIf(!binary)("checks a real Codex connection without sending a prompt", as
       { step: "models", status: "passed", detail: expect.any(String) },
     ]);
     expect(inputs).toHaveLength(0);
+  } finally {
+    await driver.shutdown?.();
+  }
+}, 35_000);
+
+it.skipIf(!binary)("lets Codex use the thread reviewer on resume and its configured reviewer for new chats", async () => {
+  const { config, cwd, requests } = await localCodex({ reviewer: "auto_review" });
+  const defaults = { ...config, approvalMode: "on-request", sandboxMode: "workspace-write" } as const;
+  const driver = createCodexDriver({ ...defaults, approvalsReviewer: "user" });
+  const request = {
+    runId: "native-reviewer", accountId: "native-smoke",
+    execution: { workspaceId: "native-smoke", cwd }, goal: "Reply in plain text.",
+  };
+  try {
+    const created = await driver.createSession(request);
+    await driver.executePrompt(created.session, created.prompt, () => {}, new AbortController().signal);
+    driver.updateConfig!(defaults);
+    const resumed = await driver.resumeSession!({ ...request, message: "Continue." });
+    expect(resumed.sessionId).toBe(created.sessionId);
+    await driver.createSession({ ...request, runId: "native-reviewer-new" });
+
+    // Codex persists the thread reviewer even after the caller drops its override.
+    const results = requests.mock.calls.flatMap(([method], index) =>
+      method === "thread/start" || method === "thread/resume" ? [requests.mock.settledResults[index]] : []);
+    expect(results).toMatchObject([
+      { value: { approvalsReviewer: "user", approvalPolicy: "on-request" } },
+      { value: { approvalsReviewer: "user", approvalPolicy: "on-request" } },
+      { value: { approvalsReviewer: "auto_review", approvalPolicy: "on-request" } },
+    ]);
   } finally {
     await driver.shutdown?.();
   }

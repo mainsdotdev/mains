@@ -3,7 +3,7 @@
 // Agent/work runtime oriented interfaces for code-writing flows
 // ─────────────────────────────────────────────────────────────
 
-import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import type { CodexApprovalReviewer, CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
 import type { CodexConnectionResult } from "@mains/contracts/codex-connection";
 import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
@@ -1254,8 +1254,10 @@ export interface CodexAdapterConfig extends TextGenerationConfig {
   voiceOrbStyle?: VoiceOrbStyle;
   /** Timeout in milliseconds */
   timeout?: number;
-  /** Approval policy passed to Codex CLI (no interactive hooks — CLI handles internally) */
+  /** When Codex requests approval. */
   approvalMode?: "untrusted" | "on-request" | "never";
+  /** Who reviews eligible requests. Omit to use the native Codex default. */
+  approvalsReviewer?: CodexApprovalReviewer;
   /** Sandbox mode for file/network isolation */
   sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
   permissionProfile?: string;

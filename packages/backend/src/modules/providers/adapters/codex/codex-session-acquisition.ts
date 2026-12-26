@@ -24,6 +24,7 @@ import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import type { MainsToolContext } from "../mains-tools.core";
 import { toCodexDynamicTools } from "../mains-tools.registry";
 import { MainsMcpStdioServer } from "../mains-mcp-server";
+import { isCodexApprovalReviewer } from "@mains/contracts/codex-permissions";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type {
   CodexRunCoordinator,
@@ -358,11 +359,12 @@ export function createCodexSessionAcquisition(
       : config.additionalDirectories ?? [];
     let permissionProfile = typeof overrides.permissionProfile === "string" ? overrides.permissionProfile : config.permissionProfile ?? "";
     const approvalPolicy = mateApprovalMode ?? config.approvalMode ?? "on-request";
+    const approvalsReviewer = isCodexApprovalReviewer(config.approvalsReviewer) ? config.approvalsReviewer : undefined;
     const server = await ensureServer(cwd);
     const catalog = await readCodexPermissions(server, cwd);
     if (mode === "chat") permissionProfile = catalog.profiles.some((profile) => profile.id === ":read-only" && profile.allowed) ? ":read-only" : "";
     const sandbox = mode === "chat" ? "read-only" : mapSandboxMode(sandboxMode);
-    validateCodexPermissions(catalog, { sandboxMode: sandbox, permissionProfile }, approvalPolicy);
+    validateCodexPermissions(catalog, { sandboxMode: sandbox, permissionProfile, approvalsReviewer }, approvalPolicy);
     if (permissionProfile && additionalDirectories.length) throw new Error("Named permission profiles control writable directories. Remove additional directory overrides or choose a legacy sandbox mode.");
     const nativeConfig = permissionProfile ? { model_reasoning_summary: "auto" } : buildCodexConfigOverrides(
       config.networkAccessEnabled !== false,
@@ -373,6 +375,7 @@ export function createCodexSessionAcquisition(
     const plugins = mateIntegrations?.length ? await options.readMatePlugins?.(server, mateIntegrations) : undefined;
     return {
       approvalPolicy,
+      ...(approvalsReviewer && { approvalsReviewer }),
       ...(permissionProfile ? { permissions: permissionProfile } : { sandbox }),
       config: {
         ...nativeConfig,

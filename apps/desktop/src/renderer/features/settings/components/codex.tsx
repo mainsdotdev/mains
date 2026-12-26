@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { isCodexApprovalReviewer } from "@mains/contracts/codex-permissions";
 import { appEvents } from "@/lib/transport";
 import { getTransport } from "@/lib/transport/registry";
-import { Alert, Button, Select, Text, Toggle, toast } from "@/components/ui";
+import { Alert, Button, Select, type SelectOption, Text, Toggle, toast } from "@/components/ui";
 import {
   SettingsSection,
   SettingsRow,
@@ -28,10 +29,7 @@ import { HomeCardSettings } from "./home-card-settings";
 import { CodexVoiceSettings } from "./codex-voice-settings";
 import { CodexHooksSettings } from "./codex-hooks-settings";
 import { CodexConnectionSettings } from "./codex-connection-settings";
-import type { CodexAdapterConfig } from "../../../../shared/adapter.types";
-import type { CodexMemorySetting } from "../../../../shared/adapter.types";
-
-type CodexApprovalMode = NonNullable<CodexAdapterConfig["approvalMode"]>;
+import type { CodexAdapterConfig, CodexMemorySetting } from "../../../../shared/adapter.types";
 import {
   ProviderAccountSection,
   ProviderCliSection,
@@ -50,11 +48,7 @@ import {
   mergeCodexRateLimitUpdate,
 } from "../lib/codex-usage";
 
-const APPROVAL_OPTIONS: Array<{
-  value: CodexApprovalMode;
-  label: string;
-  description: string;
-}> = [
+const APPROVAL_OPTIONS: SelectOption<NonNullable<CodexAdapterConfig["approvalMode"]>>[] = [
   {
     value: "on-request",
     label: "On Request",
@@ -71,6 +65,21 @@ const APPROVAL_OPTIONS: Array<{
     description: "Run without asking for approval",
   },
 ];
+
+const REVIEWER_OPTIONS = [
+  {
+    value: "default", label: "Codex Default", description: "Follow Codex settings",
+    help: "Codex chooses who reviews requests. Existing chats may keep their current reviewer.",
+  },
+  {
+    value: "user", label: "Manual", description: "Review requests yourself",
+    help: "You decide whether to approve or deny each request.",
+  },
+  {
+    value: "auto_review", label: "Auto Review", description: "Codex assesses the risk",
+    help: "Codex reviews eligible requests. Some actions still need your approval.",
+  },
+] as const;
 
 function CodexMemorySection({ providerEnabled }: { providerEnabled: boolean }) {
   const settings = useGetCodexMemorySettingsQuery(PROVIDER_IDS.codex, {
@@ -221,6 +230,12 @@ export default function CodexSettings() {
   const permissions = useGetCodexPermissionsQuery({ id: PROVIDER_IDS.codex }, { skip: !provider?.isEnabled, refetchOnMountOrArgChange: true });
   const allowedPolicies = permissions.currentData?.allowedApprovalPolicies;
   const approvalOptions = APPROVAL_OPTIONS.filter((option) => !allowedPolicies || allowedPolicies.includes(option.value));
+  const allowedReviewers = permissions.currentData?.allowedApprovalsReviewers;
+  const reviewer = isCodexApprovalReviewer(config.approvalsReviewer) ? config.approvalsReviewer : "default";
+  const reviewerOptions = REVIEWER_OPTIONS.filter(({ value }) =>
+    value === "default" || !allowedReviewers || allowedReviewers.includes(value));
+  const selectedReviewer = reviewerOptions.find(({ value }) => value === reviewer);
+  const approvalSettingsDisabled = !permissions.currentData || !!permissions.error || updating;
   const voices = useGetProviderRealtimeVoicesQuery(PROVIDER_IDS.codex, {
     skip: !provider?.isEnabled,
     refetchOnMountOrArgChange: true,
@@ -531,12 +546,31 @@ export default function CodexSettings() {
             value={approvalMode}
             aria-label="Approval policy"
             options={approvalOptions}
-            disabled={!permissions.currentData || !!permissions.error || updating}
+            disabled={approvalSettingsDisabled}
             onChange={(value) => {
               updateConfig({ approvalMode: value });
               const label =
                 APPROVAL_OPTIONS.find((o) => o.value === value)?.label ?? value;
               toast.success(`Approval: ${label}`);
+            }}
+          />
+        </SettingsRow>
+        <SettingsDivider />
+        <SettingsRow
+          {...SETTINGS_SEARCH.codex.approvalReviewer}
+          description={selectedReviewer?.help ?? "Your organization no longer allows this reviewer. Choose another option."}
+        >
+          <Select
+            aria-label="Approval reviewer"
+            value={reviewer}
+            options={reviewerOptions}
+            placeholder="Choose a reviewer"
+            aria-invalid={!selectedReviewer}
+            disabled={approvalSettingsDisabled}
+            onChange={async (value) => {
+              const transport = getTransport();
+              const saved = await updateConfig({ approvalsReviewer: value === "default" ? undefined : value });
+              if (saved && transport === getTransport()) toast.success("Approval reviewer saved");
             }}
           />
         </SettingsRow>

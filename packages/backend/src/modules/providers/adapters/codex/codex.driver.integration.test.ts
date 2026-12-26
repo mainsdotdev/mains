@@ -467,6 +467,49 @@ describe("codex.driver / app-server protocol", () => {
     expect(readProtocolLog(logPath).find((entry) => entry.method === "permissionProfile/list")?.params).toMatchObject({ cwd: request("profile-source").execution.cwd });
   });
 
+  it("uses the current approval reviewer on start, resume and fork and clears the override on reset", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-reviewer-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const config = { binary: fixtureBinary, timeout: 2000, sandboxMode: "workspace-write" } as const;
+    const driver = createCodexDriver({ ...config });
+    drivers.push(driver);
+    const source = request("reviewer-source");
+    const created = await driver.createSession(source);
+    await driver.executePrompt(created.session, created.prompt, () => {}, new AbortController().signal);
+
+    driver.updateConfig!({ ...config, approvalsReviewer: "user" });
+    const resumed = await driver.resumeSession!({
+      ...source, message: "Continue", configSnapshot: { sandboxMode: "danger-full-access" },
+    });
+    await driver.executePrompt(resumed.session, resumed.prompt, () => {}, new AbortController().signal);
+    driver.updateConfig!({ ...config, approvalsReviewer: "auto_review" });
+    await driver.forkSession!({ ...request("reviewer-fork"), sourceRunId: source.runId, message: "Fork" });
+    driver.updateConfig!({ ...config });
+    await driver.resumeSession!({ ...source, message: "Use the native default" });
+
+    const threads = readProtocolLog(logPath).filter(({ method }) =>
+      ["thread/start", "thread/resume", "thread/fork"].includes(String(method)));
+    expect(threads).toMatchObject([
+      { method: "thread/start", params: { sandbox: "workspace-write", approvalPolicy: "on-request" } },
+      { method: "thread/resume", params: { threadId: created.sessionId, sandbox: "danger-full-access", approvalPolicy: "on-request", approvalsReviewer: "user" } },
+      { method: "thread/fork", params: { threadId: created.sessionId, sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review" } },
+      { method: "thread/resume", params: { threadId: created.sessionId, sandbox: "workspace-write", approvalPolicy: "on-request" } },
+    ]);
+    expect(threads[0].params).not.toHaveProperty("approvalsReviewer");
+    expect(threads[3].params).not.toHaveProperty("approvalsReviewer");
+  });
+
+  it("checks the managed policy before applying a saved approval reviewer", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_REQUIREMENTS", JSON.stringify({ allowedApprovalsReviewers: ["user"] }));
+    const driver = createCodexDriver({ binary: fixtureBinary, approvalsReviewer: "auto_review" });
+    drivers.push(driver);
+    await expect(driver.createSession(request("blocked-reviewer"))).rejects.toThrow("approval reviewer");
+    driver.updateConfig!({ binary: fixtureBinary });
+    await expect(driver.createSession(request("default-reviewer"))).resolves.toMatchObject({ sessionId: "thread-1" });
+  });
+
   it("applies the current Web Search preference on start, resume, and fork", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-web-search-"));
     tempDirs.push(tempDir);

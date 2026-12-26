@@ -84,6 +84,7 @@ export const SETTINGS_SEARCH = {
     memory: setting("memory", "Conversation memory", "saved memories"),
     hooks: setting("hooks", "Hooks"),
     approvalPolicy: setting("approval-policy", "Approval Policy", "ask confirmation"),
+    approvalReviewer: setting("approval-reviewer", "Approval Reviewer", "manual auto review codex default"),
     networkAccess: setting("network-access", "Network Access", "internet sandbox"),
     webSearch: setting("web-search", "Web Search", "internet"),
     skipGitCheck: setting("skip-git-check", "Skip Git Check", "repository"),
