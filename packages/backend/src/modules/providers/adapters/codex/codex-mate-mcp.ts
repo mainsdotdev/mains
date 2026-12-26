@@ -6,25 +6,26 @@ import type { CodexAppServerParams, CodexAppServerResult } from "./codex-app-ser
 import { codexMateApps, type CodexMatePluginCatalog } from "./codex-mate-plugins";
 
 type ThreadConfig = NonNullable<CodexAppServerParams<"thread/start">["config"]>;
-
-async function readProviderConfig(server: CodexAppServer, cwd: string) {
-  const { config } = await server.sendRequest("config/read", { includeLayers: false, cwd });
-  return config;
-}
+type ProviderConfig = CodexAppServerResult<"config/read">["config"];
 
 function enabledMcpConfig(value: ThreadConfig[string]): boolean {
   return !!value && typeof value === "object" && !Array.isArray(value) && value.enabled !== false;
 }
 
-export async function readCodexMateMcpServers(server: CodexAppServer): Promise<ThreadConfig> {
-  const { mcp_servers } = await readProviderConfig(server, homedir());
+export function configuredMateMcpServers({ mcp_servers }: ProviderConfig): ThreadConfig {
   return Object.fromEntries(Object.entries(mcp_servers ?? {}).filter(([name, value]) => selectableMateMcpServer(name) && enabledMcpConfig(value)));
 }
 
-export async function codexMateMcpConfig(server: CodexAppServer, selection: readonly string[], cwd = homedir(), catalog?: CodexMatePluginCatalog) {
-  const provider = await readProviderConfig(server, cwd);
+export async function codexMateMcpConfig(
+  readConfig: (cwd: string) => Promise<ProviderConfig>,
+  selection: readonly string[],
+  cwd = homedir(),
+  catalog?: CodexMatePluginCatalog,
+) {
+  const provider = await readConfig(cwd);
   const effective = provider.mcp_servers ?? {};
-  const selected = selection.length ? selectMateMcpServers(await readCodexMateMcpServers(server), selection) : {};
+  const home = selection.length && cwd !== homedir() ? await readConfig(homedir()) : provider;
+  const selected = selection.length ? selectMateMcpServers(configuredMateMcpServers(home), selection) : {};
   for (const [name, config] of Object.entries(selected)) {
     if (!isDeepStrictEqual(effective[name], config)) {
       throw new Error(`The workspace overrides the MCP server “${name}”. Use the provider’s MCP configuration for this Mate.`);

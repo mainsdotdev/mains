@@ -53,6 +53,10 @@ function supportsVoicePreviews(version) {
   return compareVersions(version, "0.176.0") >= 0 && !version.includes("0.176.0-");
 }
 
+function supportsCompactDiscovery(version) {
+  return compareVersions(version, "0.180.0") >= 0 && !version.includes("0.180.0-");
+}
+
 function readBinding(relativePath) {
   return fs.readFileSync(path.join(temporaryRoot, relativePath), "utf8");
 }
@@ -204,10 +208,23 @@ async function smokeRuntime(cliVersion) {
       `${JSON.stringify({ jsonrpc: "2.0", method: "initialized" })}\n`,
     );
 
-    const features = await request("experimentalFeature/list", { limit: 100 });
+    const compact = supportsCompactDiscovery(cliVersion);
+    const features = await request("experimentalFeature/list", compact ? { names: ["plugins"], compact: true } : { limit: 100 });
     if (!Array.isArray(features?.data)) {
       throw new Error("experimentalFeature/list did not return data[]");
     }
+    if (compact) {
+      assert.equal(features.data.length, 0);
+      assert.equal(features.states?.length, 1);
+      const [feature] = features.states;
+      assert.equal(Array.isArray(feature) ? feature[0] : feature.name, "plugins");
+      assert.equal(typeof (Array.isArray(feature) ? feature[2] : feature.enabled), "boolean");
+      assert.equal(features.nextCursor, null);
+    }
+    const settings = await request("config/read", { cwd, includeLayers: false, ...(compact && { excludeOrigins: true }) });
+    for (const name of servers) assert.equal(settings.config.mcp_servers[name].command, process.execPath);
+    if (compact) assert.deepEqual(settings.origins, {});
+
     const skills = await request("skills/list", {
       cwds: [cwd],
       forceReload: false,
@@ -351,6 +368,11 @@ try {
   ]);
   if (supportsRateLimitSummary(versionOutput)) {
     assertContains("v2/GetAccountRateLimitsParams.ts", ["excludeResetCreditDetails?: boolean"]);
+  }
+  if (supportsCompactDiscovery(versionOutput)) {
+    assertContains("v2/ExperimentalFeatureListParams.ts", ["names?: Array<string>", "compact?: boolean"]);
+    assertContains("v2/ExperimentalFeatureListResponse.ts", ["states?: Array<ExperimentalFeatureState>"]);
+    assertContains("v2/ConfigReadParams.ts", ["excludeOrigins?: boolean"]);
   }
   if (compareVersions(versionOutput, "0.175.0") >= 0 && !versionOutput.includes("0.175.0-")) {
     assertContains("v2/SpendControlLimitSnapshot.ts", ["unit: SpendControlUnit"]);

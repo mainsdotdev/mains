@@ -181,6 +181,85 @@ describe("Codex capabilities", () => {
     } finally { capabilities.shutdown(); }
   });
 
+  it.each([
+    { states: [["plugins", "stable", true, false]], allowed: true },
+    { states: [{ name: "plugins", stage: "stable", enabled: true, displayName: "Plugins" }], allowed: true },
+    { states: [["plugins", "stable", false, true]], allowed: false },
+    { states: [["plugins", "removed", true, true]], allowed: false },
+    { states: undefined, allowed: false },
+  ])("checks the effective plugins state in a compact response ($states)", async ({ states, allowed }) => {
+    const sendRequest = vi.fn().mockResolvedValueOnce({ data: [], states, nextCursor: null }).mockResolvedValue({ marketplaces: [] });
+    const server = { sendRequest } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server,
+      getCliHealth: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+    capabilities.enableCompactDiscovery(server);
+    try {
+      expect((await capabilities.listPlugins()).remoteSyncError).toBe(allowed ? null : "Codex plugins feature is disabled or unavailable.");
+      expect(sendRequest.mock.calls.map(([method]) => method)).toEqual(allowed ? ["experimentalFeature/list", "plugin/list"] : ["experimentalFeature/list"]);
+    } finally { capabilities.shutdown(); }
+  });
+
+  it("falls back to paged feature discovery for a rejecting server without changing config reads", async () => {
+    const sendRequest = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("unknown field `names`"), { code: -32600 }))
+      .mockResolvedValueOnce({ data: [{ name: "other", enabled: true }], nextCursor: "page2" })
+      .mockResolvedValueOnce({ data: [{ name: "plugins", enabled: true }], nextCursor: null })
+      .mockResolvedValueOnce({ marketplaces: [] })
+      .mockResolvedValueOnce({ config: { features: { memories: true } } });
+    const server = { sendRequest } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server, getCliHealth: vi.fn() });
+    capabilities.enableCompactDiscovery(server);
+    try {
+      expect((await capabilities.listPlugins()).remoteSyncError).toBeNull();
+      expect(sendRequest.mock.calls.slice(0, 3)).toEqual([
+        ["experimentalFeature/list", { names: ["plugins"], compact: true }],
+        ["experimentalFeature/list", { cursor: null, limit: 100 }],
+        ["experimentalFeature/list", { cursor: "page2", limit: 100 }],
+      ]);
+      expect((await capabilities.getCodexMemorySettings()).memoriesEnabled).toBe(true);
+      expect(sendRequest).toHaveBeenLastCalledWith("config/read", { includeLayers: false, excludeOrigins: true });
+    } finally { capabilities.shutdown(); }
+  });
+
+  it("shares the config fallback across Memory and Mate, keeping fresh values and separate workspace checks", async () => {
+    const home = { mcp_servers: { github: { command: "github" } } };
+    const sendRequest = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Invalid params"), { code: -32602 }))
+      .mockResolvedValueOnce({ config: { features: { memories: false } } })
+      .mockResolvedValueOnce({ config: home })
+      .mockResolvedValueOnce({ config: { mcp_servers: { github: { command: "override" } } } })
+      .mockResolvedValueOnce({ config: home })
+      .mockResolvedValueOnce({ config: { features: { memories: true } } });
+    const server = { sendRequest } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server, getCliHealth: vi.fn() });
+    capabilities.enableCompactDiscovery(server);
+    try {
+      expect((await capabilities.getCodexMemorySettings()).memoriesEnabled).toBe(false);
+      expect((await capabilities.readMateMcpConfig(server, ["github"], os.homedir())).mcp_servers).toEqual(home.mcp_servers);
+      await expect(capabilities.readMateMcpConfig(server, ["github"], "/workspace")).rejects.toThrow("workspace overrides");
+      expect((await capabilities.getCodexMemorySettings()).memoriesEnabled).toBe(true);
+      const base = { includeLayers: false };
+      expect(sendRequest.mock.calls.map(([, params]) => params)).toEqual([
+        { ...base, excludeOrigins: true }, base, { ...base, cwd: os.homedir() },
+        { ...base, cwd: "/workspace" }, { ...base, cwd: os.homedir() }, base,
+      ]);
+    } finally { capabilities.shutdown(); }
+  });
+
+  it("does not repeat discovery reads after an unrelated server error", async () => {
+    const error = Object.assign(new Error("Authentication required"), { code: -32600 });
+    const sendRequest = vi.fn().mockRejectedValue(error);
+    const server = { sendRequest } as unknown as CodexAppServer;
+    const capabilities = createCodexCapabilities({ ensureServer: async () => server, getRunningServer: () => server,
+      getCliHealth: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } });
+    capabilities.enableCompactDiscovery(server);
+    try {
+      expect((await capabilities.listPlugins()).remoteSyncError).toBe(error.message);
+      await expect(capabilities.getCodexMemorySettings()).rejects.toBe(error);
+      expect(sendRequest).toHaveBeenCalledTimes(2);
+    } finally { capabilities.shutdown(); }
+  });
+
   it("retries a failed feature probe instead of retaining its rejected promise", async () => {
     let probes = 0;
     const server = { sendRequest: vi.fn(async (method: string) => {

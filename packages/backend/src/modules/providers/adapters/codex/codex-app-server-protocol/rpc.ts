@@ -20,6 +20,7 @@ import type { AppsListResponse } from "./generated/v2/AppsListResponse";
 import type { AppsReadParams } from "./generated/v2/AppsReadParams";
 import type { AppsReadResponse } from "./generated/v2/AppsReadResponse";
 import type { ConfigBatchWriteParams } from "./generated/v2/ConfigBatchWriteParams";
+import type { ConfigReadParams } from "./generated/v2/ConfigReadParams";
 import type { ConfigValueWriteParams } from "./generated/v2/ConfigValueWriteParams";
 import type { ConfigWriteResponse } from "./generated/v2/ConfigWriteResponse";
 import type { HooksListParams } from "./generated/v2/HooksListParams";
@@ -145,7 +146,7 @@ export interface CodexAppServerRpc {
   "config/batchWrite": RpcMethod<ConfigBatchWriteParams, ConfigWriteResponse>;
   "config/value/write": RpcMethod<ConfigValueWriteParams, ConfigWriteResponse>;
   "config/read": RpcMethod<
-    { includeLayers?: boolean; cwd?: string | null },
+    ConfigReadParams,
     { config: {
       features?: { memories?: boolean } | null;
       memories?: { disable_on_external_context?: boolean } | null;

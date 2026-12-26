@@ -57,7 +57,7 @@ import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import { CodexAppServer } from "./codex-app-server.client";
 import { getCodexInputStatus, type CodexInputHistoryCapabilities } from "./codex-input-history";
 import { codexMcpResourceTarget, createCodexMcpApps } from "./codex-mcp-apps";
-import { assertCodexMateMcpScope, codexMateMcpConfig, readCodexMateMcpServers } from "./codex-mate-mcp";
+import { assertCodexMateMcpScope } from "./codex-mate-mcp";
 import { readCodexMatePlugins, readCodexMatePluginSkills } from "./codex-mate-plugins";
 import { readCodexHomeCards } from "./codex-home-cards";
 import { generateCodexHomeCardImage, isolatedCodexConfig } from "./codex-home-card-image";
@@ -103,6 +103,7 @@ const CODEX_ACCOUNT_VOICE_SETTINGS_VERSION = "0.174.0";
 const CODEX_VOICE_PREVIEW_LANGUAGE_VERSION = "0.176.0";
 const CODEX_STEER_METADATA_VERSION = "0.177.0";
 const CODEX_HISTORY_IMAGE_DEFERRAL_VERSION = "0.178.0";
+const CODEX_COMPACT_DISCOVERY_VERSION = "0.180.0";
 const CONNECTION_CHECK_RPC_TIMEOUT_MS = 10_000;
 
 function parseCodexCliVersion(output: string): string | null {
@@ -255,6 +256,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     warn: logWarn, error: logError, unavailable: isCodexUnavailableThreadError,
   });
   const sessionAcquisition = createCodexSessionAcquisition({
+    readMateMcpConfig: (...args) => capabilities.readMateMcpConfig(...args),
     readMatePlugins: (server, ids) => readCodexMatePlugins(server, capabilities, ids),
     config,
     ensureServer: (cwd) => ensureServer(cwd),
@@ -586,6 +588,9 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     if (supportsStable(CODEX_RATE_LIMIT_SUMMARY_VERSION)) {
       capabilities.enableRateLimitSummary(server);
     }
+    if (supportsStable(CODEX_COMPACT_DISCOVERY_VERSION)) {
+      capabilities.enableCompactDiscovery(server);
+    }
     if (serverVersion && (compareCodexVersions(serverVersion, CODEX_REALTIME_HISTORY_VERSION) ?? -1) >= 0) {
       serversWithRealtimeHistory.add(server);
     }
@@ -752,7 +757,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
         return;
       }
       const { thread: { cwd } } = await server.sendRequest("thread/read", { threadId, includeTurns: false });
-      const config = await codexMateMcpConfig(server, mateMcpServers, cwd);
+      const config = await capabilities.readMateMcpConfig(server, mateMcpServers, cwd);
       await resumeCodexThreadWithConfig(server, { threadId, excludeTurns: true, cwd, config });
       await assertCodexMateMcpScope(server, threadId, config);
     })();
@@ -1152,7 +1157,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
     uninstallPlugin: usingServer(capabilities.uninstallPlugin),
     setPluginEnabled: usingServer(capabilities.setPluginEnabled),
     listConnectors: usingServer(capabilities.listConnectors),
-    listMateMcpServers: usingServer(async () => Object.keys(await readCodexMateMcpServers(await ensureServer()))),
+    listMateMcpServers: usingServer(capabilities.listMateMcpServers),
     listMateIntegrations: usingServer(async () => (await readCodexMatePlugins(await ensureServer(), capabilities)).plugins.map(plugin => plugin.option)),
     listMatePluginSkills: usingServer(ids => readCodexMatePluginSkills(capabilities, ids)),
     startConnectorOAuth: usingServer(capabilities.startConnectorOAuth),

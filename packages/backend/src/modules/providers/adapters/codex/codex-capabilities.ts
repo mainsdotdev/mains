@@ -38,6 +38,8 @@ import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadCon
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
 import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource, type McpAppLaunchTarget } from "./codex-mcp-apps";
 import { createCodexMcpInventory, type McpInventoryFilter } from "./codex-mcp-inventory";
+import { codexMateMcpConfig, configuredMateMcpServers } from "./codex-mate-mcp";
+import type { CodexMatePluginCatalog } from "./codex-mate-plugins";
 import { connectedHomeCardTargets, isAtlassianHomeCardPlugin } from "./codex-home-cards";
 import { HOME_CARD_SUPPORTED_PLUGINS } from "@mains/contracts/mobile-home-cards";
 
@@ -82,10 +84,9 @@ function isUnsupportedRpc(error: unknown): boolean {
   return /method not found|unknown method|not supported|unsupported method|experimental api/i.test(message);
 }
 
-function rejectsRateLimitParams(error: unknown): boolean {
+function rejectsOptionalParams(error: unknown, pattern: RegExp): boolean {
   if (!(error instanceof Error) || !("code" in error)) return false;
-  return error.code === -32602 || (error.code === -32600 &&
-    /unknown (field|parameter).*excludeResetCreditDetails|invalid type: map, expected unit/i.test(error.message));
+  return error.code === -32602 || (error.code === -32600 && pattern.test(error.message));
 }
 
 let appDirectoryMemo: {
@@ -673,6 +674,8 @@ export function createCodexCapabilities(
     options.logger ?? createLogger("[CodexCapabilities]");
   const voicePreferences = createCodexVoicePreferences(options.ensureServer);
   const summaryReaders = new WeakSet<CodexAppServer>();
+  const compactFeatureReaders = new WeakSet<CodexAppServer>();
+  const originFreeConfigReaders = new WeakSet<CodexAppServer>();
   const oauthAttempts = new Set<ConnectorOAuthAttempt>();
   let catalogRevision = 0;
   let discoveryScope = new AbortController();
@@ -705,19 +708,33 @@ export function createCodexCapabilities(
     async load(_key, context) {
       const server = options.getRunningServer() ?? await options.ensureServer(); context.assertCurrent();
       const cursors = new Set<string>(); let cursor: string | null = null;
-      do {
+      for (;;) {
         context.assertCurrent(); context.retainUntilSettled();
-        const result: CodexAppServerResult<"experimentalFeature/list"> = await server.sendRequest("experimentalFeature/list", { cursor, limit: 100 });
+        const compact = compactFeatureReaders.has(server);
+        let result: CodexAppServerResult<"experimentalFeature/list">;
+        try {
+          result = await server.sendRequest("experimentalFeature/list", compact
+            ? { names: ["plugins"], compact: true, ...(cursor && { cursor }) }
+            : { cursor, limit: 100 });
+        } catch (error) {
+          if (!compact || !rejectsOptionalParams(error, /unknown (field|parameter).*\b(names|compact)\b/i)) throw error;
+          compactFeatureReaders.delete(server);
+          cursor = null;
+          cursors.clear();
+          continue;
+        }
         context.assertCurrent();
-        const feature = result.data.find(({ name }) => name === "plugins");
-        if (feature) {
-          if (!feature.enabled || feature.stage === "removed") throw new Error("Codex plugins feature is disabled or unavailable.");
+        for (const feature of result.states ?? result.data) {
+          const [name, stage, enabled] = Array.isArray(feature) ? feature : [feature.name, feature.stage, feature.enabled];
+          if (name !== "plugins") continue;
+          if (!enabled || stage === "removed") throw new Error("Codex plugins feature is disabled or unavailable.");
           return;
         }
         cursor = result.nextCursor;
-        if (cursor && cursors.has(cursor)) throw new Error("Codex returned a repeated feature cursor.");
-        if (cursor) cursors.add(cursor);
-      } while (cursor);
+        if (!cursor) break;
+        if (cursors.has(cursor)) throw new Error("Codex returned a repeated feature cursor.");
+        cursors.add(cursor);
+      }
       throw new Error("Codex plugins feature is disabled or unavailable.");
     },
   });
@@ -1051,7 +1068,7 @@ export function createCodexCapabilities(
           return usage;
         } catch (error) {
           // Retry only parameter rejections. Remember the older contract on this process.
-          if (!rejectsRateLimitParams(error)) throw error;
+          if (!rejectsOptionalParams(error, /unknown (field|parameter).*excludeResetCreditDetails|invalid type: map, expected unit/i)) throw error;
           summaryReaders.delete(server);
         }
       }
@@ -1062,12 +1079,23 @@ export function createCodexCapabilities(
     }
   }
 
+  async function readConfig(server: CodexAppServer, cwd?: string) {
+    const params = { includeLayers: false, ...(cwd !== undefined && { cwd }) };
+    if (originFreeConfigReaders.has(server)) {
+      try {
+        return (await server.sendRequest("config/read", { ...params, excludeOrigins: true })).config;
+      } catch (error) {
+        if (!rejectsOptionalParams(error, /unknown (field|parameter).*\bexcludeOrigins\b/i)) throw error;
+        originFreeConfigReaders.delete(server);
+      }
+    }
+    return (await server.sendRequest("config/read", params)).config;
+  }
+
   async function getCodexMemorySettings(): Promise<CodexMemorySettings> {
     const server = await options.ensureServer();
     try {
-      const { config } = await server.sendRequest("config/read", {
-        includeLayers: false,
-      });
+      const config = await readConfig(server);
       const enabled = config.features?.memories;
       const disabledOnExternalContext =
         config.memories?.disable_on_external_context;
@@ -1775,6 +1803,17 @@ export function createCodexCapabilities(
     getAccountInfo,
     getRateLimits,
     enableRateLimitSummary(server: CodexAppServer) { summaryReaders.add(server); },
+    enableCompactDiscovery(server: CodexAppServer) {
+      compactFeatureReaders.add(server);
+      originFreeConfigReaders.add(server);
+    },
+    async listMateMcpServers() {
+      const config = await readConfig(await options.ensureServer(), os.homedir());
+      return Object.keys(configuredMateMcpServers(config));
+    },
+    readMateMcpConfig(server: CodexAppServer, selection: readonly string[], cwd?: string, catalog?: CodexMatePluginCatalog) {
+      return codexMateMcpConfig(dir => readConfig(server, dir), selection, cwd, catalog);
+    },
     getCodexPermissions: async (cwd?: string) => readCodexPermissions(await options.ensureServer(cwd), cwd),
     listCodexHooks: async (cwd?: string) => listCodexHooks(await options.ensureServer(), cwd),
     setCodexHookEnabled: async (input: SetCodexHookEnabledInput, cwd?: string) =>

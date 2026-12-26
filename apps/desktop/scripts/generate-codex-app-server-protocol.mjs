@@ -38,6 +38,7 @@ const roots = [
   "v2/HooksListParams.ts",
   "v2/HooksListResponse.ts",
   "v2/ConfigBatchWriteParams.ts",
+  "v2/ConfigReadParams.ts",
   "v2/ConfigValueWriteParams.ts",
   "v2/ConfigWriteResponse.ts",
   "v2/PermissionProfileListParams.ts",

@@ -387,6 +387,39 @@ describe("codex.driver / app-server protocol", () => {
     expect(calls.some(call => call.method === "turn/start")).toBe(false);
   });
 
+  it.each([
+    ["0.180.0", "0.153.0", false],
+    ["0.180.0", "0.179.0", false],
+    ["0.180.0", "0.180.0-alpha.1", false],
+    ["0.153.0", "0.180.0", true],
+  ] as const)("selects feature and config reads by the live server (CLI %s, server %s)", async (cli, version, compact) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-discovery-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", cli);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `codex/${version}`);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_SERVERS", JSON.stringify({ github: { command: "github-fixture" } }));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+
+    await driver.listInstalledPlugins!();
+    expect((await driver.listPlugins!()).remoteSyncError).toBeNull();
+    expect((await driver.getCodexMemorySettings!()).supported).toBe(true);
+    expect(await driver.listMateMcpServers!()).toEqual(["github"]);
+    const mate = request("discovery");
+    await driver.createSession({ ...mate, mateMcpServers: ["github"] });
+
+    const calls = readProtocolLog(log);
+    expect(calls.filter(c => c.method === "experimentalFeature/list").map(c => c.params)).toEqual([
+      compact ? { names: ["plugins"], compact: true } : { cursor: null, limit: 100 },
+    ]);
+    const base = { includeLayers: false, ...(compact && { excludeOrigins: true }) };
+    expect(calls.filter(c => c.method === "config/read").map(c => c.params)).toEqual([
+      base, { ...base, cwd: os.homedir() }, { ...base, cwd: mate.execution.cwd }, { ...base, cwd: os.homedir() },
+    ]);
+  });
+
   it("loads only the Mate’s assigned MCP servers on start, resume, and fork", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-mcp-"));
     tempDirs.push(tempDir);

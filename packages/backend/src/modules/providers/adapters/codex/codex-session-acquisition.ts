@@ -32,7 +32,8 @@ import type {
 } from "./codex-run-coordinator";
 import type { CodexSubAgentRunMeta } from "./codex-event-mapper";
 import { readCodexPermissions, validateCodexPermissions } from "./codex-permissions";
-import { assertCodexMateMcpScope, codexMateMcpConfig } from "./codex-mate-mcp";
+import { assertCodexMateMcpScope } from "./codex-mate-mcp";
+import type { CodexCapabilities } from "./codex-capabilities";
 import type { CodexMatePluginCatalog } from "./codex-mate-plugins";
 import type { AssistantIntegrationId } from "@mains/contracts/assistants";
 import { formatCodexError } from "./codex-event-mapper";
@@ -61,6 +62,7 @@ type CodexTurnStartParams = CodexAppServerParams<"turn/start">;
 interface CodexSessionAcquisitionOptions {
   config: CodexAdapterConfig;
   ensureServer: (cwd?: string) => Promise<CodexAppServer>;
+  readMateMcpConfig: CodexCapabilities["readMateMcpConfig"];
   readMatePlugins?: (server: CodexAppServer, ids: readonly AssistantIntegrationId[]) => Promise<CodexMatePluginCatalog>;
   runCoordinator: CodexRunCoordinator;
   findPersistedSession: (
@@ -380,7 +382,7 @@ export function createCodexSessionAcquisition(
       config: {
         ...nativeConfig,
         web_search: webSearchMode,
-        ...(mateMcpServers && await codexMateMcpConfig(server, mateMcpServers, cwd, plugins)),
+        ...(mateMcpServers && await options.readMateMcpConfig(server, mateMcpServers, cwd, plugins)),
       },
     };
   }
