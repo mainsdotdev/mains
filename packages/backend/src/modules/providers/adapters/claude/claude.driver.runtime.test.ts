@@ -1151,6 +1151,18 @@ esac
     await driver.shutdown?.();
   });
 
+  it.each([
+    { name: "titles", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateTitle!("Fix the login redirect") },
+    { name: "text", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateText!("commit message") },
+    { name: "isolated text", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateText!("welcome profile", { isolated: true }) },
+  ])("keeps one-shot $name out of the saved session history", async ({ generate }) => {
+    const driver = createClaudeDriver({ settingSources: [] });
+    await generate(driver);
+    expect(sdk.query).toHaveBeenCalledOnce();
+    expect(sdk.query.mock.calls[0][0].options.persistSession).toBe(false);
+    await driver.shutdown?.();
+  });
+
   it("isolates welcome generation from tools, MCP, settings and hooks while honoring the profile", async () => {
     const driver = createClaudeDriver({ settingSources: ["user", "project"], permissionMode: "bypassPermissions" });
     expect(await driver.generateText!("welcome profile", { model: "chosen-model", effort: "high", isolated: true })).toBe("ok");

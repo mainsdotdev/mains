@@ -4565,13 +4565,14 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       });
       if (opts?.signal?.aborted) throw new Error("Text generation canceled");
       options.maxTurns = 6;
+      // One-shot calls are never resumed, so keep them out of Claude's session history.
+      options.persistSession = false;
       if (opts?.effort) {
         options.thinking = { type: "adaptive" };
         options.effort = opts.effort as NonNullable<typeof options.effort>;
       }
       if (opts?.isolated) {
         options.tools = [];
-        options.persistSession = false;
         options.permissionMode = "dontAsk";
         options.allowDangerouslySkipPermissions = false;
         options.settings = { ultracode: false };
