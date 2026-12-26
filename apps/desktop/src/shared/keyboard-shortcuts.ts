@@ -1,13 +1,14 @@
 import { getRuntimeOS } from "./runtime-platform";
 
-export type KeyboardShortcutScope = "app" | "browser" | "chat" | "composer" | "editor" | "settings";
+export type KeyboardShortcutScope = "app" | "browser" | "chat" | "composer" | "editor" | "terminal" | "settings";
 
 export type KeyboardShortcutCategory =
   | "General"
   | "Navigation"
   | "Projects"
   | "Browser"
-  | "Editor";
+  | "Editor"
+  | "Terminal";
 
 export const KEYBOARD_SHORTCUTS = [
   {
@@ -256,6 +257,22 @@ export const KEYBOARD_SHORTCUTS = [
     description: "Attach the selected code to the composer",
     category: "Editor",
     scope: "editor",
+    defaultBinding: "Command+L",
+  },
+  {
+    id: "terminal.find",
+    title: "Find in terminal",
+    description: "Search the focused terminal's output",
+    category: "Terminal",
+    scope: "terminal",
+    defaultBinding: "Command+F",
+  },
+  {
+    id: "terminal.addSelection",
+    title: "Add terminal output to chat",
+    description: "Attach the selected terminal output to the composer",
+    category: "Terminal",
+    scope: "terminal",
     defaultBinding: "Command+L",
   },
 ] as const satisfies readonly {

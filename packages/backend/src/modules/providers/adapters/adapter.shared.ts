@@ -1,4 +1,5 @@
 import { readReviewComments } from "@mains/contracts/review-comments";
+import { readTerminalSelections } from "@mains/contracts/terminal";
 import { readAtlasPageMentions } from "@mains/contracts/atlas";
 import { CHAT_MENTION_SOURCE, readChatMentions } from "@mains/contracts/chat-mentions";
 import { presentationAnnotationAttachmentName, readPresentationAnnotations } from "@mains/contracts/presentation-annotations";
@@ -576,6 +577,9 @@ export async function emitUserPromptArtifact(
     options?.context?.flatMap(({ metadata }) => metadata?.source === CHAT_MENTION_SOURCE ? [metadata] : []),
   );
   const reviewComments = readReviewComments((options?.context ?? []).flatMap(({ metadata }) => metadata?.source === "review" ? [metadata] : []));
+  const terminalSelections = readTerminalSelections(options?.context?.flatMap(({ kind, metadata, content }) =>
+    kind === "selection" && metadata?.source === "terminal" ? [{ id: metadata.id, title: metadata.title, text: content }] : [],
+  ));
   const documentAnnotations = readDocumentAnnotations((options?.context ?? []).flatMap(({ metadata }) => metadata?.source === "document" ? [metadata] : []))
     .map((annotation) => {
       const name = documentAnnotationAttachmentName(annotation);
@@ -631,6 +635,7 @@ export async function emitUserPromptArtifact(
       ...(options?.delivery ? { delivery: options.delivery } : {}),
       ...(browserAnnotations.length ? { browserAnnotations } : {}),
       ...(reviewComments.length ? { reviewComments } : {}),
+      ...(terminalSelections.length ? { terminalSelections } : {}),
       ...(presentationAnnotations.length ? { presentationAnnotations } : {}),
       ...(documentAnnotations.length ? { documentAnnotations } : {}),
       attachments: options?.attachments?.map(({ attachmentId, name, type, mimeType, byteSize }) => ({

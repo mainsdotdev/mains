@@ -3,6 +3,7 @@ import {
   contextItemKey,
   groupContextItems,
   isSameContextItem,
+  withoutSubmittedContext,
   type ContextBrowserItem,
   type ContextAppshotItem,
   type ContextCodeItem,
@@ -89,6 +90,16 @@ describe("contextItemKey", () => {
 });
 
 describe("isSameContextItem", () => {
+  it("deduplicates identical output and keeps edits made while a snapshot is sending", () => {
+    const item = { kind: "terminal", title: "Terminal 1", id: "a", text: "  build failed" } as const;
+    const edited = { ...item, text: "  build passed" };
+    expect(isSameContextItem(item, { ...item, id: "b" })).toBe(true);
+    expect(isSameContextItem(item, { ...item, title: "Terminal 2" })).toBe(false);
+    expect(isSameContextItem(item, edited)).toBe(false);
+    expect(withoutSubmittedContext([item], [{ ...item }])).toEqual([]);
+    expect(withoutSubmittedContext([edited], [item])).toEqual([edited]);
+  });
+
   it("never matches across kinds, even on an equal key", () => {
     expect(isSameContextItem(issue("ent-1"), skill("ent-1"))).toBe(false);
   });

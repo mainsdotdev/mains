@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { Button, Input, Text } from "@/components/ui";
 import { ArrowUp, Close, Search } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 
 interface BrowserFindBarProps {
+  inputRef?: RefObject<HTMLInputElement | null>;
   query: string;
   activeMatchOrdinal: number;
   matches: number;
@@ -18,6 +19,7 @@ interface BrowserFindBarProps {
 }
 
 export function BrowserFindBar({
+  inputRef: externalRef,
   query,
   activeMatchOrdinal,
   matches,
@@ -30,12 +32,13 @@ export function BrowserFindBar({
   onNext,
   onClose,
 }: BrowserFindBarProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const localRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalRef ?? localRef;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, []);
+  }, [inputRef]);
 
   return (
     <div className={cn("flex items-center gap-1.5 border-b border-primary-200/50 px-2 py-1.5 dark:border-primary-800/50", className)}

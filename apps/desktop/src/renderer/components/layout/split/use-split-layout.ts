@@ -7,6 +7,7 @@ import { PLAYBOOKS_PATH } from "@/features/playbooks/lib/navigation";
 import { getRouteRunId, WORKSPACE_BASE_PATH } from "@/lib/route-utils";
 import { useAppNavigation } from "@/hooks/use-app-navigation";
 import { composerOwnerKey, workspaceViewKey } from "@/features/workspace/lib/ui-context";
+import type { ContextTerminalItem } from "@/features/workspace/lib/composer-context";
 import { clearWorkspaceTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
 import { useAtlasOwnerKey } from "@/features/atlas/hooks/use-atlas-tabs";
 import type { usePreviewPanel } from "@/hooks/use-preview-panel";
@@ -15,14 +16,14 @@ import type { RootState } from "@/lib/redux";
 import type { Space } from "@/lib/redux/api/spaceApi";
 import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
-import { activateWorkspaceView, clearPendingRunId, forgetWorkspaceChatDraft, openReviewTab, setActiveTab, setComposerContextKey, setEditorMinimized,
+import { activateWorkspaceView, addContextItemForKey, clearPendingRunId, forgetWorkspaceChatDraft, openReviewTab, setActiveTab, setComposerContextKey, setEditorMinimized,
   setPrimaryChatDraft, setReviewMinimized, type WorkspaceState } from "@/lib/redux/slices/workspaceSlice";
 import { selectTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
 import { recordVisit } from "@/lib/redux/slices/recentItemsSlice";
 import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { moveMatePanes, promoteWorkspaceChatPane, saveSplitLayout, type PreviewGroup } from "@/lib/redux/slices/previewSlice";
 import { isRunOwnerKey, isWorkspaceChatDraftOwnerKey, runIdFromOwnerKey } from "../../../../shared/ui-state-keys";
-import { focusPane, hidePane, initialLayout, layoutForPreview, layoutWithWorkspacePane, layoutWithTerminals, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout, type TerminalPane } from "./layout";
+import { focusPane, hidePane, initialLayout, layoutForPreview, layoutWithWorkspacePane, layoutWithTerminals, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout, type TerminalPane, type WorkspaceChatPane } from "./layout";
 
 function chatLayout(group: PreviewGroup | undefined, owner: string) {
   const saved = group?.split && (!group.split.owner || group.split.owner === owner) ? group.split.layout : initialLayout;
@@ -184,6 +185,29 @@ export function useSplitLayout(
     open(reviewPane(id));
   }
 
+  function chatOwner(pane: WorkspaceChatPane) {
+    const profile = allSpaces.find(space => space.id === pane.spaceId);
+    const key = !pane.runId && !profile ? null : composerOwnerKey({
+      backendId: store.getState().backends.activeBackendId, mode: "developer",
+      workspaceId: pane.workspaceId, spaceId: pane.spaceId, providerId: profile?.providerId ?? "", draftId: pane.id }, pane.runId ?? null);
+    return { key, profile };
+  }
+
+  function addTerminalSelection(item: ContextTerminalItem) {
+    // The terminal itself has focus. Use the last chat in this workspace,
+    // even when a narrow window has pushed it out of view.
+    const chat = [...layout.recent].reverse().map(key => layout.panes.find(pane => pane.key === key))
+      .find(pane => pane?.kind === "main" || (pane?.kind === "chat" && pane.workspaceId === workspaceId));
+    const key = chat?.kind === "chat" ? chatOwner(chat).key : ownerKey;
+    if (!key) {
+      toast.error("Choose an available provider in the chat first.");
+      return;
+    }
+    store.dispatch(addContextItemForKey({ key, item }));
+    const target = chat?.key ?? "main";
+    if (!layout.recent.slice(-capacity).includes(target)) select(target);
+  }
+
   function closeWorkspaceChat(visibleKeys: readonly string[]) {
     const { workspace, backends, preview: currentPreview } = store.getState();
     const backendId = backends.activeBackendId;
@@ -201,15 +225,13 @@ export function useSplitLayout(
       return;
     }
 
-    const profile = allSpaces.find(space => space.id === next.spaceId);
-    if (!next.runId && !profile) {
+    const { key: nextOwner, profile } = chatOwner(next);
+    if (!nextOwner) {
       toast.error("Choose an available provider in the other chat first.");
       return;
     }
     const nextWorkspace = next.workspaceId;
     const nextView = workspaceViewKey({ backendId, mode: "developer", workspaceId: nextWorkspace });
-    const nextOwner = composerOwnerKey({ backendId, mode: "developer", workspaceId: nextWorkspace,
-      spaceId: next.spaceId, providerId: profile?.providerId ?? "", draftId: next.id }, next.runId ?? null);
     const previousDraft = workspace.primaryChatDraftByView?.[viewKey];
     if (previousDraft && isWorkspaceChatDraftOwnerKey(ownerKey, backendId ?? "local", workspaceId, previousDraft.id)) {
       store.dispatch(forgetWorkspaceChatDraft({ backendId: backendId ?? "local", workspaceId, draftId: previousDraft.id }));
@@ -276,7 +298,7 @@ export function useSplitLayout(
     capacity, setCapacity, select, owner, groupId: groupId ?? ownerKey, accountId: account?.id ?? "", active, layout, setLayout, preview,
     mainPageId: page, mainBookId: book, mainMateId, mainIcon,
     closeMate: active && mainMateId && layout.panes.some(pane => pane.kind === "mate") ? closeMate : undefined,
-    workspaceChats: workspacePanes, closeWorkspaceChat, closeWorkspaceChatPane, setChatBusy,
+    workspaceChats: workspacePanes, closeWorkspaceChat, closeWorkspaceChatPane, setChatBusy, addTerminalSelection,
     openFileEditor: workspacePanes ? open : null,
     openReview: workspacePanes ? openReview : null,
     open: available && account ? open : null,

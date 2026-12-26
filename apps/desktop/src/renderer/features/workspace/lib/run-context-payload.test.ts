@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildRunContextPayload } from "./run-context-payload";
+import { composerAnnotationPrompt, hasComposerMessage } from "./composer-message";
 import type {
   ContextBrowserItem,
   ContextAppshotItem,
@@ -58,6 +59,18 @@ const appshot = (
 });
 
 describe("buildRunContextPayload", () => {
+  it("sends the exact terminal excerpt once, including indentation, even without a typed message", () => {
+    const item = { kind: "terminal", id: "excerpt", title: "Terminal 1", text: "failed\n  at index.ts:10" } as const;
+    expect(hasComposerMessage("", 0, [item])).toBe(true);
+    expect(composerAnnotationPrompt([item])).toBe("Review the selected terminal output.");
+    const payload = buildRunContextPayload([item]);
+    expect(payload.initialContext).toEqual([{
+      kind: "selection", ref: "Terminal output — Terminal 1", content: item.text,
+      metadata: { source: "terminal", id: "excerpt", title: "Terminal 1" },
+    }]);
+    expect(payload.attachments).toBeUndefined();
+  });
+
   it("omits every context field when nothing is attached", () => {
     const payload = buildRunContextPayload(undefined);
     expect(payload).toEqual({

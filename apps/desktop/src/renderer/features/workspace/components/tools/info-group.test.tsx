@@ -65,6 +65,15 @@ function prompt(metadata: Record<string, unknown> = {}): EventGroup {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
+it("shows sent terminal output as a read-only excerpt", () => {
+  render(<InfoGroup group={prompt({ attachments: [], browserAnnotations: [],
+    terminalSelections: [{ id: "excerpt", title: "Terminal 2", text: "<error>\n  at app.ts" }] })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Terminal 2 · 2 lines" }));
+  const output = screen.getByRole("dialog", { name: "Terminal output" });
+  expect(output.querySelector("pre")?.textContent).toBe("<error>\n  at app.ts");
+  expect(screen.queryByRole("button", { name: /Edit terminal|Delete terminal|Remove all terminal/ })).toBeNull();
+});
+
 it("reveals a fresh app edit welcome character by character and opens it settled later", () => {
   let frameId = 0;
   let now = 0;

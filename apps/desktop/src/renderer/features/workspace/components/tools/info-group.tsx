@@ -61,6 +61,8 @@ import {
 } from "../prompt-markdown";
 import type { BrowserAnnotation } from "@mains/contracts/browser-annotations";
 import { readReviewComments } from "@mains/contracts/review-comments";
+import { readTerminalSelections } from "@mains/contracts/terminal";
+import { TerminalSelectionAttachment } from "../terminal-selection-attachment";
 import { ReviewCommentsAttachment } from "../review-comments-attachment";
 import { PromptBrowserAnnotations } from "./prompt-browser-annotations";
 import { readDocumentAnnotations } from "@mains/contracts/document-annotations";
@@ -321,6 +323,7 @@ function InfoGroupImpl({
         Array.isArray(annotation.elements) && annotation.elements.length > 0,
     );
     const reviewComments = readReviewComments(event.metadata?.reviewComments);
+    const terminalSelections = readTerminalSelections(event.metadata?.terminalSelections);
     const documentAnnotations = [...readDocumentAnnotations(event.metadata?.documentAnnotations), ...readDocumentAnnotations(event.metadata?.presentationAnnotations)];
     const mentions = (event.metadata?.assistantMentions ?? []) as Array<{ id: string; name: string; token: string }>;
     const atlasPages = readAtlasPageMentions(event.metadata?.atlasPageMentions);
@@ -411,6 +414,9 @@ function InfoGroupImpl({
             )}
             {reviewComments.length > 0 && (
               <ReviewCommentsAttachment comments={reviewComments} />
+            )}
+            {terminalSelections.length > 0 && (
+              <TerminalSelectionAttachment selections={terminalSelections} />
             )}
             {documentAnnotations.length > 0 && (
               <DocumentAnnotationsAttachment annotations={documentAnnotations} />

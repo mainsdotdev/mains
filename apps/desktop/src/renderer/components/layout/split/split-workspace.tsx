@@ -1,12 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui";
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, ErrorBoundary, Muted } from "@/components/ui";
 import { Drag, Minus } from "@/components/ui/icons";
 import { PaneFocusContext } from "@/hooks/pane-context";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { LAYOUT_PANEL_ANIM_MS } from "@/lib/layout";
 import { cn } from "@/lib/cn";
-import { WorkspaceTerminal } from "@/features/workspace/components/workspace-terminal";
 import { PlaybookSessionProvider } from "@/features/playbooks/components/playbook-session";
 import { ShellHeader } from "../shell-header";
 import { ResizeHandle } from "../resize-handle";
@@ -19,6 +18,11 @@ import { usePaneDrag } from "./use-pane-drag";
 import type { SplitController } from "./use-split-layout";
 import { ClosePaneButton } from "./close-pane-button";
 import "./split-workspace.css";
+
+// Load search with xterm. Waiting for another chunk after Cmd+F would send
+// fast keystrokes to the shell while the find input is still mounting.
+const WorkspaceTerminal = lazy(() => import("@/features/workspace/components/workspace-terminal")
+  .then(module => ({ default: module.WorkspaceTerminal })));
 
 interface Props {
   controller: SplitController;
@@ -188,7 +192,11 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
       <PaneChromeContext.Provider value={chrome}>
         <PaneFocusContext.Provider value={active ? focused === key : show}>
           {pane.kind === "preview" ? resource :
-            pane.kind === "terminal" ? show && <WorkspaceTerminal key={pane.instanceId} pane={pane} focused={focused === key && !restoring} /> :
+            pane.kind === "terminal" ? show && <ErrorBoundary level="route" key={pane.instanceId}>
+              <Suspense fallback={<Muted>Opening terminal…</Muted>}>
+                <WorkspaceTerminal pane={pane} focused={focused === key && !restoring} onAddSelection={controller.addTerminalSelection} />
+              </Suspense>
+            </ErrorBoundary> :
             <OpenSplitContext.Provider value={controller.open}>
               {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
                 successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} onChatBusy={controller.setChatBusy} closeWorkspaceChatPane={controller.closeWorkspaceChatPane} />}

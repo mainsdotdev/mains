@@ -293,6 +293,7 @@ export function buildRunContextPayload(
     browserSelections,
     appshots,
     codeSelections,
+    terminalSelections,
     reviewComments,
     documentAnnotations,
     mcpApps,
@@ -320,6 +321,12 @@ export function buildRunContextPayload(
     ...browser.initialContext,
     ...documents.initialContext,
     ...codeSelectionsToContext(codeSelections),
+    ...terminalSelections.map(({ id, title, text }) => ({
+      kind: "selection" as const,
+      ref: `Terminal output — ${title}`,
+      content: text,
+      metadata: { source: "terminal", id, title },
+    })),
     ...reviewComments.map(({ kind: _kind, ...comment }) => ({
       kind: "selection" as const,
       ref: `${comment.absolutePath}#${comment.side === "deletions" ? "L" : "R"}${comment.lineNumber}${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `-${comment.endLineNumber}` : ""}`,

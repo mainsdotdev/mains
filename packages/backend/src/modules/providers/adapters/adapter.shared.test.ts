@@ -478,6 +478,20 @@ describe("emitUserPromptArtifact", () => {
     ]);
   });
 
+  it("keeps only explicitly selected terminal output with the user prompt", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const metadata = { source: "terminal", id: "excerpt", title: "Terminal 1" };
+    await emitUserPromptArtifact(onEvent, "why?", { context: [
+      { kind: "selection", metadata: { ...metadata, text: "unrelated" }, content: "failed\n  at app.ts" },
+      { kind: "selection", metadata, content: " " },
+      { kind: "selection", metadata: { ...metadata, source: "editor" }, content: "code" },
+      { kind: "selection", metadata: { source: "terminal" }, content: "missing title" },
+    ] });
+    expect(onEvent.mock.calls[0][0].metadata.terminalSelections).toEqual([
+      { id: "excerpt", title: "Terminal 1", text: "failed\n  at app.ts" },
+    ]);
+  });
+
   it("persists review comments with both diff side and original code, excluding malformed context", async () => {
     const onEvent = vi.fn().mockResolvedValue(undefined);
     const comment = { id: "comment", workspaceId: "ws", filePath: "a.ts", absolutePath: "/repo/a.ts", side: "deletions",

@@ -17,6 +17,7 @@
  */
 
 import type { ReviewComment } from "@mains/contracts/review-comments";
+import type { TerminalSelection } from "@mains/contracts/terminal";
 import type { PresentationAnnotation } from "@mains/contracts/presentation-annotations";
 import type { DocumentAnnotation } from "@mains/contracts/document-annotations";
 import type { AtlasPageMention } from "@mains/contracts/atlas";
@@ -85,6 +86,7 @@ export type ContextReviewItem = { kind: "review" } & ReviewComment;
 export type ContextPresentationItem = { kind: "presentation"; screenshotData: string } & PresentationAnnotation;
 export type ContextDocumentItem = { kind: "document"; screenshotData: string } & DocumentAnnotation;
 export type ContextCodeItem = { kind: "code" } & ContextCodeSelection;
+export type ContextTerminalItem = { kind: "terminal" } & TerminalSelection;
 export interface ContextMcpAppItem {
   kind: "mcp-app";
   id: string;
@@ -111,6 +113,7 @@ export type ContextItem =
   | ContextBrowserItem
   | ContextAppshotItem
   | ContextCodeItem
+  | ContextTerminalItem
   | ContextReviewItem
   | ContextPresentationItem
   | ContextDocumentItem
@@ -139,6 +142,7 @@ export function contextItemKey(item: ContextItem): string {
     case "browser":
     case "appshot":
     case "code":
+    case "terminal":
     case "review":
     case "presentation":
     case "document":
@@ -149,13 +153,13 @@ export function contextItemKey(item: ContextItem): string {
 }
 
 /**
- * Whether an incoming item is already in context. Every kind but `code` answers
- * that with its removal key; a code selection's uuid is minted fresh on each
- * capture, so what makes two of them the same is the span they cover.
+ * Selections receive a fresh id on each capture, so compare their content
+ * and source when deciding whether to add a second copy.
  */
 export function isSameContextItem(a: ContextItem, b: ContextItem): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "assistant" && b.kind === "assistant") return a.assistantId === b.assistantId;
+  if (a.kind === "terminal" && b.kind === "terminal") return a.title === b.title && a.text === b.text;
   if (a.kind === "code" && b.kind === "code") {
     return (
       a.filePath === b.filePath &&
@@ -174,6 +178,7 @@ export function withoutSubmittedContext(current: readonly ContextItem[], submitt
     item.kind === sent.kind && contextItemKey(item) === contextItemKey(sent) &&
     (item.kind !== "mcp-app" || sent.kind !== "mcp-app" || item.updateId === sent.updateId) &&
     (item.kind !== "browser" || sent.kind !== "browser" || item.comment === sent.comment) &&
+    (item.kind !== "terminal" || sent.kind !== "terminal" || item.text === sent.text) &&
     (item.kind !== "review" || sent.kind !== "review" || item.comment === sent.comment) &&
     (item.kind !== "presentation" || sent.kind !== "presentation" || item.comment === sent.comment) &&
     (item.kind !== "document" || sent.kind !== "document" || item.comment === sent.comment)));
@@ -190,6 +195,7 @@ export interface GroupedContext {
   readonly browserSelections: readonly ContextBrowserItem[];
   readonly appshots: readonly ContextAppshotItem[];
   readonly codeSelections: readonly ContextCodeItem[];
+  readonly terminalSelections: readonly ContextTerminalItem[];
   readonly reviewComments: readonly ContextReviewItem[];
   readonly documentAnnotations: readonly (ContextDocumentItem | ContextPresentationItem)[];
   readonly mcpApps: readonly ContextMcpAppItem[];
@@ -214,6 +220,7 @@ const EMPTY_GROUPED: GroupedContext = Object.freeze({
   browserSelections: [],
   appshots: [],
   codeSelections: [],
+  terminalSelections: [],
   reviewComments: [],
   documentAnnotations: [],
   mcpApps: [],
@@ -237,6 +244,7 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
     browserSelections: [],
     appshots: [],
     codeSelections: [],
+    terminalSelections: [],
     reviewComments: [],
     documentAnnotations: [],
   mcpApps: [],
@@ -269,6 +277,9 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
         break;
       case "code":
         grouped.codeSelections.push(item);
+        break;
+      case "terminal":
+        grouped.terminalSelections.push(item);
         break;
       case "review":
         grouped.reviewComments.push(item);

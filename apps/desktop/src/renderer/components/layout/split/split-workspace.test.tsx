@@ -79,6 +79,9 @@ function ShellContent({ owner, spaces }: { owner: string; spaces?: readonly Spac
     select: id => { select(id); dispatch(selectPreviewTab({ ownerKey: owner, id })); },
   }, undefined, spaces);
   return <>
+    <button onClick={() => controller.addTerminalSelection({
+      kind: "terminal", title: "Terminal 1", id: "selection", text: "log line",
+    })}>Attach output</button>
     <button onClick={() => controller.open?.({ kind: "chat", title: "New chat", id: crypto.randomUUID(),
       workspaceId: "ws-1", spaceId: "codex-space" })}>Add chat</button>
     <button onClick={() => controller.open?.({ kind: "chat", title: "Prior chat", id: "prior", runId: "prior",
@@ -98,6 +101,35 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1100, 600));
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("attaches terminal output once to the most recent chat in the same workspace", () => {
+  const main = runOwnerKey(null, "primary");
+  const draft = composerOwnerKey({ backendId: null, mode: "developer", workspaceId: "ws-1",
+    spaceId: claude.id, providerId: claude.providerId, draftId: "draft" }, null);
+  const group: PreviewGroup = { ...EMPTY_PREVIEW_GROUP, split: { id: "group", owner: "account", layout: {
+    panes: [{ kind: "main", key: "main" },
+      { kind: "chat", key: "chat:draft", id: "draft", title: "Local", workspaceId: "ws-1", spaceId: claude.id },
+      { kind: "chat", key: "chat:other", id: "other", title: "Other", workspaceId: "ws-2", spaceId: claude.id, runId: "other" }],
+    recent: ["main", "chat:draft", "chat:other"],
+  } } };
+  const store = configureStore({ reducer: { preview, workspace: workspaceReducer, appSettings,
+    backends: () => ({ activeBackendId: null }) }, preloadedState: { preview: { byOwner: { [main]: group } } } });
+  store.dispatch(activateWorkspaceView({ key: "view", workspaceId: "ws-1", providerId: "codex" }));
+  store.dispatch(setComposerContextKey(main));
+  render(<Provider store={store}><MemoryRouter initialEntries={["/code/ws-1"]}>
+    <ShellContent owner={main} spaces={[claude]} />
+  </MemoryRouter></Provider>);
+  const add = screen.getByText("Attach output");
+  fireEvent.click(add);
+  fireEvent.click(add);
+  const workspace = store.getState().workspace;
+  expect(workspace.contextItems).toEqual([]);
+  expect(workspace.contextItemsByKey[runOwnerKey(null, "other")]).toBeUndefined();
+  expect(workspace.contextItemsByKey[draft]).toEqual([expect.objectContaining({ kind: "terminal", text: "log line" })]);
+  fireEvent.focus(screen.getByRole("textbox", { name: "Draft" }));
+  fireEvent.click(add);
+  expect(store.getState().workspace.contextItems).toHaveLength(1);
+});
 
 it("keeps the primary chat and two fresh drafts in separate visible workspace panes", () => {
   render(<MemoryRouter initialEntries={["/code/ws-1"]}><Shell /></MemoryRouter>);
