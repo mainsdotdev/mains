@@ -512,7 +512,7 @@ describe("in-place handoff", () => {
     expect(note).toContain("edit.ts");
     expect(note).not.toContain("Private worker output");
     expect((await runsRepo.findRunById(sourceRunId))?.configSnapshot).not.toHaveProperty("handoffPending");
-    await runsRepo.updateRun(sourceRunId, { title: "New native title" }, { generatedTitle: true });
+    await runsRepo.updateRun(sourceRunId, { title: "New native title" }, { automaticTitle: "native" });
     expect((await runsRepo.findRunById(sourceRunId))?.title).toBe("My export");
     expect((await runsService.updateRun(sourceRunId, { title: "Renamed" })).title).toBe("Renamed");
     expect((await runsRepo.findTurnsByRun(sourceRunId)).map((turn) => turn.turnIndex)).toEqual([0, 1]);

@@ -32,7 +32,7 @@ export function useSchemaCrud({
   deleteTargetId,
   updateState,
 }: SchemaCrudDeps) {
-  const [updateProvider] = useUpdateProviderMutation();
+  const [updateProvider] = useUpdateProviderMutation({ fixedCacheKey: `provider-settings:${providerId}` });
 
   async function persistConfig(
     newEntries: Record<string, StructuredOutputEntry>,

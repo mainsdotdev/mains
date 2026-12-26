@@ -24,7 +24,11 @@ const { mocks, useAccount } = vi.hoisted(() => {
 });
 
 const provider = { id: "antigravity", config: { effortLevel: "high", mode: "auto" } };
-vi.mock("@/lib/redux/api/providersApi", () => ({ useGetProviderAccountInfoQuery: useAccount }));
+vi.mock("@/lib/redux/api/providersApi", () => ({
+  useGetProviderAccountInfoQuery: useAccount,
+  useGetProviderModelsQuery: () => ({ currentData: [], refetch: vi.fn() }),
+}));
+vi.mock("@/lib/transport", () => ({ appEvents: { providers: { onModelsUpdated: () => () => undefined } } }));
 vi.mock("@/lib/redux/api", () => ({
   useGetProviderAccountInfoQuery: useAccount,
   useDetectInstalledClisQuery: () => ({ data: { antigravity: mocks.installed }, isFetching: false, refetch: mocks.detectRefetch }),

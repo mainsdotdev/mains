@@ -3,7 +3,7 @@
   "type": "commonjs",
   "productName": "Mains",
   "version": "1.2.0",
-  "description": "AI-powered developer workspace",
+  "description": "AI-powered workspace",
   "main": ".vite/build/bootstrap.cjs",
   "publish": {
     "provider": "github",

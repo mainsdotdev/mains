@@ -303,7 +303,7 @@ it.skipIf(!binary)("projects native manual compaction into the existing transcri
   const { db, cleanup } = createTestDb();
   vi.spyOn(client, "getDb").mockReturnValue(db);
   const adapter = createWorkRunAdapter(createCodexDriver(config));
-  adapter.generateTitle = undefined;
+  adapter.generateText = undefined;
   vi.spyOn(adapters, "createWorkAdapter").mockReturnValue(adapter);
   const providerId = "codex";
   createProvider(db, { id: providerId });
@@ -366,7 +366,7 @@ it.skipIf(!binary)("forks at a saved reply, resumes after a restart and isolates
   const { db, cleanup } = createTestDb();
   vi.spyOn(client, "getDb").mockReturnValue(db);
   let adapter = createWorkRunAdapter(createCodexDriver({ ...config }));
-  adapter.generateTitle = undefined;
+  adapter.generateText = undefined;
   const factory = vi.spyOn(adapters, "createWorkAdapter").mockReturnValue(adapter);
   const accountId = "default";
   const providerId = "codex";

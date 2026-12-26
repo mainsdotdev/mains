@@ -4,6 +4,7 @@ import type {
   ModelInfo,
   WorkRunEvent,
 } from "../../../../../shared/adapter.types";
+import { automaticTextModel } from "../automatic-text-model";
 
 interface AcpChoice {
   value?: string;
@@ -56,6 +57,7 @@ export function modelsFromConfigOptions(
   const ids = choices.flatMap((choice) => (typeof choice.value === "string" ? [choice.value] : []));
   const current = currentModelIdFromConfigOptions(options);
   const selected = preferredId && ids.includes(preferredId) ? preferredId : current && ids.includes(current) ? current : ids[0];
+  const textDefault = automaticTextModel(ids, selected);
   const effort = effortLevelsFromConfigOptions(options);
   return choices.flatMap((choice) => {
     if (typeof choice.value !== "string" || !choice.value) return [];
@@ -64,6 +66,7 @@ export function modelsFromConfigOptions(
       id: choice.value,
       displayName: choice.name?.trim() || choice.value,
       isDefault: choice.value === selected,
+      ...(choice.value === textDefault ? { isTextDefault: true } : {}),
       ...(showsEffort ? { supportsEffort: true, supportedEffortLevels: effort } : {}),
     }];
   });

@@ -102,6 +102,7 @@ const appSettingsPersistConfig = {
     "installedAppsHintSeen",
     "dictationLanguage",
     "dictationHintSeen",
+    "textGenerationHintSeen",
   ],
 };
 

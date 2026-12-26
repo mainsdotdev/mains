@@ -7,6 +7,7 @@ import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "../../../../ipc-kit";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
+import { saveNativeTitle } from "../../../runs/native-title";
 import { runsRepo } from "../../../runs/runs.repo";
 import { requestToolApproval } from "../../../runs/user-input-broker";
 import type { ModeId } from "@mains/contracts/modes";
@@ -34,6 +35,7 @@ import { findOpenCodeBinaryPath, providerProcessPath } from "../../providers.uti
 import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
 import { PROVIDER_IDLE_MS } from "../provider-idle";
 import { buildAcpPrompt } from "../acp/acp-prompt";
+import { generateAcpText, selectAcpTextModel } from "../acp/acp-text-generation";
 import { OpenCodeAcpServer } from "./opencode-acp";
 import { ACP_FORM_CLIENT_CAPABILITIES, respondToAcpForm } from "../acp/acp-elicitation";
 import {
@@ -75,35 +77,12 @@ function absoluteCwd(cwd: string | null | undefined): string {
   return path.resolve(cwd);
 }
 
-/** Same cut as the run service's first-line fallback, so a generated title can replace it. */
-function promptFallbackTitle(goal: string): string {
-  const firstLine = goal.split("\n")[0]?.trim() ?? "";
-  if (firstLine.length <= 60) return firstLine;
-  const truncated = firstLine.substring(0, 60);
-  const lastSpace = truncated.lastIndexOf(" ");
-  return (lastSpace > 20 ? truncated.substring(0, lastSpace) : truncated) + "...";
-}
-
-/**
- * Write OpenCode's session title onto the run. A title the user already
- * replaced is left alone; the prompt fallback and OpenCode's placeholder are not.
- */
-async function adoptOpenCodeTitle(runId: string, title: string): Promise<void> {
-  const run = await runsRepo.findRunById(runId);
-  if (!run || run.title === title) return;
-  const current = run.title?.trim() ?? "";
-  const fallback = run.goal ? promptFallbackTitle(run.goal) : "";
-  if (current && current !== fallback && openCodeSessionTitle(current)) return;
-  await runsRepo.updateRun(runId, { title }, { generatedTitle: true });
-  emit("runs:updated", { runId, ts: Date.now() });
-}
-
 async function readOpenCodeTitle(acp: AcpConnection, session: { runId: string; sessionId: string; cwd: string }, signal?: AbortSignal): Promise<void> {
   if (!acp.isRunning) return;
   try {
     const listed = await acp.sendRequest("session/list", { cwd: session.cwd }, 15_000, signal);
     const title = titleFromSessionList(listed, session.sessionId);
-    if (title) await adoptOpenCodeTitle(session.runId, title);
+    if (title) await saveNativeTitle(session.runId, title);
   } catch (error) {
     log.warn("OpenCode session title was not read:", error);
   }
@@ -204,9 +183,16 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
   }
 
   async function initializeServer(scope: AcpRuntimeScope): Promise<void> {
+    // Only text generation brings its own folder. It goes once the process that uses it is gone.
+    const temporary = scope.cwd;
+    if (temporary) scope.defer(() => fs.rmSync(temporary, { recursive: true, force: true }));
     await assertSupportedCli(); scope.check();
     const binaryPath = requireBinary();
-    await scope.native.start(binaryPath, { HOME: os.homedir(), PATH: providerProcessPath(binaryPath) }, scope.signal);
+    await scope.native.start(binaryPath, {
+      HOME: os.homedir(), PATH: providerProcessPath(binaryPath),
+      // The user's Claude instructions must not change a generated text.
+      ...(temporary ? { OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1" } : {}),
+    }, scope.signal);
     scope.check();
     const next = scope.connection;
     const initialized = await next.sendRequest("initialize", {
@@ -333,7 +319,7 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
         if (!update) return;
         rememberCommands(session.cwd, update);
         const title = update.sessionUpdate === "session_info_update" ? openCodeSessionTitle(update.title) : null;
-        if (title) void delivery.project(() => adoptOpenCodeTitle(session.runId, title));
+        if (title) void delivery.project(() => saveNativeTitle(session.runId, title));
         for (const event of projectSessionUpdate(session.projection, update)) void delivery.project(() => onEvent(event));
       },
       onRequest(id, method, params) {
@@ -502,13 +488,15 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
   }
 
   return {
-    async generateText(prompt, opts): Promise<string> {
+    nativeTitles: true,
+
+    async generateText(prompt, options): Promise<string> {
+      options?.signal?.throwIfAborted();
+      lifecycle.check();
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mains-opencode-gen-"));
       return lifecycle.temporary(async (scope) => {
-        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mains-opencode-gen-"));
-        scope.defer(() => fs.rmSync(cwd, { recursive: true, force: true }));
-        const acp = scope.connection;
-        const projection = projectionFor("generateText");
-        let sessionId: string | undefined = undefined;
+        const client = scope.connection;
+        let sessionId: string | undefined;
         scope.beforeStop(async () => {
           if (sessionId && scope.native.isRunning) {
             await scope.native.sendRequest("session/delete", { sessionId, cwd }, 3000).catch((error) => {
@@ -516,39 +504,23 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
             });
           }
         });
-        scope.listen((method, params) => {
-          if (method !== "session/update" || (params as { sessionId?: unknown } | null)?.sessionId !== sessionId) return;
-          const update = sessionUpdateOf(params);
-          if (!update || (update._meta as Record<string, unknown> | undefined)?.["opencode/child-session"]) return;
-          projectSessionUpdate(projection, update);
+        return generateAcpText({
+          label: "OpenCode", client, prompt, options, lifetime: scope.signal,
+          onNotification: scope.listen, onRequest: scope.requests,
+          async open(signal) {
+            const opened = await client.sendRequest("session/new", { cwd, mcpServers: [] }, 30_000, signal) as {
+              sessionId?: string; configOptions?: AcpConfigOption[];
+            };
+            if (!opened.sessionId) throw new Error("OpenCode did not return a text generation session id");
+            sessionId = opened.sessionId;
+            await selectAcpTextModel("OpenCode", client, { sessionId, configOptions: opened.configOptions },
+              { model: options?.model, effort: options?.effort, cliDefault: config.defaultModel }, signal);
+            // Fail if Plan cannot be selected; generation must not inherit Build.
+            await client.sendRequest("session/set_config_option", { sessionId, configId: "mode", value: "plan" }, 15_000, signal);
+            return sessionId;
+          },
         });
-        // Background generation has no interactive approval surface.
-        scope.requests((id, method) => {
-          if (method === "session/request_permission") acp.respond(id, { outcome: { outcome: "cancelled" } });
-          else if (method === "elicitation/create") acp.respond(id, { action: "cancel" });
-          else acp.respondError(id, -32601, `Unhandled OpenCode request ${method}`);
-        });
-        const opened = await acp.sendRequest("session/new", { cwd, mcpServers: [] }) as { sessionId?: string };
-        sessionId = opened.sessionId;
-        if (!sessionId) throw new Error("OpenCode did not return a text generation session id");
-        const model = opts?.model || config.defaultModel;
-        if (model) await acp.sendRequest("session/set_config_option", { sessionId, configId: "model", value: model });
-        // Fail if Plan cannot be selected; generation must not inherit Build.
-        await acp.sendRequest("session/set_config_option", { sessionId, configId: "mode", value: "plan" });
-        const instruction = [opts?.system, "Generate only the requested text from the supplied context. Do not use tools or ask questions."].filter(Boolean).join("\n\n");
-        const result = await acp.sendRequest("session/prompt", {
-          sessionId,
-          prompt: [{ type: "text", text: `${instruction}\n\n${prompt}` }],
-        }, Math.min(config.timeout ?? 30_000, 30_000)) as { stopReason?: string };
-        if (result.stopReason !== "end_turn") {
-          throw new Error(result.stopReason === "refusal" ? "OpenCode refused the request"
-            : result.stopReason === "cancelled" ? "OpenCode text generation was canceled"
-            : "OpenCode text generation ended before the response was complete");
-        }
-        const text = projection.text.trim();
-        if (!text) throw new Error("OpenCode generated an empty response");
-        return text;
-      });
+      }, cwd);
     },
 
     async createSession(request): Promise<AcquiredSession> {

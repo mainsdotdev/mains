@@ -1,16 +1,18 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkRunEvent, WorkRunRequest } from "../../../../../shared/adapter.types";
 import { createAntigravityDriver } from "./antigravity.driver";
+import { createWorkRunAdapter } from "../work-run-core";
 
 const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
   spawn: vi.fn(),
   run: vi.fn(),
+  updateRun: vi.fn(),
   input: vi.fn(),
   approval: vi.fn().mockResolvedValue({ approved: true }),
 }));
@@ -23,8 +25,8 @@ vi.mock("../provider-process", () => ({
   spawnProvider: mocks.spawn,
   killProviderProcess: (child: { close(): void }) => child.close(),
 }));
-vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { findRunById: mocks.run, findInputArtifact: mocks.input } }));
-vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval }));
+vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { findRunById: mocks.run, findInputArtifact: mocks.input, updateRun: mocks.updateRun } }));
+vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval, cancelPendingRequests: vi.fn() }));
 vi.mock("../mains-mcp-server", () => ({
   MainsMcpStdioServer: class {
     mcpConfig = { name: "mains", command: "node", args: [], env: [] };
@@ -75,6 +77,7 @@ class FakeAgy extends EventEmitter {
   requests: Rpc[] = [];
   sessionId = "native-session";
   prompt?: Rpc;
+  deletesSessions = true;
   private model = "hydrogen";
   private mode = "default";
 
@@ -111,6 +114,10 @@ class FakeAgy extends EventEmitter {
     } });
   }
 
+  title(title: string) {
+    this.send({ method: "session/update", params: { sessionId: this.sessionId, update: { sessionUpdate: "session_info_update", title } } });
+  }
+
   finishPrompt(request: Rpc) {
     this.send({ id: request.id, result: { stopReason: "end_turn" } });
   }
@@ -128,7 +135,7 @@ class FakeAgy extends EventEmitter {
         this.send({ id: request.id, result: {
           protocolVersion: 2,
           agentInfo: { name: "antigravity-acp", version: "1.5.22" },
-          agentCapabilities: { sessionCapabilities: { resume: {}, delete: {} }, promptCapabilities: { image: this.acceptsImages } },
+          agentCapabilities: { sessionCapabilities: { resume: {}, ...(this.deletesSessions ? { delete: {} } : {}) }, promptCapabilities: { image: this.acceptsImages } },
         } });
         break;
       case "session/new":
@@ -198,6 +205,140 @@ describe("Antigravity ACP Code provider", () => {
     } finally {
       await driver.shutdown?.();
     }
+  });
+
+  it("leaves no empty conversation behind after listing models with a CLI that cannot delete it over ACP", async () => {
+    mocks.execFile.mockImplementation((_binary, _args, _options, callback) => callback(null, "", ""));
+    mocks.spawn.mockImplementationOnce(() => {
+      const child = Object.assign(new FakeAgy(permissionModes, acceptsImages, manualPrompts), { deletesSessions: false });
+      children.push(child);
+      queueMicrotask(() => child.emit("spawn"));
+      return child;
+    });
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    try {
+      await expect(driver.listModels?.()).resolves.toHaveLength(2);
+      expect(mocks.execFile.mock.calls.map(([binary, args]) => [binary, args])).toEqual(
+        [["/test/agy", ["conversations", "clean", "--yes", "native-session"]]]);
+    } finally { await driver.shutdown?.(); }
+  });
+
+  it("adopts the name Antigravity gives a chat", async () => {
+    manualPrompts = true;
+    const driver = createAntigravityDriver({ binary: "/test/agy" });
+    try {
+      const session = await driver.createSession({
+        runId: "run-1", accountId: "account-1", execution: { workspaceId: "workspace-1", cwd: "/test/worktree" }, goal: "Fix it",
+      });
+      const events: WorkRunEvent[] = [];
+      const completion = driver.executePrompt(session.session, session.prompt, (event) => { events.push(event); }, new AbortController().signal);
+      const child = children[0]!;
+      await vi.waitFor(() => expect(child.prompt).toBeDefined());
+      child.title(" Fix Login Redirect ");
+      child.chunk("Done.");
+      child.finishPrompt(child.prompt!);
+      await expect(completion).resolves.toMatchObject({ status: "succeeded" });
+      expect(mocks.updateRun).toHaveBeenCalledExactlyOnceWith("run-1", { title: "Fix Login Redirect" }, { automaticTitle: "native" });
+      expect(JSON.stringify(events)).not.toContain("Fix Login Redirect");
+      await driver.cleanup?.(session.session);
+    } finally {
+      await driver.shutdown?.();
+    }
+  });
+
+  describe("generateText", () => {
+    const selected = (child: FakeAgy) => child.requests.filter(({ method }) => method === "session/set_config_option")
+      .map(({ params }) => [params?.configId, params?.value]);
+    beforeEach(() => {
+      manualPrompts = true;
+      mocks.execFile.mockImplementation((_binary, _args, _options, callback) => callback(null, "", ""));
+    });
+
+    async function answer(index: number, text: string) {
+      await vi.waitFor(() => expect(children[index]?.prompt).toBeDefined());
+      children[index].chunk(text);
+      children[index].finishPrompt(children[index].prompt!);
+    }
+
+    it("writes one read-only reply with the chosen model and deletes the conversation", async () => {
+      const driver = createAntigravityDriver({ binary: "/test/agy", defaultModel: "hydrogen" });
+      try {
+        const automatic = createWorkRunAdapter(driver).generateText!("The diff", { system: "Commit rules" });
+        await answer(0, " fix: automatic\n");
+        await expect(automatic).resolves.toBe("fix: automatic");
+        // Automatic keeps the saved default model with a light effort.
+        expect(selected(children[0])).toEqual([["thinking", "low"], ["mode", "plan"]]);
+        const prompt = JSON.stringify(children[0].prompt?.params);
+        expect(prompt).toContain("Commit rules");
+        expect(prompt).toContain("The diff");
+
+        const chosen = driver.generateText!("The diff", { model: "carbon", effort: "high" });
+        await answer(1, "fix: chosen");
+        await expect(chosen).resolves.toBe("fix: chosen");
+        expect(selected(children[1])).toEqual([["model", "carbon"], ["thinking", "high"], ["mode", "plan"]]);
+
+        expect(mocks.execFile.mock.calls.map(([binary, args]) => [binary, args])).toEqual(Array(2).fill(
+          ["/test/agy", ["conversations", "clean", "--yes", "native-session"]],
+        ));
+        expect(children.map(({ exitCode }) => exitCode)).toEqual([0, 0]);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it.each([
+      ["1fffa982-a3de-413d-b1cd-4eb9a8927661", ["real-chat"]],
+      ["../brain", ["1fffa982-a3de-413d-b1cd-4eb9a8927661", "real-chat"]],
+    ])("removes the transcript the CLI leaves behind only for its own conversation (%s)", async (sessionId, kept) => {
+      const home = await mkdtemp(join(tmpdir(), "mains-agy-home-"));
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("USERPROFILE", home);
+      const brain = join(home, ".gemini", "antigravity-cli", "brain");
+      for (const id of ["1fffa982-a3de-413d-b1cd-4eb9a8927661", "real-chat"]) await mkdir(join(brain, id), { recursive: true });
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        mocks.spawn.mockImplementationOnce(() => {
+          const child = new FakeAgy(permissionModes, acceptsImages, manualPrompts);
+          child.sessionId = sessionId;
+          children.push(child);
+          queueMicrotask(() => child.emit("spawn"));
+          return child;
+        });
+        const generated = driver.generateText!("The diff");
+        await answer(0, "fix: done");
+        await expect(generated).resolves.toBe("fix: done");
+        expect((await readdir(brain)).sort()).toEqual(kept);
+      } finally {
+        await driver.shutdown?.();
+        vi.unstubAllEnvs();
+        await rm(home, { recursive: true, force: true });
+      }
+    });
+
+    it("refuses an unavailable effort or a missing read-only mode before sending the prompt", async () => {
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        await expect(driver.generateText!("The diff", { model: "carbon", effort: "xhigh" })).rejects.toThrow('"xhigh" effort is unavailable');
+        permissionModes = ["default", "auto"];
+        await expect(driver.generateText!("The diff")).rejects.toThrow("read-only");
+        expect(children.every(({ prompt }) => prompt === undefined)).toBe(true);
+        expect(mocks.execFile).toHaveBeenCalledTimes(2);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("cancels a pending reply and keeps a finished one when deletion fails", async () => {
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      const controller = new AbortController();
+      try {
+        const canceled = expect(driver.generateText!("The diff", { signal: controller.signal })).rejects.toThrow("canceled");
+        await vi.waitFor(() => expect(children[0]?.prompt).toBeDefined());
+        controller.abort();
+        await canceled;
+        expect(mocks.execFile).toHaveBeenCalledOnce();
+        mocks.execFile.mockImplementation((_binary, _args, _options, callback) => callback(new Error("unknown command"), "", ""));
+        const kept = driver.generateText!("The diff");
+        await answer(1, "fix: kept");
+        await expect(kept).resolves.toBe("fix: kept");
+      } finally { await driver.shutdown?.(); }
+    });
   });
 
   it("updates the configured CLI without opening an ACP session", async () => {

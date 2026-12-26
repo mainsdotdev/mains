@@ -39,7 +39,6 @@ export function registerGitFlowIpc(): void {
         message?: string;
         includeUnstaged?: boolean;
         providerId?: string;
-        model?: string;
         push?: boolean;
       }) => gitFlowService.commit(payload),
     ),
@@ -74,7 +73,6 @@ export function registerGitFlowIpc(): void {
         operationId?: string;
         workspaceId: string;
         providerId: string;
-        model?: string;
         includeUnstaged?: boolean;
         preview?: boolean;
       }) => gitFlowService.generateCommitMessage(payload),
@@ -88,7 +86,6 @@ export function registerGitFlowIpc(): void {
         operationId?: string;
         workspaceId: string;
         providerId: string;
-        model?: string;
         base?: string;
       }) => gitFlowService.generatePrBody(payload),
     ),

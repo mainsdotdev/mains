@@ -26,6 +26,7 @@ import { runSessionRegistry } from "../runs/run-session-registry";
 import { gitService, parsePerFileDiffStats, type DiffFileStatus } from "../git";
 import { projectsService } from "../projects";
 import { appSettingsService } from "../appSettings";
+import { cleanTitleLine, generateTaskText } from "../providers/text-tasks";
 import { prAttachmentStorage } from "./pr-attachment-storage";
 import { budgetDiff } from "./diff-budget";
 import { budgetReviewDiff } from "./review-diff-budget";
@@ -186,18 +187,6 @@ function parseShortstat(shortstat: string): {
     additions: parseInt(shortstat.match(/(\d+) insertion/)?.[1] ?? "0", 10),
     deletions: parseInt(shortstat.match(/(\d+) deletion/)?.[1] ?? "0", 10),
   };
-}
-
-/** Strip code fences / surrounding quotes the model sometimes wraps output in. */
-function cleanGenerated(text: string): string {
-  let t = text.trim();
-  if (t.startsWith("```")) {
-    t = t
-      .replace(/^```[a-zA-Z]*\n?/, "")
-      .replace(/\n?```$/, "")
-      .trim();
-  }
-  return t;
 }
 
 type GitWorkspace = {
@@ -455,7 +444,6 @@ export const gitFlowService = {
     workspaceId: string;
     rootPath?: string;
     providerId: string;
-    model?: string;
     includeUnstaged?: boolean;
     stagedDiff?: string;
     /**
@@ -495,11 +483,6 @@ export const gitFlowService = {
       "../providers/adapters/adapter.factory"
     );
     const adapter = createWorkAdapter(provider);
-    if (!adapter.generateText) {
-      throw new Error(
-        `Provider "${provider.displayName}" does not support message generation`,
-      );
-    }
 
     const [instructions, recentSubjects] = await Promise.all([
       this.getCommitInstructions(params.workspaceId),
@@ -522,14 +505,10 @@ export const gitFlowService = {
       : "";
     const prompt = `${examples}Write a commit message for these staged changes:\n\n${diffForPrompt(diff)}`;
 
-    // No model fallback on purpose: left undefined, the driver picks its cheap
-    // one-shot default (e.g. Haiku for Claude) — a commit message doesn't need
-    // the chat model, and the big ones make the commit button hang for 10s+.
-    const text = await adapter.generateText(prompt, {
-      system,
-      model: params.model,
-    });
-    const message = cleanGenerated(text);
+    // An unset model stays the driver's cheap one-shot default (e.g. Haiku for
+    // Claude). A commit message doesn't need the chat model, and the big ones
+    // make the commit button hang for 10s+.
+    const message = await generateTaskText(adapter, provider, "commit", prompt, { system });
     if (!message) throw new Error("Empty commit message generated");
     return message;
   },
@@ -541,7 +520,6 @@ export const gitFlowService = {
   async generatePrBody(params: {
     workspaceId: string;
     providerId: string;
-    model?: string;
     /**
      * The base the PR will target, when the form's picker has moved it off the
      * workspace default. The description has to describe the diff the PR will
@@ -584,11 +562,6 @@ export const gitFlowService = {
       "../providers/adapters/adapter.factory"
     );
     const adapter = createWorkAdapter(provider);
-    if (!adapter.generateText) {
-      throw new Error(
-        `Provider "${provider.displayName}" does not support generation`,
-      );
-    }
 
     // Style examples come from the base only when one was read: without it
     // there is no history that belongs to this PR's repository line, and the
@@ -629,24 +602,10 @@ export const gitFlowService = {
       .filter(Boolean)
       .join("\n");
 
-    // Same cheap-default reasoning as generateCommitMessage: no model → the
-    // driver's fast one-shot default.
-    const text = cleanGenerated(
-      await adapter.generateText(prompt, {
-        system,
-        model: params.model,
-      }),
-    );
-
-      const lines = text.split("\n");
-      const titleIdx = lines.findIndex((l) => l.trim().length > 0);
-      if (titleIdx === -1) throw new Error("Empty PR description generated");
-    const title = lines[titleIdx].trim().replace(/^#+\s*/, "");
-    const body = lines
-      .slice(titleIdx + 1)
-      .join("\n")
-      .trim();
-    return { title, body };
+    const text = await generateTaskText(adapter, provider, "pullRequest", prompt, { system });
+    const title = cleanTitleLine(text);
+    if (!title) throw new Error("Empty PR description generated");
+    return { title, body: text.split("\n").slice(1).join("\n").trim() };
   },
 
   // ───────────────────────────────────────────────────────────
@@ -790,7 +749,6 @@ export const gitFlowService = {
     message?: string;
     includeUnstaged?: boolean;
     providerId?: string;
-    model?: string;
     push?: boolean;
   }): Promise<CommitResult> {
     return runGitOperation(params, "commit", async (scope) => {
@@ -817,7 +775,7 @@ export const gitFlowService = {
           if (!message) {
             if (!params.providerId) throw new Error("Provide a commit message or a provider to generate one");
             message = await this.generateCommitMessage({ workspaceId: params.workspaceId, rootPath,
-              providerId: params.providerId, model: params.model, stagedDiff: staged });
+              providerId: params.providerId, stagedDiff: staged });
           }
           await assertUnchanged();
           return this.performCommit({ workspaceId: params.workspaceId, rootPath, runId: null, message, stage: "none" });
@@ -1057,7 +1015,6 @@ export const gitFlowService = {
             const gen = await this.generatePrBody({
               workspaceId: params.workspaceId,
               providerId: params.providerId,
-              model: params.model,
               // Same base the PR will target — otherwise the generated summary
               // describes a diff against a branch we aren't opening against.
               base: params.base,

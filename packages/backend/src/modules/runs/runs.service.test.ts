@@ -52,6 +52,14 @@ vi.mock("../../db/client", () => ({
   getDb: () => db,
 }));
 
+// Only the wait for a provider's own title is controlled; every other timer is real.
+const { titleWait } = vi.hoisted(() => ({ titleWait: vi.fn<() => Promise<void>>() }));
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:timers/promises")>();
+  return { ...actual, setTimeout: ((ms: number, ...rest: [unknown?, object?]) =>
+    ms === 20_000 ? titleWait() : actual.setTimeout(ms, ...rest)) as typeof actual.setTimeout };
+});
+
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();
   return { ...actual, homedir: vi.fn(actual.homedir) };
@@ -212,10 +220,10 @@ describe("runsService", () => {
         work = handlers;
       });
       const stopRealtime = vi.fn(async () => { publish({ ...payload, type: "closed", reason: "ended" }); });
-      const generateTitle = vi.fn().mockResolvedValue("Spoken Request");
-      vi.mocked(createWorkAdapter).mockReturnValue({ startRealtime, stopRealtime, generateTitle } as never);
+      const generateText = vi.fn().mockResolvedValue("Spoken Request");
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRealtime, stopRealtime, generateText } as never);
       const voice = (event: RunRealtimeUpdate) => publish({ runId: run.id, connectionId: payload.connectionId, ...event });
-      return { run, payload, startRealtime, stopRealtime, generateTitle, voice, work: () => work };
+      return { run, payload, startRealtime, stopRealtime, generateText, voice, work: () => work };
     }
 
     it("closes a disconnected phone's call and keeps signaling scoped to that socket", async () => {
@@ -402,7 +410,7 @@ describe("runsService", () => {
           expect(artifacts).toHaveLength(2);
           expect(artifacts[0]).toMatchObject({ kind: "user-prompt", content: "My first spoken request", metadata: { voice: true } });
         });
-        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined, expect.any(AbortSignal));
+        expect(h.generateText).toHaveBeenCalledExactlyOnceWith("User message: My first spoken request", expect.objectContaining({ signal: expect.any(AbortSignal) }));
         expect(send.mock.calls.filter(([channel]) => channel === CHANNELS.runs.updated)).toHaveLength(2);
         expect(await runsRepo.findTurnsByRun(h.run.id)).toHaveLength(0);
       } finally {
@@ -415,11 +423,11 @@ describe("runsService", () => {
       const h = voiceFixture(true);
       let resolveTitle!: (value: string) => void;
       const title = new Promise<string>((resolve) => { resolveTitle = resolve; });
-      h.generateTitle.mockReturnValueOnce(title);
+      h.generateText.mockReturnValueOnce(title);
       try {
         await runsService.startRealtime(h.payload);
         h.voice({ type: "transcript", itemId: "first", role: "user", text: "My first spoken request", final: true });
-        await vi.waitFor(() => expect(h.generateTitle).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(h.generateText).toHaveBeenCalledOnce());
         await runsService.updateRun(h.run.id, { title: "My Voice Chat" });
         resolveTitle("Spoken Request");
         await title;
@@ -473,7 +481,7 @@ describe("runsService", () => {
         expect(turns[1].metadata).not.toHaveProperty("providerRootTurnId");
         expect(turns.every((turn) => turn.endedAt !== null)).toBe(true);
         expect((await runsService.getRunById(h.run.id))?.goal).toBe("Existing conversation");
-        expect(h.generateTitle).not.toHaveBeenCalled();
+        expect(h.generateText).not.toHaveBeenCalled();
       } finally {
         await runSessionRegistry.get(h.run.id)?.finalize({ status: "canceled" });
         await runsService.stopRealtime(h.payload);
@@ -3661,7 +3669,7 @@ describe("runsService", () => {
           summary: "Done",
           stopReason: "end_turn",
         }),
-        generateTitle: vi.fn().mockResolvedValue("Generated Title"),
+        generateText: vi.fn().mockResolvedValue("Generated Title"),
         abortRun: vi.fn(),
         canResumeSession: vi.fn().mockResolvedValue(true),
         continueRun: vi.fn(),
@@ -3845,17 +3853,17 @@ describe("runsService", () => {
       await runsService.executeRun(basePayload());
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("Fix the bug", undefined, expect.any(AbortSignal));
+      expect(mockAdapter.generateText).toHaveBeenCalledWith("User message: Fix the bug", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     it("retires a pending title even after the turn finishes and ignores its reply after restart", async () => {
       createWorkspace(db, { id: "ws1" });
       let finish!: (title: string) => void;
       const lateTitle = new Promise<string>((resolve) => { finish = resolve; });
-      const adapter = setupMockAdapter({ generateTitle: vi.fn(() => lateTitle) });
+      const adapter = setupMockAdapter({ generateText: vi.fn(() => lateTitle) });
       const { runId } = await runsService.executeRun(basePayload());
       await runSessionRegistry.whenIdle(runId);
-      const signal = adapter.generateTitle.mock.calls[0][2] as AbortSignal;
+      const signal = (adapter.generateText.mock.calls as unknown as Array<[string, { signal: AbortSignal }]>)[0][1].signal;
       try {
         await runSessionRegistry.shutdownAll();
         expect(signal.aborted).toBe(true);
@@ -3868,13 +3876,88 @@ describe("runsService", () => {
       const next = setupMockAdapter();
       const result = await runsService.executeRun(basePayload());
       await runSessionRegistry.whenIdle(result.runId);
-      expect(next.generateTitle).toHaveBeenCalledOnce();
+      expect(next.generateText).toHaveBeenCalledOnce();
       expect((await runsRepo.findRunById(result.runId))?.title).toBe("Generated Title");
     });
 
-    it("uses fallback title when generateTitle is not present", async () => {
+    describe("automatic titles", () => {
+      const nativeTitle = (runId: string, title: string) => runsRepo.updateRun(runId, { title }, { automaticTitle: "native" });
+      const titleOf = async (runId: string) => (await runsRepo.findRunById(runId))?.title;
+      beforeEach(() => { createWorkspace(db, { id: "ws1" }); });
+
+      it("uses the title model saved for the chat's provider and keeps it over the provider's own name", async () => {
+        db.update(providers).set({ config: JSON.stringify({ textGeneration: { model: "title-model", effort: "low" } }) })
+          .where(eq(providers.id, "claude_code")).run();
+        const adapter = setupMockAdapter({ nativeTitles: true });
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(async () => expect(await titleOf(runId)).toBe("Generated Title"));
+        expect(adapter.generateText).toHaveBeenCalledExactlyOnceWith("User message: Fix the bug",
+          expect.objectContaining({ model: "title-model", effort: "low" }));
+        await nativeTitle(runId, "Native Name");
+        expect(await titleOf(runId)).toBe("Generated Title");
+      });
+
+      it("lets the provider's own name replace an automatic title but never a typed one", async () => {
+        setupMockAdapter();
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(async () => expect(await titleOf(runId)).toBe("Generated Title"));
+        await nativeTitle(runId, "Native Name");
+        expect(await titleOf(runId)).toBe("Native Name");
+        await runsService.updateRun(runId, { title: "My name" });
+        await nativeTitle(runId, "Later Native Name");
+        expect(await titleOf(runId)).toBe("My name");
+      });
+
+      it("names a chat that starts with only a file after that file, and one with nothing to name not at all", async () => {
+        const adapter = setupMockAdapter();
+        await runsService.executeRun({ ...basePayload(), goal: "", attachments: [
+          { type: "document", name: "Invoice March.txt", mimeType: "text/plain", data: Buffer.from("x").toString("base64") }] as never });
+        await flushBackground();
+        expect(adapter.generateText).toHaveBeenCalledExactlyOnceWith(
+          expect.stringContaining("[file: Invoice March.txt]"), expect.anything());
+        const failing = setupMockAdapter({ generateText: vi.fn().mockRejectedValue(new Error("offline")) });
+        const { runId } = await runsService.executeRun({ ...basePayload(), goal: "", initialContext: [{ kind: "file", ref: "docs/Plan.md" }] });
+        await flushBackground();
+        expect(await titleOf(runId)).toBe("Plan.md");
+        failing.generateText.mockClear();
+        await runsService.executeRun({ ...basePayload(), goal: "" });
+        await flushBackground();
+        expect(failing.generateText).not.toHaveBeenCalled();
+      });
+
+      it("keeps a title typed while generation is running", async () => {
+        let finish!: (title: string) => void;
+        const adapter = setupMockAdapter({ generateText: vi.fn(() => new Promise<string>((resolve) => { finish = resolve; })) });
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(() => expect(adapter.generateText).toHaveBeenCalledOnce());
+        await runsService.updateRun(runId, { title: "My name" });
+        finish("Generated Title");
+        await flushBackground();
+        expect(await titleOf(runId)).toBe("My name");
+      });
+
+      it.each([
+        { native: "Native Name", expected: "Native Name", generated: 0 },
+        { native: null, expected: "Generated Title", generated: 1 },
+      ])("waits for a provider that names its own chats: $native", async ({ native, expected, generated }) => {
+        let elapse!: () => void;
+        titleWait.mockImplementationOnce(() => new Promise<void>((resolve) => { elapse = resolve; }));
+        const adapter = setupMockAdapter({ nativeTitles: true });
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(() => expect(elapse).toBeTypeOf("function"));
+        expect(await titleOf(runId)).toBe("Fix the bug");
+        expect(adapter.generateText).not.toHaveBeenCalled();
+        if (native) await nativeTitle(runId, native);
+        elapse();
+        await flushBackground();
+        expect(await titleOf(runId)).toBe(expected);
+        expect(adapter.generateText).toHaveBeenCalledTimes(generated);
+      });
+    });
+
+    it("uses fallback title when the provider cannot generate text", async () => {
       createWorkspace(db, { id: "ws1" });
-      setupMockAdapter({ generateTitle: undefined });
+      setupMockAdapter({ generateText: undefined });
 
       const result = await runsService.executeRun(basePayload());
       await flushBackground();
@@ -4332,7 +4415,7 @@ describe("runsService", () => {
           stopReason: "end_turn",
         }),
         canResumeSession: vi.fn().mockResolvedValue(true),
-        generateTitle: vi.fn().mockResolvedValue("Title"),
+        generateText: vi.fn().mockResolvedValue("Title"),
         abortRun: vi.fn(),
         deleteSession: vi.fn(),
         ...overrides,
@@ -4702,7 +4785,7 @@ describe("runsService", () => {
         sessionId: "branch", messageId: "answer-1", text: "Reply 1",
       });
       expect(adapter.forkRun).not.toHaveBeenCalled();
-      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(adapter.generateText).not.toHaveBeenCalled();
       expect((await runsRepo.findRunById(source.id))?.sessionId).toBe("session");
       expect(runsRepo.findHistoryPage({ runId: source.id }).artifacts).toHaveLength(4);
     });
@@ -4737,7 +4820,7 @@ describe("runsService", () => {
       expect(forkIdleSession).toHaveBeenCalledWith(expect.objectContaining({ sourceRunId: "source", lastTurnId: "turn-1", model: "model-1" }));
       expect(forkIdleSession.mock.calls[0][0]).not.toHaveProperty("message");
       expect(adapter.forkRun).not.toHaveBeenCalled();
-      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(adapter.generateText).not.toHaveBeenCalled();
       expect(continueRun).not.toHaveBeenCalled();
       expect(runSessionRegistry.get(runId)).toBeUndefined();
       expect(await runsRepo.findRunById(runId)).toMatchObject({ status: "succeeded", sessionId: "branch-thread",
@@ -4770,7 +4853,7 @@ describe("runsService", () => {
       expect((await runsRepo.findRunById(result.runId))?.goal).toBeNull();
       expect(forkIdleSession).toHaveBeenCalledOnce();
       expect(adapter.forkRun).not.toHaveBeenCalled();
-      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(adapter.generateText).not.toHaveBeenCalled();
     });
 
     it("keeps the chats mentioned in the copied messages, and only those, readable in the fork", async () => {
@@ -4879,7 +4962,7 @@ describe("runsService", () => {
           stopReason: "end_turn",
         }),
         canResumeSession: vi.fn().mockResolvedValue(true),
-        generateTitle: vi.fn().mockResolvedValue("Forked Title"),
+        generateText: vi.fn().mockResolvedValue("Forked Title"),
         abortRun: vi.fn(),
         deleteSession: vi.fn(),
         ...overrides,
@@ -5124,7 +5207,7 @@ describe("runsService", () => {
       });
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("forked goal", undefined, expect.any(AbortSignal));
+      expect(mockAdapter.generateText).toHaveBeenCalledWith("User message: forked goal", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     it("background .then() sets canceled status when adapter returns canceled", async () => {

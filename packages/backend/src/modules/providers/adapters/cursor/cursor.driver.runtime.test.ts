@@ -568,13 +568,109 @@ describe("Cursor ACP transcript", () => {
       fixture.finish(message);
     };
     await driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
-    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Hello Agent" }, { generatedTitle: true });
+    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Hello Agent" }, { automaticTitle: "native" });
     expect(events.filter((event) => event.type === "log")).toEqual([]);
+  });
+
+  describe("generateText", () => {
+    const models = { id: "model", category: "model", type: "select", currentValue: "grok", options: [{ value: "default", name: "Auto" }, { value: "grok", name: "Grok" }] };
+    const effort = { id: "reasoning_effort", name: "Reasoning Effort", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "low" }, { value: "high" }] };
+    let generation: AcpFixture;
+    let deletions: string[][];
+    let unified: boolean;
+    let promptHistory: string | undefined;
+    let written: string[];
+    beforeEach(() => {
+      unified = true; deletions = []; promptHistory = undefined; written = [];
+      mocks.spawn.mockImplementation((_binary: string, args: string[]) => {
+        const child = new AcpFixture();
+        queueMicrotask(() => child.emit("spawn"));
+        if (args[0] !== "acp") {
+          deletions.push(args);
+          queueMicrotask(() => child.emit("close", 0, null));
+          return child;
+        }
+        generation = child;
+        let model = "grok";
+        const configOptions = () => [{ ...models, currentValue: model }, ...(model === "grok" ? [effort] : [])];
+        child.onRpc = (message) => {
+          if (message.method === "initialize") child.respond(message.id!, { agentCapabilities: unified ? { _meta: { "x.ai/fs_notify": true } } : {} });
+          else if (message.method === "session/new") {
+            if (promptHistory) {
+              written.push(path.join(promptHistory, encodeURIComponent(String(message.params!.cwd))));
+              fs.mkdirSync(written[0]);
+              fs.writeFileSync(path.join(written[0], "prompt_history.jsonl"), "The diff");
+            }
+            child.respond(message.id!, { sessionId: "one-shot", configOptions: configOptions() });
+          }
+          else if (message.method === "session/set_config_option") {
+            if (message.params?.value === "retired") {
+              child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "Invalid params" } })}\n`);
+              return true;
+            }
+            if (message.params?.configId === "model") model = String(message.params.value);
+            child.respond(message.id!, { configOptions: configOptions() });
+          } else return false;
+          return true;
+        };
+        child.onPrompt = (message) => {
+          child.update("one-shot", { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } });
+          child.text("one-shot", "Reading the diff.");
+          child.update("one-shot", { sessionUpdate: "tool_call", toolCallId: "read", title: "Read" });
+          child.text("one-shot", "fix: keep ");
+          child.text("one-shot", "signed-in users\n");
+          child.finish(message);
+        };
+        return child;
+      });
+    });
+    const sent = () => generation.calls.filter(({ method }) => method === "session/set_config_option" || method === "session/set_mode")
+      .map(({ params }) => [params?.configId ?? "mode", params?.value ?? params?.modeId]);
+
+    it("uses Auto in a read-only throwaway session, then deletes it", async () => {
+      await expect(createWorkRunAdapter(driver).generateText!("The diff", { system: "Commit rules" })).resolves.toBe("fix: keep signed-in users");
+      expect(sent()).toEqual([["model", "default"], ["mode", "ask"]]);
+      const opened = generation.calls.find(({ method }) => method === "session/new")!.params!;
+      expect(opened.mcpServers).toEqual([]);
+      expect(fs.existsSync(opened.cwd as string)).toBe(false);
+      const prompt = JSON.stringify(generation.calls.find(({ method }) => method === "session/prompt")!.params);
+      expect(prompt).toContain("Commit rules");
+      expect(prompt).toContain("The diff");
+      expect(generation.exitCode).toBe(0);
+      expect(deletions).toEqual([["sessions", "delete", "one-shot"]]);
+    });
+
+    it("removes the prompt copy the CLI keeps for the throwaway folder, and nothing else", async () => {
+      const sessions = path.join(temporary, "grok", "sessions");
+      vi.stubEnv("GROK_HOME", path.join(temporary, "grok"));
+      fs.mkdirSync(path.join(sessions, encodeURIComponent("/work/project")), { recursive: true });
+      promptHistory = sessions;
+      await driver.generateText!("The diff");
+      expect(written).toHaveLength(1);
+      expect(path.dirname(written[0])).toBe(sessions);
+      vi.unstubAllEnvs();
+      expect(fs.readdirSync(sessions)).toEqual([encodeURIComponent("/work/project")]);
+    });
+
+    it("applies the chosen model and effort", async () => {
+      await driver.generateText!("The diff", { model: "grok", effort: "low" });
+      expect(sent()).toEqual([["reasoning_effort", "low"], ["mode", "ask"]]);
+      await expect(driver.generateText!("The diff", { model: "grok", effort: "max" })).rejects.toThrow('"max" effort is unavailable');
+      expect(generation.calls.some(({ method }) => method === "session/prompt")).toBe(false);
+      expect(deletions).toHaveLength(2);
+      await expect(driver.generateText!("The diff", { model: "retired" })).rejects.toThrow('no longer offers the "retired" model');
+    });
+
+    it("never sends the delete command to an older CLI that would read it as a prompt", async () => {
+      unified = false;
+      await expect(driver.generateText!("The diff")).resolves.toBe("fix: keep signed-in users");
+      expect(deletions).toEqual([]);
+    });
   });
 
   it("removes Cursor's trailing EOS token from session title metadata", async () => {
     await replayUpdates([{ sessionUpdate: "session_info_update", title: "Refactor Hero Section<|eos|>" }]);
-    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Refactor Hero Section" }, { generatedTitle: true });
+    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Refactor Hero Section" }, { automaticTitle: "native" });
   });
 
   it("keeps presentation titles in metadata instead of generic tool parameters", async () => {

@@ -44,6 +44,7 @@ import type {
   AgentsConfig,
   CliUpdateResult,
   ClaudeCodeAdapterConfig,
+  GenerateTextOptions,
   AccountInfo,
   CommandInfo,
   ConnectorMcpServerInfo,
@@ -60,7 +61,6 @@ import type {
   ProviderDriver,
   RateLimitInfo,
   SkillInfo,
-  WorkRunContextItem,
   WorkRunContextUsageCategory,
   WorkRunContinueRequest,
   WorkRunEvent,
@@ -80,6 +80,8 @@ import {
 } from "../../providers.utils";
 import { AGENT_ID_IN_RESULT } from "../../../../../shared/subagent";
 import type { ModeId } from "@mains/contracts/modes";
+import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { AUTOMATIC_TEXT_MODELS } from "@mains/contracts/text-generation";
 import {
   DEFAULT_CLAUDE_PERMISSION_MODE,
   isClaudePermissionMode,
@@ -91,6 +93,7 @@ import {
   requestToolApproval,
 } from "../../../runs/user-input-broker";
 import type { ToolApprovalRequest, ToolApprovalResponse } from "../../../runs/runs.dto";
+import { saveNativeTitle } from "../../../runs/native-title";
 import { runsRepo } from "../../../runs/runs.repo";
 import {
   adoptConfig,
@@ -4544,40 +4547,47 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     }
   }
 
-  /**
-   * One-shot, tool-free text generation via a cheap model. Shared by the
-   * generateText() and generateTitle() driver methods.
-   */
-  async function generateOneShotText(
-    prompt: string,
-    opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
-  ): Promise<string> {
+  /** One-shot, tool-free text generation via a cheap model. */
+  async function generateOneShotText(prompt: string, opts?: GenerateTextOptions): Promise<string> {
     const controller = new AbortController();
     const owner = queryLifecycle.open({ cancel: () => controller.abort() });
     const cancel = () => controller.abort();
+    let timedOut = false;
+    const timer = opts?.timeoutMs === undefined ? undefined
+      : setTimeout(() => { timedOut = true; cancel(); }, opts.timeoutMs);
     opts?.signal?.addEventListener("abort", cancel, { once: true });
     if (opts?.signal?.aborted) cancel();
     try {
       await owner.run(ensureSDK);
       owner.assertActive();
-      const options = await buildOptions({
-        model: opts?.model ?? "claude-haiku-4-5-20251001", abortController: controller,
-      });
+      const model = opts?.model ?? AUTOMATIC_TEXT_MODELS[PROVIDER_IDS.claude];
+      const options = await buildOptions({ model, abortController: controller });
       if (opts?.signal?.aborted) throw new Error("Text generation canceled");
       options.maxTurns = 6;
       // One-shot calls are never resumed, so keep them out of Claude's session history.
       options.persistSession = false;
-      if (opts?.effort) {
+      // Instruction files and chat preferences would change the text, so every
+      // caller gets only its own prompt. The user's settings still load: they
+      // can hold the proxy or sign-in this account needs.
+      options.env = { ...options.env, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" };
+      options.settings = { ultracode: false, disableAllHooks: true };
+      options.hooks = {};
+      delete options.outputFormat;
+      // Newer models cannot turn thinking off, so without a chosen effort they get the
+      // lowest one. Haiku 4.5 takes no effort and would think longer than it writes.
+      const effort = opts?.effort ?? (opts?.isolated || model.includes("haiku-4-5") ? undefined : "low");
+      if (effort) {
         options.thinking = { type: "adaptive" };
-        options.effort = opts.effort as NonNullable<typeof options.effort>;
+        options.effort = effort as NonNullable<typeof options.effort>;
+      } else if (!opts?.isolated) {
+        options.thinking = { type: "disabled" };
+        delete options.effort;
       }
       if (opts?.isolated) {
         options.tools = [];
         options.permissionMode = "dontAsk";
         options.allowDangerouslySkipPermissions = false;
-        options.settings = { ultracode: false };
         options.settingSources = [];
-        options.hooks = {};
         options.plugins = [];
       }
       options.allowedTools = [];
@@ -4615,7 +4625,10 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       });
       if (opts?.signal?.aborted) throw new Error("Text generation canceled");
       return text;
+    } catch (error) {
+      throw timedOut ? new Error("Claude text generation timed out") : error;
     } finally {
+      clearTimeout(timer);
       opts?.signal?.removeEventListener("abort", cancel);
       await owner.close();
     }
@@ -5181,8 +5194,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
           void readAutoTitle(sessionId, dir).then((title) => {
             try { assertDriver(); } catch { return; }
             if (title) {
-              runsRepo
-                .updateRun(cs.runId, { title }, { generatedTitle: true })
+              saveNativeTitle(cs.runId, title)
                 .catch((err) => logError("Failed to persist auto title:", err));
             }
           });
@@ -5568,59 +5580,7 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
       return { success: code === 0, output: `${stdout}${stderr}`.trim() };
     },
 
-    // The Claude Code CLI writes its own auto-title (aiTitle) into SDK
-    // transcripts too, but only for some sessions (a bare "hello" gets none),
-    // and only after the first turn. So the title is generated here with a
-    // cheap one-shot model call, mirroring the codex driver, and runs.service
-    // sets it at run start; when the CLI does write an aiTitle, readAutoTitle
-    // swaps it in once the initial run finishes (see executePrompt).
-    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
-      signal?.throwIfAborted();
-      try {
-        let contextSnippet = "";
-        if (context && context.length > 0) {
-          contextSnippet = context
-            .map((ctx) => {
-              const header = ctx.ref ? `[${ctx.kind}: ${ctx.ref}]` : `[${ctx.kind}]`;
-              return `${header} ${(ctx.content || "").substring(0, 200)}`;
-            })
-            .join("\n")
-            .substring(0, 500);
-        }
-
-        const titlePrompt = [
-          "Generate a concise title (2-5 words) that summarizes what the user wants.",
-          "Rules:",
-          "- Reply with ONLY the title text, nothing else",
-          '- Use title case: capitalize the first letter of each word, e.g. "Fix Login Redirect", "Add Dark Mode", "Hello Greeting"',
-          '- Do NOT use generic descriptions of the request type, e.g. NOT "Title Generation"',
-          "- No quotes, no punctuation at the end, no prefixes",
-          "",
-          `User message: ${goal}`,
-          contextSnippet ? `\nContext:\n${contextSnippet}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-
-        const raw = await generateOneShotText(titlePrompt, {
-          signal,
-          system:
-            "You write short, descriptive titles. Output only the title text, nothing else.",
-        });
-        return cleanGeneratedTitle(raw, goal);
-      } catch (err) {
-        signal?.throwIfAborted();
-        logWarn("Title generation failed, using fallback:", err);
-        return goal.slice(0, 50);
-      }
-    },
-
-    async generateText(
-      prompt: string,
-      opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
-    ): Promise<string> {
-      return generateOneShotText(prompt, opts);
-    },
+    generateText: generateOneShotText,
   };
 }
 
@@ -6294,23 +6254,6 @@ export function mapClaudePluginDetail(
  * Translate the streaming outcome (stop reason / abort flags / error / timeout)
  * into a DriverOutcome. Pure: no SDK access, exposed for tests.
  */
-/**
- * Normalize a model-generated run title: keep the first line, strip a leading
- * "title:" label, surrounding quotes/backticks, and trailing sentence
- * punctuation, then cap at 50 chars. Falls back to the goal text when the model
- * returns nothing usable. Mirrors the codex driver's title cleanup.
- */
-export function cleanGeneratedTitle(raw: string, fallbackGoal: string): string {
-  const cleaned = (raw || "")
-    .split("\n")[0]
-    .trim()
-    .replace(/^title:\s*/i, "")
-    .replace(/^["'`]|["'`]$/g, "")
-    .replace(/[.!?]$/, "")
-    .trim();
-  return (cleaned || fallbackGoal.trim()).slice(0, 50);
-}
-
 export function classifyOutcome(args: {
   stopReason: string | null;
   usage?: WorkRunUsage;

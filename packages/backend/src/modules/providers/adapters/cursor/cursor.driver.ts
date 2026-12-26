@@ -25,7 +25,7 @@ import { providerProcessPath, providerLoginCommand } from "../../providers.utils
 //   - cleanup ordering, cancelPendingRequests
 // ─────────────────────────────────────────────────────────────
 
-import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
+import { spawnProvider as spawn } from "../provider-process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -44,7 +44,6 @@ import type {
   DriverOutcome,
   ModelInfo,
   ProviderDriver,
-  WorkRunContextItem,
   WorkRunContinueRequest,
   WorkRunEvent,
   WorkRunEventHandler,
@@ -53,6 +52,7 @@ import type {
   WorkRunRequest,
 } from "../../../../../shared/adapter.types";
 import { requestToolApproval } from "../../../runs/user-input-broker";
+import { saveNativeTitle } from "../../../runs/native-title";
 import { runsRepo } from "../../../runs/runs.repo";
 import {
   adoptConfig,
@@ -62,9 +62,11 @@ import {
   formatContextSection,
   resolveCatalogDefaultId,
 } from "../adapter.shared";
+import { generateAcpText, textEffortLevel } from "../acp/acp-text-generation";
 import { MainsMcpStdioServer } from "../mains-mcp-server";
 import { CURSOR_CLOSED_ITERABLE_DIAGNOSTIC, CursorMessageStream } from "./cursor-message-stream";
 import type { ModeId } from "@mains/contracts/modes";
+import { AUTOMATIC_TEXT_MODELS } from "@mains/contracts/text-generation";
 import type { MainsToolContext } from "../mains-tools.core";
 
 // ─────────────────────────────────────────────────────────────
@@ -395,6 +397,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     retired: () => { catalogGeneration++; commandCacheByCwd.clear(); },
   });
 
+  const deletesSessions = new WeakSet<CursorAcpServer>();
+
   // Cross-run memos
   const sessionIdMap = new Map<string, string>(); // runId → cursor sessionId
 
@@ -483,6 +487,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     })) as Record<string, unknown>;
     check();
     server.sendNotification("initialized");
+    // Only this CLI generation has `agent sessions delete`. An older one would
+    // read those words as a prompt.
+    const vendor = (initResult?.agentCapabilities as { _meta?: Record<string, unknown> } | undefined)?._meta;
+    if (vendor && Object.keys(vendor).some((key) => key.startsWith("x.ai/"))) deletesSessions.add(server);
 
     const authMethods = initResult?.authMethods as Array<{ id: string }> | undefined;
     if (authMethods && authMethods.length > 0) {
@@ -1547,6 +1555,53 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     }
   }
 
+  /** Auto unless a model is chosen: it is the one model every plan can use. */
+  async function configureTextSession(
+    server: CursorAcpServer,
+    sessionId: string,
+    initial: CursorConfigOption[],
+    choice: { model?: string; effort?: string } | undefined,
+  ): Promise<void> {
+    let configOptions = initial;
+    const modelOption = findCursorModelOption(initial);
+    const model = splitCursorModelSpec(choice?.model).baseId;
+    if (model !== modelOption?.currentValue) {
+      try {
+        configOptions = await setConfigOption(server, sessionId, modelOption?.id ?? "model", model ?? AUTOMATIC_TEXT_MODELS[PROVIDER_IDS.cursor]) ?? initial;
+      } catch (error) {
+        // The CLI answers an unknown model with a bare "Invalid params".
+        if (model && modelOption && !flattenCursorSelectOptions(modelOption).some(({ value }) => value === model)) {
+          throw new Error(`Cursor no longer offers the "${model}" model. Choose another one in Settings → Cursor.`);
+        }
+        if (model) throw error;
+        logWarn("Cursor Auto is unavailable for text generation, using the CLI's model:", error);
+      }
+    }
+    const effortOption = findCursorEffortOption(configOptions);
+    const effort = normalizeCursorReasoning(textEffortLevel("Cursor", extractCursorEffortLevels(configOptions), choice?.effort));
+    const value = effortOption && effort ? resolveCursorEffortValue(effortOption, effort) : undefined;
+    if (effortOption && value !== undefined) await setConfigOption(server, sessionId, effortOption.id, value);
+    // Ask is read-only. Fail rather than let generation inherit Agent.
+    await applyCursorSessionMode(server, sessionId, "ask");
+  }
+
+  /** The text is already in hand, so a session that stays behind is only logged. */
+  function deleteTextSession(sessionId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const binaryPath = findCursorBinary();
+      const child = spawn(binaryPath, ["sessions", "delete", sessionId], {
+        env: { ...process.env, ...buildAcpEnv(binaryPath) }, stdio: ["ignore", "ignore", "pipe"], timeout: 5_000,
+      });
+      let stderr = "";
+      child.stderr?.on("data", (data: Buffer) => { stderr = (stderr + data.toString()).slice(-500); });
+      child.once("error", (error) => { logWarn("Could not delete a Cursor text generation session:", error); resolve(); });
+      child.once("close", (code) => {
+        if (code !== 0) logWarn(`Could not delete a Cursor text generation session (exit ${code}): ${stderr.trim()}`);
+        resolve();
+      });
+    });
+  }
+
   /**
    * Run `agent about`, preferring `--format json` and falling back to plain
    * text when an older CLI doesn't recognize the flag/subcommand.
@@ -1862,7 +1917,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               const title = typeof p.update.title === "string"
                 ? p.update.title.replace(/(?:<\|eos\|>)+\s*$/, "").trim() : "";
               if (title) {
-                void execution.project(async () => { await runsRepo.updateRun(cs.runId, { title }, { generatedTitle: true }); });
+                void execution.project(() => saveNativeTitle(cs.runId, title));
               }
               return;
             }
@@ -2215,165 +2270,49 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
+    nativeTitles: true,
+
+    async generateText(prompt, options): Promise<string> {
+      options?.signal?.throwIfAborted();
+      // The CLI keeps one current model per process, so a live chat's process
+      // must never be borrowed for a one-shot with its own model.
+      const server = await lifecycle.probe();
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mains-cursor-gen-"));
+      let sessionId: string | undefined;
       try {
-        const binaryPath = findCursorBinary();
-
-        let contextSnippet = "";
-        if (context && context.length > 0) {
-          contextSnippet = context
-            .map((ctx) => {
-              const header = ctx.ref ? `[${ctx.kind}: ${ctx.ref}]` : `[${ctx.kind}]`;
-              return `${header} ${(ctx.content || "").substring(0, 200)}`;
-            })
-            .join("\n")
-            .substring(0, 500);
-        }
-
-        const titlePrompt = [
-          "Generate a concise title (2-5 words) for this task.",
-          "Use title case: capitalize the first letter of each word.",
-          "Reply with ONLY the title text, nothing else.",
-          "No quotes, no punctuation, no prefixes.",
-          "",
-          `User message: ${goal}`,
-          contextSnippet ? `\nContext:\n${contextSnippet}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-
-        const spawnTitleOnce = () =>
-          new Promise<string>((resolve, reject) => {
-            signal?.throwIfAborted();
-            const env: Record<string, string | undefined> = {
-              ...process.env,
-              HOME: os.homedir(),
-              PATH: providerProcessPath(binaryPath),
+        return await generateAcpText({
+          label: "Cursor", prompt, options, lifetime: lifecycle.signal(server),
+          client: {
+            sendRequest: (method, params, timeoutMs, signal) => server.sendRequest(method, params, timeoutMs, signal),
+            respond: (id, result) => server.respondToRequest(id, result),
+            respondError: (id, code, message) => server.respondToRequestError(id, code, message),
+          },
+          onNotification: (handler) => server.setNotificationHandler(handler),
+          onRequest: (handler) => server.setServerRequestHandler(handler),
+          createMessage: () => new CursorMessageStream(),
+          async open(signal) {
+            const opened = await server.sendRequest("session/new", { cwd, mcpServers: [] }, 30_000, signal) as {
+              sessionId?: string; configOptions?: CursorConfigOption[];
             };
-            if (config.apiKey) env.CURSOR_API_KEY = config.apiKey;
-
-            const child = spawn(
-              binaryPath,
-              [
-                "--print",
-                "--mode",
-                "ask",
-                "--trust",
-                "--output-format",
-                "text",
-                // Without --model the CLI uses the persisted user config, which
-                // may name a model the account's plan can't access (free plans
-                // are auto-only). Auto is available on every plan.
-                "--model",
-                "auto",
-                titlePrompt,
-              ],
-              // 30s: the CLI's "Connection lost, reconnecting..." cycle needs
-              // more than one 15s window to recover.
-              { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 },
-            );
-            const stop = () => { killProviderProcess(child); };
-            signal?.addEventListener("abort", stop, { once: true });
-            child.once("close", () => signal?.removeEventListener("abort", stop));
-
-            let stdout = "";
-            let stderr = "";
-            child.stdout?.on("data", (d: Buffer) => {
-              stdout += d.toString();
-            });
-            child.stderr?.on("data", (d: Buffer) => {
-              stderr += d.toString();
-            });
-            child.on("close", (code) => {
-              if (code === 0 && stdout.trim()) {
-                resolve(stdout.trim());
-              } else {
-                reject(new Error(stderr.trim() || `Exit code ${code}`));
-              }
-            });
-            child.on("error", reject);
-          });
-
-        let titleText: string;
-        try {
-          titleText = await spawnTitleOnce();
-        } catch {
-          // Transient backend disconnects are common on cold spawns; a fresh
-          // process usually succeeds. Title updates are fire-and-forget, so
-          // the extra attempt doesn't delay the run.
-          titleText = await spawnTitleOnce();
-        }
-
-        const title = titleText
-          .split("\n")[0]
-          .trim()
-          .replace(/^(title:\s*)/i, "")
-          .replace(/^["'`]|["'`]$/g, "")
-          .replace(/[.!?]$/, "")
-          .trim();
-
-        if (!title) throw new Error("Empty title generated");
-
-        return title.slice(0, 50);
-      } catch (err) {
-        signal?.throwIfAborted();
-        logWarn("Title generation failed, using fallback:", err);
-        return goal.slice(0, 50);
-      }
-    },
-
-    async generateText(
-      prompt: string,
-      opts?: { system?: string; model?: string },
-    ): Promise<string> {
-      const binaryPath = findCursorBinary();
-      const fullPrompt = opts?.system ? `${opts.system}\n\n${prompt}` : prompt;
-
-      return await new Promise<string>((resolve, reject) => {
-        const env: Record<string, string | undefined> = {
-          ...process.env,
-          HOME: os.homedir(),
-          PATH: providerProcessPath(binaryPath),
-        };
-        if (config.apiKey) env.CURSOR_API_KEY = config.apiKey;
-
-        const cursorArgs = [
-          "--print",
-          "--mode",
-          "ask",
-          "--trust",
-          "--output-format",
-          "text",
-          // Same reasoning as generateTitle: default to auto rather than the
-          // persisted CLI model, which may be plan-restricted.
-          "--model",
-          opts?.model ?? "auto",
-          fullPrompt,
-        ];
-
-        const child = spawn(binaryPath, cursorArgs, {
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 30000,
+            if (!opened?.sessionId) throw new Error("Cursor did not return a text generation session id");
+            sessionId = opened.sessionId;
+            await configureTextSession(server, sessionId, opened.configOptions ?? [], options);
+            signal.throwIfAborted();
+            return sessionId;
+          },
         });
-
-        let stdout = "";
-        let stderr = "";
-        child.stdout?.on("data", (d: Buffer) => {
-          stdout += d.toString();
-        });
-        child.stderr?.on("data", (d: Buffer) => {
-          stderr += d.toString();
-        });
-        child.on("close", (code) => {
-          if (code === 0 && stdout.trim()) {
-            resolve(stdout.trim());
-          } else {
-            reject(new Error(stderr.trim() || `Exit code ${code}`));
+      } finally {
+        try { await lifecycle.release(server); }
+        finally {
+          if (sessionId && deletesSessions.has(server)) {
+            await deleteTextSession(sessionId);
+            // The CLI keeps the prompt in a folder named after the session's cwd, which only this call used.
+            fs.rmSync(path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), "sessions", encodeURIComponent(cwd)),
+              { recursive: true, force: true });
           }
-        });
-        child.on("error", reject);
-      });
+          fs.rmSync(cwd, { recursive: true, force: true });
+        }
+      }
     },
   };
 }

@@ -89,7 +89,6 @@ export interface CommitGitFlowPayload {
   message?: string;
   includeUnstaged?: boolean;
   providerId?: string;
-  model?: string;
   push?: boolean;
 }
 
@@ -189,7 +188,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       {
         workspaceId: string;
         providerId: string;
-        model?: string;
         includeUnstaged?: boolean;
         /** Read-only prefill: summarize without staging as a side effect. */
         preview?: boolean;
@@ -206,7 +204,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       {
         workspaceId: string;
         providerId: string;
-        model?: string;
         /** Base the PR will target — the summary describes the diff against it. */
         base?: string;
       }

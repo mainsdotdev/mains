@@ -855,6 +855,28 @@ describe("OpenCode driver", () => {
       expect(selection?.params?.value).toBe(selected);
     });
 
+    it("keeps the user's Claude instructions out of generated text but not out of chats", async () => {
+      reply("fix: generated");
+      await driver.generateText!("Write a commit");
+      await driver.createSession(request("run-a"));
+      const flags = mocks.spawn.mock.calls.filter(([, args]) => args.includes("acp"))
+        .map(([, , options]) => options.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT);
+      expect(flags).toEqual(["1", undefined]);
+    });
+
+    it("cancels on request, ends at the caller's own limit and still deletes the session", async () => {
+      const controller = new AbortController();
+      const canceled = expect(driver.generateText!("Write a commit", { signal: controller.signal })).rejects.toThrow("canceled");
+      await vi.waitFor(() => expect(processes[0]?.prompts.size).toBe(1));
+      controller.abort();
+      await canceled;
+      expectReleased(processes[0]);
+      await expect(driver.generateText!("Write a commit", { timeoutMs: 100 })).rejects.toThrow("timed out");
+      expectReleased(processes[1]);
+      await expect(driver.generateText!("Write a commit", { signal: controller.signal })).rejects.toThrow();
+      expect(processes).toHaveLength(2);
+    });
+
     it.each(["refusal", "cancelled", "max_tokens", "max_turn_requests"])("rejects partial text after %s and deletes the temporary session", async (stopReason) => {
       reply("Partial reply", stopReason);
       await expect(driver.generateText!("Write a PR")).rejects.toThrow(/OpenCode/);

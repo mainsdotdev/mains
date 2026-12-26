@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DEFAULT_PI_PERMISSION_MODE } from "@mains/contracts/run-settings";
 import type {
-  AccountInfo, AcquiredSession, CliUpdateResult, DriverOutcome, ModelInfo, PiAdapterConfig,
+  AccountInfo, AcquiredSession, CliUpdateResult, DriverOutcome, GenerateTextOptions, ModelInfo, PiAdapterConfig,
   ProviderDriver, WorkRunContinueRequest, WorkRunEventHandler, WorkRunRequest,
 } from "../../../../../shared/adapter.types";
 import { createAsyncResourceLifecycle } from "../../../../runtime/async-resource-lifecycle";
@@ -12,10 +12,10 @@ import { managedPiSessionDir } from "../../../runs/run-execution";
 import { runsRepo } from "../../../runs/runs.repo";
 import { findPiBinaryPath, providerLoginCommand, providerProcessPath } from "../../providers.utils";
 import { buildAcpPrompt, splitAcpImageAttachments, type AcpImageBlock } from "../acp/acp-prompt";
-import { adoptConfig, resolveCatalogDefaultId } from "../adapter.shared";
+import { adoptConfig } from "../adapter.shared";
 import { spawnProvider } from "../provider-process";
 import { projectPiTurn } from "./pi-events";
-import { modelKey, piModelCatalog, selectModel, setPiThinkingLevel } from "./pi-models";
+import { defaultPiModel, modelKey, piModelCatalog, selectModel, selectTextModel, setLightPiThinkingLevel, setPiThinkingLevel } from "./pi-models";
 import { PiRpc, type PiEvent, type PiModel, type PiState } from "./pi-rpc";
 import { handlePiDialog, piTools, READY } from "./pi-tools";
 
@@ -28,6 +28,7 @@ interface PiSession {
   enabled: ReturnType<typeof piTools>;
 }
 
+const TEXT_ONLY = "Follow the user's instructions exactly and output only the requested text.";
 const missingSession = "The Pi session is unavailable. Start a new chat to continue.";
 
 async function savedSession(runId: string) {
@@ -125,7 +126,7 @@ export function createPiDriver(initial: PiAdapterConfig = {}): ProviderDriver {
       try {
         const state = await rpc.command<PiState>("get_state");
         const { models } = await rpc.command<{ models: PiModel[] }>("get_available_models");
-        const preferred = resolveCatalogDefaultId(models.map(modelKey), config.defaultModel, state.model ? [modelKey(state.model)] : []);
+        const preferred = defaultPiModel(models, config.defaultModel, state.model);
         const providers = [...new Set(models.map(model => model.provider))];
         return {
           account: {
@@ -198,7 +199,50 @@ export function createPiDriver(initial: PiAdapterConfig = {}): ProviderDriver {
     }
   }
 
+  /** One reply from a process that saves no session and has no tools or project files. */
+  async function generateText(prompt: string, options: GenerateTextOptions = {}): Promise<string> {
+    options.signal?.throwIfAborted();
+    const directory = await mkdtemp(path.join(os.tmpdir(), "mains-pi-gen-"));
+    let rpc: PiRpc | undefined;
+    let interrupted: Error | undefined;
+    const interrupt = (reason: Error) => { interrupted ??= reason; void rpc?.stop(true); };
+    const cancel = () => interrupt(new Error("Text generation canceled"));
+    const timer = setTimeout(() => interrupt(new Error("Pi text generation timed out")), options.timeoutMs ?? 30_000);
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      rpc = start(directory, ["--no-session", "--no-tools", "--no-context-files", "--system-prompt", TEXT_ONLY]);
+      const state = await rpc.command<PiState>("get_state");
+      const model = modelKey(await selectTextModel(rpc, state.model, options.model, config.defaultModel));
+      if (options.effort) await setPiThinkingLevel(rpc, model, options.effort);
+      else await setLightPiThinkingLevel(rpc);
+      let text = "";
+      const project = projectPiTurn(model, event => {
+        if (event.type === "artifact" && !event.ephemeral) text = event.content ?? "";
+      });
+      let outcome: DriverOutcome | undefined;
+      const receive = async (event: PiEvent) => { outcome ??= await project(event); };
+      const message = [options.system, prompt].filter(Boolean).join("\n\n");
+      const response = await rpc.command<{ disposition: string }>("prompt", { message, images: [] }, receive);
+      if (response?.disposition !== "started") throw new Error("Pi did not start the text generation.");
+      while (!outcome) {
+        const record = await rpc.next();
+        if (record.type !== "response") await receive(record);
+      }
+      if (outcome.status !== "succeeded") throw new Error(outcome.summary || "Pi did not complete the text generation.");
+      if (!text.trim()) throw new Error("Pi generated an empty response");
+      return text.trim();
+    } catch (error) {
+      throw interrupted ?? error;
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", cancel);
+      if (rpc) await close(rpc, directory);
+      else await rm(directory, { recursive: true, force: true });
+    }
+  }
+
   return {
+    generateText,
     createSession: acquire,
     resumeSession: acquire,
     async canResumeSession(runId) { return !!(await savedSession(runId)); },

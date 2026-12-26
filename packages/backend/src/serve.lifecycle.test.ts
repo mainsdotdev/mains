@@ -248,7 +248,7 @@ describe("backend host acquisition and shutdown", () => {
       name: "release-checklist", title: "Release checklist", description: "Use during release review.",
       markdown: "Check the staging build and summarize the results.",
     };
-    const generateText = vi.fn<NonNullable<typeof driver.driver.generateText>>(async (_prompt, options) => JSON.stringify(
+    const generateText = vi.fn<NonNullable<typeof driver.driver.generateText>>(async (_prompt, options) => options?.system?.includes("chat titles") ? "Say hello" : JSON.stringify(
       options?.system?.includes("Generate a draft for the editor.")
         ? skillDraft : { description: "Build checks", instructions: "Summarize the sample." },
     ));
@@ -535,7 +535,7 @@ describe("backend host acquisition and shutdown", () => {
     const writing = runSessionRegistry.trackTitle(async signal => {
       signal.addEventListener("abort", closing.resolve, { once: true });
       await release.promise;
-      await runsRepo.updateRun(run.id, { title: "Saved before shutdown" }, { generatedTitle: true });
+      await runsRepo.updateRun(run.id, { title: "Saved before shutdown" }, { automaticTitle: "native" });
     });
     const stopped = server.close();
     try {

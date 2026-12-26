@@ -146,6 +146,8 @@ export interface AppSettingsState {
   dictationLanguage: string | null;
   /** The first dictation explains that it follows the system language. */
   dictationHintSeen: boolean;
+  /** The first Generate explains that each provider has its own model setting. */
+  textGenerationHintSeen: boolean;
 }
 
 const initialState: AppSettingsState = {
@@ -186,6 +188,7 @@ const initialState: AppSettingsState = {
   installedAppsHintSeen: false,
   dictationLanguage: null,
   dictationHintSeen: false,
+  textGenerationHintSeen: false,
 };
 
 const appSettingsSlice = createSlice({
@@ -422,6 +425,9 @@ const appSettingsSlice = createSlice({
     setDictationHintSeen: (state, action: PayloadAction<boolean>) => {
       state.dictationHintSeen = action.payload;
     },
+    setTextGenerationHintSeen: (state, action: PayloadAction<boolean>) => {
+      state.textGenerationHintSeen = action.payload;
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -489,5 +495,6 @@ export const {
   setInstalledAppsHintSeen,
   setDictationLanguage,
   setDictationHintSeen,
+  setTextGenerationHintSeen,
 } = appSettingsSlice.actions;
 export default appSettingsSlice.reducer;

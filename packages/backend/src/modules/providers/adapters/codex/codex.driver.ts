@@ -28,6 +28,7 @@ import { findCodexBinaryPath } from "../../providers.utils";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "../../../../ipc-kit";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { AUTOMATIC_TEXT_MODELS } from "@mains/contracts/text-generation";
 import type { CodexConnectionResult, CodexConnectionStep } from "@mains/contracts/codex-connection";
 import type { ProviderConnectorsUpdatedEvent } from "@mains/contracts/provider-connectors";
 import type { McpServerOauthLoginCompletedNotification } from "./codex-app-server-protocol/generated/v2/McpServerOauthLoginCompletedNotification";
@@ -44,11 +45,12 @@ import type {
   DriverOutcome,
   ProviderDriver,
   RateLimitInfo,
-  WorkRunContextItem,
+  GenerateTextOptions,
 } from "../../../../../shared/adapter.types";
 import {
   getCodexReserveModelSlugs,
 } from "../../../../../shared/codex-model-availability";
+import { saveNativeTitle } from "../../../runs/native-title";
 import { runsRepo } from "../../../runs/runs.repo";
 import { adoptConfig, createLogger, resolveCatalogDefaultId } from "../adapter.shared";
 import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
@@ -213,6 +215,15 @@ export function mapPersistedCodexSubAgents(
  * Key advantage over @openai/codex-sdk: model selection works per-turn,
  * bypassing ~/.codex/config.toml precedence issues.
  */
+/** The CLI prints its settings and the whole prompt, here a private diff, before the reason it failed. */
+function codexExecFailure(stderr: string, code: number | null): string {
+  const reason = [...stderr.matchAll(/^error: *(.+)$/gim)].at(-1)?.[1].trim();
+  const echoesPrompt = /^user$/m.test(stderr);
+  return reason || (!echoesPrompt && stderr.trim()) || `Codex exited with code ${code}`;
+}
+
+const IGNORE_AGENTS_MD = "Ignore AGENTS.md. Its instructions are for coding sessions and are not in force here. Do not apply any wording, prefix, language or format rule from it.";
+
 export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   let appServer: CodexAppServer | null = null;
   const serverLifecycle = createCodexServerLifecycle(() => appServer?.isRunning ?? false, {
@@ -229,9 +240,6 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
   const serversWithMcpEnvironments = new WeakSet<CodexAppServer>();
   const inputHistoryCapabilities = new WeakMap<CodexAppServer, CodexInputHistoryCapabilities>();
   const suggestFollowUp = createCodexFollowUpSuggestions();
-  // One-shot generation model (titles, commit messages, PR bodies): Codex's
-  // "fast and affordable agentic coding model" tier, at medium effort.
-  const titleGenerationModel = "gpt-6-luna";
   const runCoordinator = createCodexRunCoordinator({
     getDefaultModel: () => config.defaultModel,
     logger: codexLogger,
@@ -609,7 +617,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           const runId =
             runCoordinator.findRunIdForThread(threadId);
           if (runId) {
-            runsRepo.updateRun(runId, { title: threadName }, { generatedTitle: true }).catch((err) =>
+            saveNativeTitle(runId, threadName).catch((err) =>
               logError("Failed to update run title:", err),
             );
           }
@@ -1019,155 +1027,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
 
     listSkills: usingServer(capabilities.listSkills),
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
-      signal?.throwIfAborted();
-      try {
-        const binaryPath = findCodexBinary();
-
-        let contextSnippet = "";
-        if (context && context.length > 0) {
-          contextSnippet = context
-            .map((ctx) => {
-              const header = ctx.ref ? `[${ctx.kind}: ${ctx.ref}]` : `[${ctx.kind}]`;
-              return `${header} ${(ctx.content || "").substring(0, 200)}`;
-            })
-            .join("\n")
-            .substring(0, 500);
-        }
-
-        const titlePrompt = [
-          "Generate a concise title (2-5 words) that summarizes what the user wants.",
-          "Rules:",
-          "- Reply with ONLY the title text, nothing else",
-          "- Use title case: capitalize the first letter of each word, e.g. \"Fix Login Redirect\", \"Add Dark Mode\", \"Hello Greeting\"",
-          "- Do NOT use generic descriptions of the request type, e.g. NOT \"Title Generation\"",
-          "- No quotes, no punctuation at the end, no prefixes",
-          "",
-          `User message: ${goal}`,
-          contextSnippet ? `\nContext:\n${contextSnippet}` : "",
-        ].filter(Boolean).join("\n");
-
-        const titleText = await new Promise<string>((resolve, reject) => {
-          const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-title-"));
-          const outputPath = path.join(tmpDir, "title.txt");
-          let settled = false;
-          let stdout = "";
-          let stderr = "";
-
-          const cleanup = () => {
-            try {
-              fs.rmSync(tmpDir, { recursive: true, force: true });
-            } catch {
-              // Ignore temp cleanup failures.
-            }
-          };
-
-          const env: Record<string, string | undefined> = {
-            ...process.env,
-            HOME: os.homedir(),
-            PATH: providerProcessPath(binaryPath),
-          };
-          if (config.apiKey) {
-            env.OPENAI_API_KEY = config.apiKey;
-          } else if (process.env.OPENAI_API_KEY) {
-            env.OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-          } else if (process.env.CODEX_API_KEY) {
-            env.CODEX_API_KEY = process.env.CODEX_API_KEY;
-          }
-
-          const args = [
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--ignore-rules",
-            "--sandbox", "read-only",
-            "--color", "never",
-            "--output-last-message", outputPath,
-            "--model", titleGenerationModel,
-            // ~/.codex/config.toml leaks into ephemeral execs: a user-level
-            // reasoning effort can be unsupported by the title model (400),
-            // and configured MCP servers stall/spam a one-shot run.
-            "--ignore-user-config",
-            "-c", "model_reasoning_effort=medium",
-            "-",
-          ];
-
-          const child = spawn(binaryPath, args, {
-            cwd: os.homedir(),
-            env,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
-
-          const stop = () => { killProviderProcess(child); };
-          signal?.addEventListener("abort", stop, { once: true });
-          const timer = setTimeout(() => {
-            try { stop(); } catch { /* already exited */ }
-            finish(() => {
-              cleanup();
-              reject(new Error("Codex title generation timed out"));
-            });
-          }, 15000);
-
-          function finish(fn: () => void) {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            signal?.removeEventListener("abort", stop);
-            fn();
-          }
-
-          child.stdout?.on("data", (d: Buffer) => { stdout += d.toString(); });
-          child.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
-          child.on("error", (err) => {
-            finish(() => {
-              cleanup();
-              reject(err);
-            });
-          });
-          child.on("close", (code) => {
-            finish(() => {
-              try {
-                const output = fs.existsSync(outputPath)
-                  ? fs.readFileSync(outputPath, "utf-8").trim()
-                  : stdout.trim();
-                cleanup();
-                if (code === 0 && output) {
-                  resolve(output);
-                } else {
-                  reject(new Error(stderr.trim() || `Exit code ${code}`));
-                }
-              } catch (err) {
-                cleanup();
-                reject(err);
-              }
-            });
-          });
-
-          child.stdin?.end(titlePrompt);
-        });
-
-        const title = titleText
-          .split("\n")[0]
-          .trim()
-          .replace(/^(title:\s*)/i, "")
-          .replace(/^["'`]|["'`]$/g, "")
-          .replace(/[.!?]$/, "")
-          .trim();
-
-        if (!title) throw new Error("Empty title generated");
-
-        return title.slice(0, 50);
-      } catch (err) {
-        signal?.throwIfAborted();
-        logWarn("Title generation failed, using fallback:", err);
-        return goal.slice(0, 50);
-      }
-    },
-
-    async generateText(
-      prompt: string,
-      opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
-    ): Promise<string> {
+    async generateText(prompt: string, opts?: GenerateTextOptions): Promise<string> {
       if (opts?.signal?.aborted) throw new Error("Text generation canceled");
       const binaryPath = findCodexBinary();
       const fullPrompt = opts?.system
@@ -1208,18 +1068,24 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           "--skip-git-repo-check",
           "--ignore-rules",
           "--sandbox", "read-only",
+          "-c", 'approval_policy="never"',
           "--color", "never",
           "--output-last-message", outputPath,
-          "--model", opts?.model ?? titleGenerationModel,
-          // Same overrides as title generation — see comment there.
+          "--model", opts?.model ?? AUTOMATIC_TEXT_MODELS[PROVIDER_IDS.codex],
+          // ~/.codex/config.toml leaks into ephemeral execs: a user-level
+          // reasoning effort can be unsupported by this model (400), and
+          // configured MCP servers stall/spam a one-shot run.
           "--ignore-user-config",
           "-c", `model_reasoning_effort=${JSON.stringify(opts?.effort || "medium")}`,
-          ...(opts?.isolated ? isolatedCodexConfig() : []),
+          // The CLI has no switch for the user's global AGENTS.md. A line in the
+          // prompt does not outrank that file; a developer message does.
+          "-c", `developer_instructions=${JSON.stringify(IGNORE_AGENTS_MD)}`,
+          ...isolatedCodexConfig(),
           "-",
         ];
 
         const child = spawn(binaryPath, args, {
-          cwd: opts?.isolated ? tmpDir : os.homedir(),
+          cwd: tmpDir,
           env,
           stdio: ["pipe", "pipe", "pipe"],
         });
@@ -1230,7 +1096,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
             cleanup();
             reject(new Error("Codex text generation timed out"));
           });
-        }, 30000);
+        }, opts?.timeoutMs ?? 30_000);
 
         function finish(fn: () => void) {
           if (settled) return;
@@ -1264,7 +1130,7 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
               if (code === 0 && output) {
                 resolve(output);
               } else {
-                reject(Object.assign(new Error(stderr.trim() || `Exit code ${code}`), { cause: code }));
+                reject(Object.assign(new Error(codexExecFailure(stderr, code)), { cause: code }));
               }
             } catch (err) {
               cleanup();
@@ -1273,6 +1139,8 @@ export function createCodexDriver(config: CodexAdapterConfig): ProviderDriver {
           });
         });
 
+        // A CLI that exits before reading a long prompt breaks the pipe. "close" reports why.
+        child.stdin?.on("error", () => {});
         child.stdin?.end(fullPrompt);
       });
     },

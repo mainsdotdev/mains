@@ -119,6 +119,21 @@ describe("WsTransport", () => {
     transport.dispose();
   });
 
+  it.each([
+    [CHANNELS.gitFlow.generateCommitMessage, 60_000], [CHANNELS.gitFlow.commit, 60_000],
+    [CHANNELS.gitFlow.generatePrBody, 90_000], [CHANNELS.gitFlow.createPr, 90_000],
+  ])("lets the backend's own limit end %s first", async (channel, backendLimitMs) => {
+    vi.useFakeTimers();
+    const { transport, sockets } = harness({ invokeTimeoutMs: 30_000 });
+    transport.connect(); sockets[0].open();
+    const settled = vi.fn(); void transport.invoke(channel, [{}]).then(settled, settled);
+    await vi.advanceTimersByTimeAsync(backendLimitMs + 30_000);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(settled).toHaveBeenCalledOnce();
+    transport.dispose();
+  });
+
   it("waits for a long repository clone instead of reporting a timeout", async () => {
     vi.useFakeTimers();
     const { transport, sockets } = harness({ invokeTimeoutMs: 30_000 });

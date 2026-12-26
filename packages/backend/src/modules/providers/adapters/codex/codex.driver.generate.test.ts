@@ -66,6 +66,8 @@ describe("Codex isolated one-shot generation", () => {
         expect(argv).toContain("--ignore-user-config");
         expect(argv).not.toContainEqual(expect.stringMatching(/^include_apply_patch_tool=/));
         expect(argv).toContain('web_search="disabled"');
+        // The CLI always adds the user's global AGENTS.md.
+        expect(argv).toContainEqual(expect.stringMatching(/^developer_instructions="Ignore AGENTS\.md\./));
         for (const feature of ["shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks", "computer_use", "image_generation"])
             expect(argv).toContain(`features.${feature}=false`);
         const cwd = String(options?.cwd);
@@ -75,6 +77,31 @@ describe("Codex isolated one-shot generation", () => {
         child.emit("close", 0);
         expect(await promise).toBe("welcome");
         expect(fs.existsSync(cwd)).toBe(false);
+        await driver.shutdown?.();
+    });
+    it("reports why the CLI exited when it closes before reading a long prompt", async () => {
+        const child = processFixture();
+        const driver = createCodexDriver({ binary: "fixture-codex" });
+        const rejected = expect(driver.generateText!("x".repeat(100_000))).rejects.toThrow("unexpected argument");
+        child.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+        child.stderr.write("error: unexpected argument '--ephemeral'");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        child.emit("close", 2);
+        await rejected;
+        await driver.shutdown?.();
+    });
+    it.each([
+        ["WARNING: approval\n--------\nuser\nprivate diff\n\nERROR: The model is not supported.\nERROR: The model is not supported.\n", "The model is not supported."],
+        ["OpenAI Codex\n--------\nuser\nprivate diff\n", "Codex exited with code 1"],
+        ["Sign in first\n", "Sign in first"],
+    ])("shows the reason a generation failed without the prompt the CLI echoes", async (stderr, message) => {
+        const child = processFixture();
+        const driver = createCodexDriver({ binary: "fixture-codex" });
+        const failed = driver.generateText!("private diff").catch((error: Error) => error.message);
+        child.stderr.write(stderr);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        child.emit("close", 1);
+        expect(await failed).toBe(message);
         await driver.shutdown?.();
     });
     it("kills and cleans up an interrupted generation instead of accepting late output", async () => {

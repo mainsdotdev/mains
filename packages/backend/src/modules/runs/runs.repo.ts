@@ -11,6 +11,7 @@ import { historyAnchorLimit, historyEndAfter } from "@mains/contracts/run-histor
 import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
+import { mayReplaceTitle, rememberAutomaticTitle, type AutomaticTitleSource } from "./automatic-titles";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
 import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
 import { forkedChatMentions, forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
@@ -740,8 +741,13 @@ export const runsRepo = {
     });
   },
 
-  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean; generatedTitle?: boolean } = {}): Promise<RunResponse | null> {
+  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean; automaticTitle?: AutomaticTitleSource } = {}): Promise<RunResponse | null> {
     const db = getDb();
+    const titleSource = options.automaticTitle;
+    if (titleSource) {
+      const current = db.select({ title: runs.title, goal: runs.goal }).from(runs).where(eq(runs.id, id)).get();
+      if (!current || !mayReplaceTitle(id, current, titleSource)) return this.findRunById(id);
+    }
     // Remembering a composer preference is not new transcript activity.
     const settingsOnly = payload.conversationSettings !== undefined && Object.keys(payload).every((key) => key === "conversationSettings");
     const updateData: Record<string, unknown> = settingsOnly ? {} : { updatedAt: sql`(unixepoch())` };
@@ -781,11 +787,12 @@ export const runsRepo = {
 
     // A new native thread can suggest an automatic title, even long after
     // the user named this chat. Keep manual renames available after a switch.
-    const allowTitle = options.generatedTitle
+    const allowTitle = titleSource
       ? sql`NOT EXISTS (SELECT 1 FROM ${runTurns} WHERE ${runTurns.runId} = ${id}
           AND json_extract(${runTurns.metadata}, '$.handoffProviderId') IS NOT NULL)`
       : undefined;
-    await db.update(runs).set(updateData).where(and(eq(runs.id, id), allowTitle));
+    const { changes } = db.update(runs).set(updateData).where(and(eq(runs.id, id), allowTitle)).run();
+    if (titleSource && payload.title && changes) rememberAutomaticTitle(id, payload.title, titleSource);
     return this.findRunById(id);
   },
 
@@ -799,12 +806,6 @@ export const runsRepo = {
         .where(eq(runs.id, id)).run();
       return { title: current.title };
     });
-  },
-
-  setTitleIfUnchanged(id: string, title: string, expectedTitle: string | null): boolean {
-    const result = getDb().update(runs).set({ title, updatedAt: sql`(unixepoch())` })
-      .where(and(eq(runs.id, id), sql`${runs.title} IS ${expectedTitle}`)).run();
-    return result.changes > 0;
   },
 
   async deleteRun(id: string): Promise<void> {

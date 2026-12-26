@@ -1,4 +1,6 @@
 import type { ModelInfo } from "../../../../../shared/adapter.types";
+import { resolveCatalogDefaultId } from "../adapter.shared";
+import { automaticTextModel } from "../automatic-text-model";
 import { PiCommandError, type PiModel, type PiRpc } from "./pi-rpc";
 
 type ModelRpc = Pick<PiRpc, "command" | "signal">;
@@ -20,6 +22,25 @@ export async function selectModel(rpc: ModelRpc, current: PiModel | undefined, r
   return selected;
 }
 
+/** The model a chat starts with: the saved one while it is offered, else Pi's own. */
+export function defaultPiModel(models: PiModel[], configured: string | undefined, current: PiModel | undefined): string | undefined {
+  return resolveCatalogDefaultId(models.map(modelKey), configured, current ? [modelKey(current)] : []);
+}
+
+/** Background text without a chosen model uses the light one the catalog flags, or Pi's own if that is rejected. */
+export async function selectTextModel(rpc: ModelRpc, current: PiModel | undefined, requested?: string, configured?: string) {
+  if (requested) return selectModel(rpc, current, requested);
+  const { models } = await rpc.command<{ models: PiModel[] }>("get_available_models");
+  const usual = defaultPiModel(models, configured, current);
+  const light = automaticTextModel(models.map(modelKey), usual);
+  try {
+    return await selectModel(rpc, current, light);
+  } catch (error) {
+    if (light === usual || !(error instanceof PiCommandError)) throw error;
+    return selectModel(rpc, current, usual);
+  }
+}
+
 async function thinkingLevels(rpc: ModelRpc): Promise<string[]> {
   const { levels } = await rpc.command<{ levels: string[] }>("get_available_thinking_levels");
   if (!Array.isArray(levels) || !levels.every(level => typeof level === "string" && level.trim())) {
@@ -38,6 +59,7 @@ export async function piModelCatalog(rpc: ModelRpc, models: PiModel[], preferred
     const label = provider + "/" + name;
     names.set(label, (names.get(label) ?? 0) + 1);
   }
+  const textDefault = automaticTextModel(models.map(modelKey), preferred);
   let canProbe = true;
   for (const model of models) {
     rpc.signal.throwIfAborted();
@@ -45,6 +67,7 @@ export async function piModelCatalog(rpc: ModelRpc, models: PiModel[], preferred
     const info: ModelInfo = {
       id: modelKey(model), displayName: names.get(label) === 1 ? label : label + " (" + model.id + ")",
       isDefault: modelKey(model) === preferred,
+      ...(modelKey(model) === textDefault ? { isTextDefault: true } : {}),
       contextWindow: model.contextWindow,
       capabilities: { vision: model.input.includes("image"), reasoning: model.reasoning, streaming: true },
     };
@@ -75,4 +98,13 @@ export async function setPiThinkingLevel(rpc: ModelRpc, model: string, level: un
     throw new Error("This thinking level is unavailable for " + model + ". Choose a supported level.");
   }
   await rpc.command("set_thinking_level", { level });
+}
+
+/** Background text needs little reasoning. Older CLIs without the RPC keep their own level. */
+export async function setLightPiThinkingLevel(rpc: ModelRpc): Promise<void> {
+  try {
+    if ((await thinkingLevels(rpc)).includes("low")) await rpc.command("set_thinking_level", { level: "low" });
+  } catch (error) {
+    if (!(error instanceof PiCommandError)) throw error;
+  }
 }

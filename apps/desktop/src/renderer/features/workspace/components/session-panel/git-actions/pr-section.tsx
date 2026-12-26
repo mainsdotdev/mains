@@ -21,6 +21,7 @@ import { extractErrorMessage } from "@/lib/extract-error-message";
 import { PanelItem, PanelCollapse, PANEL_ROW_X } from "../panel-item";
 import { CheckboxOption, ShinePlaceholder } from "./controls";
 import { PrDescriptionEditor } from "./pr-description-editor";
+import { useGenerateNotice } from "./use-generate-notice";
 import { usePrAttachments } from "../../../hooks/use-pr-attachments";
 import { withPrAttachments } from "../../../lib/pr-attachment-upload";
 import { removePrMedia, stagePrMediaReferences, type PrEditorSelection } from "../../../lib/pr-media-markdown";
@@ -148,6 +149,7 @@ export function PrSection({
   const [createPrGitFlow] = useCreatePrGitFlowMutation();
   const [generatePrBody, { isLoading: generatingPr }] =
     useGeneratePrBodyGitFlowMutation();
+  const { notice, generate } = useGenerateNotice();
 
   const draftRef = useRef("");
   useLayoutEffect(() => { draftRef.current = JSON.stringify([prTitle, prBody, base, headBranch]); }, [prTitle, prBody, base, headBranch]);
@@ -168,6 +170,7 @@ export function PrSection({
       .catch((err) => { if (lease.current()) toast.error(extractErrorMessage(err, "Failed to generate the PR description.")); })
       .finally(() => lease.finish(true));
   }, [workspaceId, providerId, generatingPr, generatePrBody, base, busy, begin]);
+  const requestGeneratePr = () => { if (providerId) generate(providerId, handleGeneratePr); };
 
   const createDisabled = !canExpand || !!gitHubCliBlock || busy || generatingPr;
   const handleCreatePr = useCallback(async () => {
@@ -298,7 +301,8 @@ export function PrSection({
           </Text>
         )}
         <PrDescriptionEditor value={prBody} onChange={setPrBody} expanded={expanded}
-          disabled={busy || generatingPr} generating={generatingPr} onGenerate={handleGeneratePr}
+          disabled={busy || generatingPr} generating={generatingPr}
+          onGenerate={requestGeneratePr}
           assets={media.assets} onAddFiles={media.add} selectionRef={descriptionSelection}
           onRemoveFile={media.remove}
           mode={descriptionMode} onModeChange={setDescriptionMode}
@@ -404,6 +408,7 @@ export function PrSection({
           </div>
         </div>
       </Modal>
+      {notice}
     </>
   );
 }

@@ -1079,7 +1079,6 @@ const api = {
       message?: string;
       includeUnstaged?: boolean;
       providerId?: string;
-      model?: string;
       push?: boolean;
     }) => ipcRenderer.invoke(CHANNELS.gitFlow.commit, payload),
     /** Push the current branch (standalone Push action) */
@@ -1099,14 +1098,12 @@ const api = {
     generateCommitMessage: (payload: {
       workspaceId: string;
       providerId: string;
-      model?: string;
       includeUnstaged?: boolean;
     }) => ipcRenderer.invoke(CHANNELS.gitFlow.generateCommitMessage, payload),
     /** Headless one-shot PR title/body generation */
     generatePrBody: (payload: {
       workspaceId: string;
       providerId: string;
-      model?: string;
       base?: string;
     }) => ipcRenderer.invoke(CHANNELS.gitFlow.generatePrBody, payload),
   },

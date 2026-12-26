@@ -108,6 +108,8 @@ export interface ModelInfo {
   displayName: string;
   version?: string;
   isDefault?: boolean;
+  /** Writes titles, commit messages and pull requests while their model is Automatic. */
+  isTextDefault?: boolean;
   capabilities?: {
     streaming?: boolean;
     vision?: boolean;
@@ -327,6 +329,8 @@ export const providersApi = baseApi.injectEndpoints({
         const previous = cachedProvider(getState() as RootState, id);
         try {
           const { data } = await queryFulfilled;
+          // Each edit writes the whole config, so the next one must not start from the replaced copy.
+          dispatch(providersApi.util.updateQueryData("getProviderById", id, () => data));
           if (!previous || providerCatalogConfigKey(previous.config) !== providerCatalogConfigKey(data.config)) {
             dispatch(baseApi.util.invalidateTags([
               ...providerDiscoveryTags(id), { type: "ProviderAccountInfo", id },

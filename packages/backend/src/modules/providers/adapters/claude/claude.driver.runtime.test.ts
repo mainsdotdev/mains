@@ -1152,7 +1152,6 @@ esac
   });
 
   it.each([
-    { name: "titles", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateTitle!("Fix the login redirect") },
     { name: "text", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateText!("commit message") },
     { name: "isolated text", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateText!("welcome profile", { isolated: true }) },
   ])("keeps one-shot $name out of the saved session history", async ({ generate }) => {
@@ -1160,6 +1159,42 @@ esac
     await generate(driver);
     expect(sdk.query).toHaveBeenCalledOnce();
     expect(sdk.query.mock.calls[0][0].options.persistSession).toBe(false);
+    await driver.shutdown?.();
+  });
+
+  it("keeps instruction files and chat preferences out of generated text while loading the user's sign-in settings", async () => {
+    const driver = createClaudeDriver({
+      settingSources: ["user"], ultracode: true, thinkingMode: true, effortLevel: "max", fastMode: true,
+      structuredOutputs: { json: { name: "JSON", schema: { type: "object" } } as never }, structuredOutputsSelectedId: "json",
+      hooks: { PreToolUse: [{ hooks: [async () => ({})] }] },
+    });
+    await driver.generateText!("commit message", { model: "chosen-model" });
+    const { options } = sdk.query.mock.calls[0][0];
+    expect(options).toMatchObject({
+      // Newer models reject disabled thinking, and the chat's own "max" must not leak in.
+      model: "chosen-model", settingSources: ["user"], thinking: { type: "adaptive" }, effort: "low", hooks: {},
+      settings: { ultracode: false, disableAllHooks: true }, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" },
+    });
+    expect(options).not.toHaveProperty("outputFormat");
+    expect(options.settings).not.toHaveProperty("fastMode");
+    await driver.generateText!("commit message");
+    expect(sdk.query.mock.calls[1][0].options).toMatchObject({ model: "claude-haiku-5-5", thinking: { type: "adaptive" }, effort: "low" });
+    await driver.generateText!("commit message", { model: "claude-haiku-4-5-20251001" });
+    const withoutEffort = sdk.query.mock.calls[2][0].options;
+    expect(withoutEffort.thinking).toEqual({ type: "disabled" });
+    expect(withoutEffort).not.toHaveProperty("effort");
+    await driver.shutdown?.();
+  });
+
+  it("ends a one-shot call at its own time limit and releases the query", async () => {
+    sdk.query.mockImplementationOnce(({ options }: { options: { abortController: AbortController } }) => ({ close: sdk.close,
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise((_, reject) => {
+        options.abortController.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }) }),
+    }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    await expect(driver.generateText!("commit message", { timeoutMs: 20 })).rejects.toThrow("Claude text generation timed out");
+    expect(sdk.close).toHaveBeenCalledOnce();
     await driver.shutdown?.();
   });
 

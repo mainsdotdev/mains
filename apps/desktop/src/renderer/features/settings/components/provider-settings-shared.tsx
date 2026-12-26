@@ -15,8 +15,10 @@ import {
   useUpdateProviderCliMutation,
 } from "@/lib/redux/api";
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
-import { getProviderVariantById, type ProviderVariant } from "@/lib/provider-variants";
+import { getProviderVariantById, type ProviderVariant, type ProviderVariantDescriptor } from "@/lib/provider-variants";
 import { extractErrorMessage } from "@/lib/extract-error-message";
+import type { TextGenerationConfig } from "../../../../shared/adapter.types";
+import { TextGenerationSection } from "./text-generation-section";
 
 type ProviderData = ReturnType<typeof useGetProviderByIdQuery>["data"];
 
@@ -28,7 +30,9 @@ export function useProviderSettings<TConfig extends object = Record<string, unkn
     isLoading,
     error,
   } = useGetProviderByIdQuery(providerId);
-  const [updateProvider, { isLoading: updating }] = useUpdateProviderMutation();
+  // A save replaces the whole config. Every section on the page shares this
+  // state, so none can write an older copy over a save still in progress.
+  const [updateProvider, { isLoading: updating }] = useUpdateProviderMutation({ fixedCacheKey: `provider-settings:${providerId}` });
   const config = (provider?.config ?? {}) as TConfig;
 
   const updateConfig = async (patch: Partial<TConfig>) => {
@@ -589,6 +593,12 @@ function ActiveAgentSection({ variant, label }: { variant: Exclude<ProviderVaria
   );
 }
 
+function ProviderTextGeneration({ agent }: { agent: ProviderVariantDescriptor }) {
+  const { config, updating, updateConfig } = useProviderSettings<TextGenerationConfig>(agent.providerId);
+  return <TextGenerationSection agent={agent} config={config} disabled={updating}
+    onChange={(textGeneration) => void updateConfig({ textGeneration })} />;
+}
+
 export function ProviderSettingsLayout({
   title,
   provider,
@@ -615,7 +625,11 @@ export function ProviderSettingsLayout({
       errorMessage={`${title} provider not found. Make sure it is configured in the database.`}
       className={className}
     >
-      {agent && agent.variant !== "history" && <ActiveAgentSection variant={agent.variant} label={agent.label} />}
+      {agent && agent.variant !== "history" && <>
+        <ActiveAgentSection variant={agent.variant} label={agent.label} />
+        {/* Above the page's own sections, whose late data would push a linked section out of view. */}
+        <ProviderTextGeneration agent={agent} />
+      </>}
       {children}
     </SettingsPageShell>
   );

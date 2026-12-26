@@ -637,6 +637,22 @@ describe("gitFlowService — live branch invariants", () => {
       expect(opts.model).toBeUndefined();
     });
 
+    it("uses the model saved for the chat's provider for both the commit and the PR", async () => {
+      const { providersService } = await import("../providers/providers.service");
+      const saved = { displayName: "Fixture", config: { textGeneration: { model: "text-model", effort: "low" } } } as never;
+      vi.mocked(providersService.getById).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved);
+      gitMock.getCommitPreviewDiff.mockResolvedValue("some-hunk");
+      gitMock.getBranchDiff.mockResolvedValue("branch-hunk");
+      gitMock.getBranchLog.mockResolvedValue([]);
+      generateTextMock.mockResolvedValue("feat: x\n\nBody");
+
+      await gitFlowService.generateCommitMessage({ workspaceId: "ws-1", providerId: "cursor", preview: true });
+      await gitFlowService.generatePrBody({ workspaceId: "ws-1", providerId: "cursor" });
+
+      expect(generateTextMock.mock.calls.map(([, options]) => options)).toEqual(
+        Array(2).fill(expect.objectContaining({ model: "text-model", effort: "low" })));
+    });
+
     it("respects the staged-only choice when generating a preview", async () => {
       gitMock.getCommitPreviewDiff.mockResolvedValue("staged-only-hunk");
       generateTextMock.mockResolvedValue("fix: staged changes");

@@ -9,7 +9,7 @@ import { baseApi } from "./api/baseApi";
 import { appSettingsApi, type AppSettings } from "./api/appSettingsApi";
 import { persistor, store } from "./index";
 import { readPersistedAppSetting } from "./persist-boot";
-import { completeGitHubProfilePrompt, setInstalledAppsHintSeen, setSessionSourcesCollapsed } from "./slices/appSettingsSlice";
+import { completeGitHubProfilePrompt, setInstalledAppsHintSeen, setSessionSourcesCollapsed, setTextGenerationHintSeen } from "./slices/appSettingsSlice";
 import { assistantAccountOwner, rememberAssistantScreen } from "./slices/assistantsSlice";
 
 let settings: AppSettings;
@@ -46,6 +46,14 @@ it("saves the installed-apps hint acknowledgement in persisted app settings", as
   store.dispatch(setInstalledAppsHintSeen(true));
   await persistor.flush();
   expect(readPersistedAppSetting("installedAppsHintSeen", (value): value is boolean => typeof value === "boolean", false)).toBe(true);
+});
+
+it("remembers that the Generate notice was shown", async () => {
+  await vi.waitFor(() => expect(persistor.getState().bootstrapped).toBe(true));
+  expect(store.getState().appSettings.textGenerationHintSeen).toBe(false);
+  store.dispatch(setTextGenerationHintSeen(true));
+  await persistor.flush();
+  expect(await getStoredState({ key: "appSettings", storage })).toMatchObject({ textGenerationHintSeen: true });
 });
 
 it("remembers the GitHub profile prompt choice in persisted app settings", async () => {

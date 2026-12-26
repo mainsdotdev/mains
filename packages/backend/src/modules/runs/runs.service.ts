@@ -38,16 +38,21 @@ import { createHash, randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 
 import { isProviderId, LEGACY_COPILOT_PROVIDER_ID, PROVIDER_IDS } from "@mains/contracts/provider-ids";
+import { textGenerationChoice } from "@mains/contracts/text-generation";
+import { fallbackTitle, type AutomaticTitleSource } from "./automatic-titles";
 import { runsRepo } from "./runs.repo";
 import { mobileHistoryLimits, validateHistoryContentRequest, validateHistoryRequest } from "./run-history";
 import { describeRunOutput, readRunOutputChunk, validateOutputReference } from "./run-output-files";
 import type { ListRunOutputsPayload, ReadRunOutputPayload, RunOutputsPage } from "@mains/contracts/run-outputs";
 import type { ReadRunHistoryContentPayload, ReadRunHistoryPayload } from "@mains/contracts/runs";
 import { providersService } from "../providers";
+import type { ProviderResponse } from "../providers/providers.dto";
+import { generateChatTitle } from "../providers/text-tasks";
 import { collectionsService } from "../collections";
 import { projectsService } from "../projects";
 import { workspaceService, assertWorkspaceCanExecute } from "../workspace";
@@ -597,38 +602,42 @@ async function validateCollectionForRun(
   return collection.id;
 }
 
-function fallbackTitle(goal: string): string {
-  const firstLine = goal.split("\n")[0].trim();
-  if (firstLine.length <= 60) return firstLine;
-  const truncated = firstLine.substring(0, 60);
-  const lastSpace = truncated.lastIndexOf(" ");
-  return (
-    (lastSpace > 20 ? truncated.substring(0, lastSpace) : truncated) + "..."
-  );
-}
+/** How long an automatic title waits for the name some providers give their own chats. */
+const NATIVE_TITLE_WAIT_MS = 20_000;
 
 function generateRunTitle(
   runId: string,
   adapter: WorkRunAdapter,
+  provider: ProviderResponse,
   goal: string,
-  { context, expectedTitle }: { context?: StartRunContextItem[]; expectedTitle?: string | null } = {},
+  context?: StartRunContextItem[],
 ): void {
+  // A model with nothing to name answers with a remark about the missing message.
+  if (!goal.trim() && !context?.length) return;
   void runSessionRegistry.trackTitle(async (signal) => {
-    let title: string;
+    const save = async (title: string, automaticTitle: AutomaticTitleSource) => {
+      await runsRepo.updateRun(runId, { title }, { automaticTitle });
+      emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
+    };
+    const fallback = fallbackTitle(goal) || path.basename(context?.find((item) => item.ref)?.ref ?? "");
+    const chosen = !!textGenerationChoice(provider.config).model;
     try {
-      title = adapter.generateTitle
-        ? await awaitResourceResult(adapter.generateTitle(goal, context as WorkRunContextItem[], signal), signal)
-        : fallbackTitle(goal);
+      if (!chosen && adapter.nativeTitles) {
+        await save(fallback, "generated");
+        await delay(NATIVE_TITLE_WAIT_MS, undefined, { signal });
+        const run = await runsRepo.findRunById(runId);
+        if (!run || (run.title ?? "") !== fallback) return;
+      }
+      const title = await awaitResourceResult(
+        generateChatTitle(adapter, provider, goal, context as WorkRunContextItem[], signal), signal,
+      );
+      signal.throwIfAborted();
+      await save(title, chosen ? "chosen" : "generated");
     } catch (err) {
       if (signal.aborted) return;
       console.warn(`[RunsService] Title generation failed for ${runId}, using fallback:`, err);
-      title = fallbackTitle(goal);
+      await save(fallback, "generated");
     }
-    if (signal.aborted) return;
-    const updated = expectedTitle === undefined
-      ? await runsRepo.updateRun(runId, { title }, { generatedTitle: true })
-      : runsRepo.setTitleIfUnchanged(runId, title, expectedTitle);
-    if (updated) emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
   }).catch((err) => console.error(`[RunsService] Failed to save title for ${runId}:`, err));
 }
 
@@ -1353,7 +1362,7 @@ export const runsService = {
               if (initial) {
                 emit(CHANNELS.runs.updated, { runId: run.id, ts: Date.now() });
                 if (!initial.title?.trim()) {
-                  generateRunTitle(run.id, adapter, text, { expectedTitle: initial.title });
+                  generateRunTitle(run.id, adapter, provider, text);
                 }
               }
             }
@@ -2748,7 +2757,9 @@ export const runsService = {
       });
 
       const adapter = createWorkAdapter(provider);
-      generateRunTitle(runId, adapter, payload.goal, { context: payload.initialContext });
+      // A message can be attachments alone. Their names are then all there is to go by.
+      const files = payload.goal.trim() ? [] : (uploads ?? []).map(({ name }): StartRunContextItem => ({ kind: "file", ref: name }));
+      generateRunTitle(runId, adapter, provider, payload.goal, [...(payload.initialContext ?? []), ...files]);
 
       const runPromise = adapter.startRun(
         {
@@ -3636,7 +3647,7 @@ export const runsService = {
         initialPromptContent: message,
       });
 
-      generateRunTitle(newRunId, adapter, message);
+      generateRunTitle(newRunId, adapter, provider, message);
 
       // The fork inherits the source run's harness wholesale — same mode
       // snapshot, same composed policy/config (the fork row copied them).
