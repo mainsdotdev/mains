@@ -18,6 +18,7 @@ import { animateGenie } from "./genie";
 import { PaneChromeContext, PreviewLayoutContext } from "./context";
 import { SplitWorkspace } from "./split-workspace";
 import type { Companion } from "./layout";
+import { openSideChat } from "./side-chat";
 import { useSplitLayout } from "./use-split-layout";
 
 vi.mock("@/lib/redux/api/accountApi", () => ({ useGetAccountQuery: () => ({ currentData: { id: "account" } }) }));
@@ -79,6 +80,9 @@ function ShellContent({ owner, spaces }: { owner: string; spaces?: readonly Spac
     select: id => { select(id); dispatch(selectPreviewTab({ ownerKey: owner, id })); },
   }, undefined, spaces);
   return <>
+    <button onClick={() => controller.open && openSideChat(controller.open, { id: "primary", mode: "developer",
+      spaceId: claude.id, providerId: claude.providerId, workspaceId: "ws-1", model: "opus" }, "First\nSecond")}>Ask beside</button>
+    <button onClick={() => controller.addChatQuote?.("primary", "Use this")}>Quote answer</button>
     <button onClick={() => controller.addTerminalSelection({
       kind: "terminal", title: "Terminal 1", id: "selection", text: "log line",
     })}>Attach output</button>
@@ -129,6 +133,33 @@ it("attaches terminal output once to the most recent chat in the same workspace"
   fireEvent.focus(screen.getByRole("textbox", { name: "Draft" }));
   fireEvent.click(add);
   expect(store.getState().workspace.contextItems).toHaveLength(1);
+});
+
+it("attaches selected text to the requested chat without editing either draft", () => {
+  const main = runOwnerKey(null, "primary");
+  const store = configureStore({ reducer: { preview, workspace: workspaceReducer, appSettings, backends: () => ({ activeBackendId: null }) } });
+  store.dispatch(activateWorkspaceView({ key: "view", workspaceId: "ws-1", providerId: "claude_code" }));
+  store.dispatch(setComposerContextKey(main));
+  store.dispatch(setDraftText({ key: main, text: "Untouched" }));
+  render(<Provider store={store}><MemoryRouter initialEntries={["/code/ws-1"]}>
+    <ShellContent owner={main} spaces={[claude]} />
+  </MemoryRouter></Provider>);
+  fireEvent.click(screen.getByText("Ask beside"));
+  const { workspace, preview: groups } = store.getState();
+  const side = groups.byOwner[main].split!.layout.panes[1];
+  if (side.kind !== "chat") throw Error("Missing side chat");
+  expect(side.sideChatParentId).toBe("primary");
+  const key = composerOwnerKey({ backendId: null, mode: "developer", workspaceId: "ws-1",
+    spaceId: claude.id, providerId: claude.providerId, draftId: side.id }, null);
+  expect(workspace.draftTextByKey).toEqual({ [main]: "Untouched" });
+  expect(workspace.contextItemsByKey[key]).toEqual([expect.objectContaining({ kind: "chat-selection", text: "First\nSecond" })]);
+  expect(workspace.contextItemsByKey[main] ?? []).toEqual([]);
+  expect(workspace.conversationSettingsByKey[key].model).toBe("opus");
+  expect(screen.queryByRole("button", { name: "Close Project" })).toBeNull();
+  fireEvent.click(screen.getByText("Quote answer"));
+  expect(store.getState().workspace.draftTextByKey[main]).toBe("Untouched");
+  expect(store.getState().workspace.contextItemsByKey[main]).toEqual([expect.objectContaining({ kind: "chat-selection", text: "Use this" })]);
+  expect(store.getState().preview.byOwner[main].split!.layout.recent.at(-1)).toBe("main");
 });
 
 it("keeps the primary chat and two fresh drafts in separate visible workspace panes", () => {

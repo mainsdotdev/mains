@@ -66,6 +66,7 @@ export const chatMentionsRepo = {
       )
       ${chat}
       WHERE ${mentionable(input.accountId)} AND r.is_archived = 0
+        AND (r.side_chat_parent_id IS NULL OR r.side_chat_parent_id = ${input.runId})
         AND (${input.runId} IS NULL OR r.id <> ${input.runId})
         AND (${input.hiddenProviderId ?? null} IS NULL OR r.provider_id <> ${input.hiddenProviderId ?? null})
         AND CASE WHEN trim(coalesce(r.title, '')) <> '' THEN r.title ELSE coalesce(r.goal, '') END LIKE ${match} ESCAPE '!'

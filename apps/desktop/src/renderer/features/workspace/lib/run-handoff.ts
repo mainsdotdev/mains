@@ -14,7 +14,7 @@ import { runOwnerKey } from "../../../../shared/ui-state-keys";
 import type { Run } from "../types";
 import { waitForConversationSettings } from "./conversation-settings-writer";
 
-type HandoffRun = Pick<Run, "id" | "mode" | "providerId" | "workspaceId" | "status" | "assistantId" | "isReplica" | "configSnapshot">;
+type HandoffRun = Pick<Run, "sideChatParentId" | "id" | "mode" | "providerId" | "workspaceId" | "status" | "assistantId" | "isReplica" | "configSnapshot">;
 
 export interface ComposerHandoff {
   targetSpaceId: string;
@@ -22,7 +22,7 @@ export interface ComposerHandoff {
 }
 
 export function supportsHandoff(run: HandoffRun) {
-  return !!run.mode && (run.mode !== "developer" || !!run.workspaceId) && !run.assistantId && !run.isReplica &&
+  return !run.sideChatParentId && !!run.mode && (run.mode !== "developer" || !!run.workspaceId) && !run.assistantId && !run.isReplica &&
     !run.configSnapshot?.htmlAppEditRunId && !run.configSnapshot?.atlasImage &&
     isProviderId(run.providerId) && providerSupportsMode(run.providerId, run.mode);
 }

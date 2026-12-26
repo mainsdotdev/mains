@@ -492,6 +492,20 @@ describe("emitUserPromptArtifact", () => {
     ]);
   });
 
+  it("preserves selected reply text separately from the typed prompt", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const metadata = { source: "chat-selection", id: "excerpt" };
+    await emitUserPromptArtifact(onEvent, "Why?", { context: [
+      { kind: "selection", metadata, content: "The" },
+      { kind: "selection", metadata, content: " " },
+      { kind: "note", metadata, content: "unrelated" },
+    ] });
+    const [event] = onEvent.mock.calls[0];
+    expect(event.content).toBe("Why?");
+    expect(event.metadata.chatSelections).toEqual([{ id: "excerpt", text: "The" }]);
+    expect(event.metadata.chatMentions).toBeUndefined();
+  });
+
   it("persists review comments with both diff side and original code, excluding malformed context", async () => {
     const onEvent = vi.fn().mockResolvedValue(undefined);
     const comment = { id: "comment", workspaceId: "ws", filePath: "a.ts", absolutePath: "/repo/a.ts", side: "deletions",

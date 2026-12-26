@@ -128,6 +128,20 @@ describe("working chats created from voice", () => {
     expect(mocks.getHistory).not.toHaveBeenCalledWith(expect.objectContaining({ runId: assistantChat.id }));
     view.unmount();
   });
+  it("keeps side chats in their own pane on live updates, workspace restores and tab selection", async () => {
+    const side = { ...runA, id: "side", sideChatParentId: runA.id };
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [side, runA] });
+    mocks.getById.mockResolvedValue({ success: true, data: side });
+    const view = renderHook(() => useWorkspaceRuns("ws-a", "codex", "developer", undefined, [],
+      { retainedRunIds: [side.id] }));
+    await waitFor(() => expect(mocks.getById).toHaveBeenCalledWith(side.id));
+    await act(async () => { for (const listener of runUpdates) listener({ runId: side.id }); });
+    await act(async () => { view.result.current.selectTab(side.id); });
+    expect(view.result.current.runs.map(run => run.id)).toEqual([runA.id]);
+    expect(view.result.current.activeRunId).toBe(runA.id);
+    expect(mocks.getHistory).not.toHaveBeenCalledWith(expect.objectContaining({ runId: side.id }));
+    view.unmount();
+  });
   it("keeps Bridge chats out of local tabs when loading, restoring, or receiving updates", async () => {
     const replica = { ...runA, id: "bridge-chat", isReplica: true };
     mocks.getByWorkspace.mockResolvedValue({ success: true, data: [replica, runA] });

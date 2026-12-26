@@ -21,7 +21,7 @@ import type { TerminalSelection } from "@mains/contracts/terminal";
 import type { PresentationAnnotation } from "@mains/contracts/presentation-annotations";
 import type { DocumentAnnotation } from "@mains/contracts/document-annotations";
 import type { AtlasPageMention } from "@mains/contracts/atlas";
-import type { ChatMention } from "@mains/contracts/chat-mentions";
+import type { ChatMention, ChatSelection } from "@mains/contracts/chat-mentions";
 import type { FileNode } from "@/features/workspace/types/file-explorer";
 import type { AppshotCapture } from "../../../../shared/appshots";
 import type { BrowserSelectionElement } from "../../../../shared/browser-annotation";
@@ -86,6 +86,7 @@ export type ContextReviewItem = { kind: "review" } & ReviewComment;
 export type ContextPresentationItem = { kind: "presentation"; screenshotData: string } & PresentationAnnotation;
 export type ContextDocumentItem = { kind: "document"; screenshotData: string } & DocumentAnnotation;
 export type ContextCodeItem = { kind: "code" } & ContextCodeSelection;
+export type ContextChatSelection = { kind: "chat-selection" } & ChatSelection;
 export type ContextTerminalItem = { kind: "terminal" } & TerminalSelection;
 export interface ContextMcpAppItem {
   kind: "mcp-app";
@@ -113,6 +114,7 @@ export type ContextItem =
   | ContextBrowserItem
   | ContextAppshotItem
   | ContextCodeItem
+  | ContextChatSelection
   | ContextTerminalItem
   | ContextReviewItem
   | ContextPresentationItem
@@ -142,6 +144,7 @@ export function contextItemKey(item: ContextItem): string {
     case "browser":
     case "appshot":
     case "code":
+    case "chat-selection":
     case "terminal":
     case "review":
     case "presentation":
@@ -159,6 +162,7 @@ export function contextItemKey(item: ContextItem): string {
 export function isSameContextItem(a: ContextItem, b: ContextItem): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "assistant" && b.kind === "assistant") return a.assistantId === b.assistantId;
+  if (a.kind === "chat-selection" && b.kind === "chat-selection") return a.text === b.text;
   if (a.kind === "terminal" && b.kind === "terminal") return a.title === b.title && a.text === b.text;
   if (a.kind === "code" && b.kind === "code") {
     return (
@@ -178,6 +182,7 @@ export function withoutSubmittedContext(current: readonly ContextItem[], submitt
     item.kind === sent.kind && contextItemKey(item) === contextItemKey(sent) &&
     (item.kind !== "mcp-app" || sent.kind !== "mcp-app" || item.updateId === sent.updateId) &&
     (item.kind !== "browser" || sent.kind !== "browser" || item.comment === sent.comment) &&
+    (item.kind !== "chat-selection" || sent.kind !== "chat-selection" || item.text === sent.text) &&
     (item.kind !== "terminal" || sent.kind !== "terminal" || item.text === sent.text) &&
     (item.kind !== "review" || sent.kind !== "review" || item.comment === sent.comment) &&
     (item.kind !== "presentation" || sent.kind !== "presentation" || item.comment === sent.comment) &&
@@ -195,6 +200,7 @@ export interface GroupedContext {
   readonly browserSelections: readonly ContextBrowserItem[];
   readonly appshots: readonly ContextAppshotItem[];
   readonly codeSelections: readonly ContextCodeItem[];
+  readonly chatSelections: readonly ContextChatSelection[];
   readonly terminalSelections: readonly ContextTerminalItem[];
   readonly reviewComments: readonly ContextReviewItem[];
   readonly documentAnnotations: readonly (ContextDocumentItem | ContextPresentationItem)[];
@@ -220,6 +226,7 @@ const EMPTY_GROUPED: GroupedContext = Object.freeze({
   browserSelections: [],
   appshots: [],
   codeSelections: [],
+  chatSelections: [],
   terminalSelections: [],
   reviewComments: [],
   documentAnnotations: [],
@@ -244,6 +251,7 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
     browserSelections: [],
     appshots: [],
     codeSelections: [],
+    chatSelections: [],
     terminalSelections: [],
     reviewComments: [],
     documentAnnotations: [],
@@ -277,6 +285,9 @@ export function groupContextItems(items: readonly ContextItem[]): GroupedContext
         break;
       case "code":
         grouped.codeSelections.push(item);
+        break;
+      case "chat-selection":
+        grouped.chatSelections.push(item);
         break;
       case "terminal":
         grouped.terminalSelections.push(item);

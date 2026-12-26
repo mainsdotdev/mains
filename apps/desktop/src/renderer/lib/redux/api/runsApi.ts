@@ -46,6 +46,7 @@ export interface Run extends Partial<BackendOwnership> {
   accountId: string;
   workspaceId: string | null;
   chatSectionId?: string | null;
+  sideChatParentId?: string;
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;

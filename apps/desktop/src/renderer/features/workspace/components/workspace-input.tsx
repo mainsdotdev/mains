@@ -323,6 +323,7 @@ export function WorkspaceInput({
     assistants: contextAssistants,
     atlasPages: contextAtlasPages,
     chats: contextChats,
+    chatSelections,
     codeSelections: contextCodeSelections,
     browserSelections: contextBrowserSelections,
     add: addContext,
@@ -353,7 +354,7 @@ export function WorkspaceInput({
     return openSkillMention(name);
   }, [contextAtlasPages, openAtlasPage, contextChats, openChat, openSkillMention]);
   const mentionRun = isNewRunTabActive ? undefined : activeRun;
-  const canMentionMates = !assistantComposer && !mentionRun?.isReplica &&
+  const canMentionMates = !assistantComposer && !mentionRun?.sideChatParentId && !mentionRun?.isReplica &&
     allowsAssistantMentions(mentionRun?.mode ?? effectiveMode, mentionRun?.assistantId);
   const { data: account, currentData: atlasAccount } = useGetAccountQuery();
   const { currentData: assistantOverview } = useAssistantOverviewQuery(account?.id ?? "", {
@@ -438,6 +439,14 @@ export function WorkspaceInput({
     const id = requestAnimationFrame(() => inputRef.current?.focus({ caret: "end" }));
     return () => cancelAnimationFrame(id);
   }, [disabled, suspended, isNewRunTabActive, focusedPane, newChatFocusKey]);
+
+  // Adding a passage only moves focus. The editor owns the draft and caret.
+  const selectionCount = useRef(chatSelections.length);
+  useEffect(() => {
+    const added = chatSelections.length > selectionCount.current;
+    selectionCount.current = chatSelections.length;
+    if (added && focusedPane && !suspended && !disabled) inputRef.current?.focus();
+  }, [chatSelections.length, focusedPane, suspended, disabled]);
 
   // Interactive visualizations never submit autonomously. A drill-down action
   // places its proposed follow-up in the composer so the user can review,

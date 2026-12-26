@@ -573,6 +573,11 @@ export const runs = sqliteTable(
       onDelete: "set null",
     }),
 
+    // A side chat has its own session and history. Only the parent is a sidebar chat.
+    sideChatParentId: text("side_chat_parent_id").references((): AnySQLiteColumn => runs.id, {
+      onDelete: "cascade",
+    }),
+
     chatSectionId: text("chat_section_id").references(() => chatSections.id, {
       onDelete: "set null",
     }),
@@ -631,6 +636,7 @@ export const runs = sqliteTable(
   },
   (t) => [
     index("idx_runs_account_created").on(t.accountId, t.createdAt),
+    index("idx_runs_side_chat_parent").on(t.sideChatParentId, t.updatedAt),
     index("idx_runs_chat_section_activity").on(t.chatSectionId, t.providerId, t.updatedAt, t.id),
     index("idx_runs_account_status").on(t.accountId, t.status),
     index("idx_runs_provider").on(t.providerId),

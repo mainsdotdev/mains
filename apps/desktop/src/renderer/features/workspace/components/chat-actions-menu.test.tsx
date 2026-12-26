@@ -2,6 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OpenSplitContext } from "@/components/layout/split/context";
 import { ChatActionsMenu } from "./chat-actions-menu";
 
 const state = vi.hoisted(() => ({ replica: false, mode: "chat", activeTab: "run-source" }));
@@ -18,6 +19,10 @@ vi.mock("@/lib/redux/api", () => ({
     id, title: "Source conversation", goal: null, pinnedAt: null, ownerBackendId: "source-backend", isReplica: state.replica,
     mode: state.mode, accountId: "account-1", workspaceId: "workspace-1",
   } : undefined }),
+  useListRecentRunsQuery: () => ({ currentData: [
+    { id: "side", title: "Explain this", ownerBackendId: "source-backend", accountId: "account-1", workspaceId: "workspace-1", spaceId: "s", sideChatParentId: "project-chat" },
+    { id: "other", title: "Another parent", ownerBackendId: "source-backend", accountId: "account-1", workspaceId: "workspace-1", spaceId: "s", sideChatParentId: "another" },
+  ] }),
   useListChatSectionsQuery: () => ({ currentData: [{ id: "focus", name: "Focus" }] }),
   useCreateChatSectionMutation: () => [vi.fn()],
   useSetChatSectionMutation: () => [actions.setSection],
@@ -47,6 +52,19 @@ describe("chat actions ownership", () => {
     const menu = screen.getByRole("menu", { name: "Chat actions" });
     expect(within(menu).getByRole("menuitem", { name: "Copy recent message" })).toBeTruthy();
     expect(within(menu).queryByRole("menuitem", { name: "Section" })).toBeNull();
+  });
+
+  it("reopens a saved side chat in the same project from the parent’s options", async () => {
+    state.mode = "developer";
+    const open = vi.fn();
+    const user = userEvent.setup();
+    render(<OpenSplitContext.Provider value={open}><ChatActionsMenu projectRunId="project-chat" /></OpenSplitContext.Provider>);
+    await user.click(screen.getByRole("button", { name: "Chat options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Side chats (1)" }));
+    expect(screen.queryByText("Another parent")).toBeNull();
+    await user.click(await screen.findByText("Explain this"));
+    expect(open).toHaveBeenCalledWith({ kind: "chat", id: "side", runId: "side", title: "Explain this",
+      workspaceId: "workspace-1", spaceId: "s", sideChatParentId: "project-chat" });
   });
 
   it("opens the project chat actions with the down arrow while a file is selected", async () => {

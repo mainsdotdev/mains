@@ -18,10 +18,10 @@ function settingsFingerprint(settings: ConversationSettings): string {
   return JSON.stringify([settings.model, Object.entries(settings.config).sort(([a], [b]) => a.localeCompare(b))]);
 }
 
-export function useConversationSettings({ backendId = null, providerId, ownerKey, runId, run, latestModel, draftModel, loadingRun, mirrorOnly = false, providerInactive = false, keepDraftSettings = false }: {
+export function useConversationSettings({ backendId = null, providerId, ownerKey, runId, run, latestModel, draftModel, loadingRun, mirrorOnly = false, providerInactive = false, isolated = false, keepDraftSettings = false }: {
   backendId?: string | null;
   providerId: string; ownerKey: string; runId: string | null; run?: Run;
-  latestModel?: string | null; draftModel?: string | null; loadingRun: boolean; mirrorOnly?: boolean; providerInactive?: boolean; keepDraftSettings?: boolean;
+  latestModel?: string | null; draftModel?: string | null; loadingRun: boolean; mirrorOnly?: boolean; providerInactive?: boolean; isolated?: boolean; keepDraftSettings?: boolean;
 }) {
   const dispatch = useAppDispatch();
   const { currentData: provider } = useGetProviderByIdQuery(providerId, { skip: !providerId });
@@ -78,13 +78,13 @@ export function useConversationSettings({ backendId = null, providerId, ownerKey
   }, [owned, ready, mirrorOnly, providerInactive, keepDraftSettings, dispatch, ownerKey, initial, runId, saved, remembered, backendId]);
 
   const beginSettingsIntent = useCallback((targetProviderId = providerId) => {
-    if (mirrorOnly) return 0;
+    if (mirrorOnly || isolated) return 0;
     dispatch(beginRunSettingsIntent({ backendId, providerId: targetProviderId, ownerKey }));
     return store.getState().workspace.runSettingsIntentByProvider[providerSettingsKey(backendId, targetProviderId)].revision;
-  }, [mirrorOnly, dispatch, backendId, providerId, ownerKey]);
+  }, [mirrorOnly, isolated, dispatch, backendId, providerId, ownerKey]);
 
   const rememberSettings = useCallback((submitted: ConversationSettings, revision: number, targetProviderId = providerId) => {
-    if (mirrorOnly) return;
+    if (mirrorOnly || isolated) return;
     const state = store.getState().workspace;
     const intent = state.runSettingsIntentByProvider[providerSettingsKey(backendId, targetProviderId)];
     if (!intent) return;
@@ -93,7 +93,7 @@ export function useConversationSettings({ backendId = null, providerId, ownerKey
     const acceptedRevision = intent.ownerKey === ownerKey ? intent.revision : revision;
     const latest = state.conversationSettingsByKey?.[ownerKey] ?? submitted;
     dispatch(rememberRunSettings({ backendId, providerId: targetProviderId, settings: latest, revision: acceptedRevision }));
-  }, [mirrorOnly, ownerKey, dispatch, backendId, providerId]);
+  }, [mirrorOnly, isolated, ownerKey, dispatch, backendId, providerId]);
 
   const changeSettings = useCallback(async (next: ConversationSettings, source: SettingsChangeSource = "user") => {
     if (!ready || providerInactive || store.getState().workspace.pendingRunHandoffs?.[ownerKey]) return false;

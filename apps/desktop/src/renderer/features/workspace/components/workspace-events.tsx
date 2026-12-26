@@ -75,6 +75,7 @@ import { isDocumentRenderImage } from "@/lib/document-viewer";
 import { dedupeGeneratedImageCopies } from "../lib/dedupe-generated-images";
 import { Button, Text, Tooltip, toast } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
+import { ReplySelectionMenu } from "./reply-selection-menu";
 import { ResponseFooter } from "./response-footer";
 import { RunHandoffSource } from "./run-handoff-source";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
@@ -192,10 +193,12 @@ function UsageTooltipContent({ turn }: { turn: RunTurn }) {
 /** Session time bar with dot separator, copy button, fork button, and usage tooltip */
 function SessionTimeBar({
   info,
+  sideChatParentId,
   onFork,
   revealOnHover = false,
 }: {
   info: SessionInfo;
+  sideChatParentId?: string;
   onFork?: () => void;
   revealOnHover?: boolean;
 }) {
@@ -203,7 +206,7 @@ function SessionTimeBar({
   const hasUsage = turn && (turn.inputTokens || turn.outputTokens || turn.cacheReadTokens || turn.cacheWriteTokens || turn.costMicros);
 
   return (
-    <ResponseFooter content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork}
+    <ResponseFooter sideChatParentId={sideChatParentId} content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork}
       duration={info.elapsed <= 0 ? undefined : hasUsage ? (
         <Tooltip
           content={<UsageTooltipContent turn={turn} />}
@@ -555,7 +558,8 @@ export function WorkspaceEvents({
       label: typeof event.metadata?.label === "string" ? event.metadata.label : undefined,
     })) ?? [], [lastSuggestionGroup]);
 
-  const canFork = !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica &&
+  const editableParentId = !replica && !activeRun?.isReplica ? activeRun?.sideChatParentId : undefined;
+  const canFork = !activeRun?.sideChatParentId && !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica &&
     !activeRun?.configSnapshot?.handoffPending;
 
   const modeConfig = useModeConfig(mode);
@@ -732,6 +736,7 @@ export function WorkspaceEvents({
               {turnChangesCard}
               {sessionBarForThis && (
                 <SessionTimeBar
+                  sideChatParentId={editableParentId}
                   info={sessionBarForThis}
                   revealOnHover={appearance === "assistant"}
                   onFork={forkHere}
@@ -783,6 +788,7 @@ export function WorkspaceEvents({
           {group.type !== "prompt_suggestion" && turnChangesCard}
           {group.type !== "prompt_suggestion" && (sessionBarForThis ? (
             <SessionTimeBar
+              sideChatParentId={editableParentId}
               info={mateReply ? { ...sessionBarForThis, responseContent: mateReply.content, receivedAt: mateReply.timestamp } : sessionBarForThis}
               revealOnHover={appearance === "assistant"}
               onFork={forkHere}
@@ -807,6 +813,7 @@ export function WorkspaceEvents({
       lastSessionIndex,
       onForkRun,
       canFork,
+      editableParentId,
       history?.historical,
       variant,
       onApplyPlan,
@@ -909,6 +916,8 @@ export function WorkspaceEvents({
             style={{ overflowAnchor: "none" }}
             className={`h-full overflow-y-auto noscrollbar ${floatingChat ? "overscroll-contain" : ""} ${isRunTabActive ? "" : "hidden"}`}
           >
+            {activeRun && !replica && !floatingChat && !activeRun.isReplica && !activeRun.assistantId &&
+              activeRun.mode === "developer" && <ReplySelectionMenu key={activeRun.id} transcript={transcriptRef} run={activeRun} />}
             {/* The main transcript shares its gutter with the composer. Floating
                 chat uses 16px sides and omits the turn rail so text stays clear. */}
             <div className={floatingChat ? "px-4" : CONTENT_COLUMN_GUTTER}>

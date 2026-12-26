@@ -2,6 +2,17 @@ import { getTableConfig, type SQLiteTable } from "drizzle-orm/sqlite-core";
 import { getTableName, is, Table } from "drizzle-orm";
 import * as schema from "../../db/schema";
 
+/** Only side chat roots require this version. Main chats keep the original row shape. */
+export const SIDE_CHAT_SCHEMA_VERSION = 6;
+export const BRIDGE_SCHEMA_VERSION = SIDE_CHAT_SCHEMA_VERSION;
+
+/** Capture before migration 0062 and run records from earlier peers share the
+ * original column set. Keep exact register checks for both shapes. */
+export function bridgeRegisterColumns(table: string, register: string, hasSideChats: boolean) {
+  const columns = BRIDGE_TABLES[table].registers[register];
+  return table === "runs" && !hasSideChats ? columns?.filter(column => column !== "side_chat_parent_id") : columns;
+}
+
 export type BridgeReferenceClass = "required" | "optional" | "seeded" | "local";
 export type BridgeNaturalKeyRule = "atlas-source" | "tag-name" | "local-ordinal" | "content-hash" | "owner-scoped" | "immutable-identity" | "single-writer";
 export interface BridgeTableDefinition {
@@ -282,8 +293,8 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
   "runs": {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "runs", primaryRegister: "row",
-    registers: {"row": ["id", "owner_backend_id", "account_id", "workspace_id", "collection_id", "space_id", "provider_id", "mode", "model", "title", "goal", "status", "system_prompt", "config_snapshot", "tool_policy_snapshot", "started_at", "ended_at", "last_error", "stop_reason", "session_id", "is_archived", "pinned_at", "created_at", "updated_at"]},
-    localColumns: ["assistant_id", "chat_section_id"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "chat_section_id": {"table": "chat_sections", "class": "local"}},
+    registers: {"row": ["id", "owner_backend_id", "account_id", "workspace_id", "collection_id", "space_id", "provider_id", "mode", "model", "title", "goal", "status", "system_prompt", "config_snapshot", "tool_policy_snapshot", "started_at", "ended_at", "last_error", "stop_reason", "session_id", "is_archived", "pinned_at", "created_at", "updated_at", "side_chat_parent_id"]},
+    localColumns: ["assistant_id", "chat_section_id"], references: {"side_chat_parent_id": {"table": "runs", "class": "required"}, "account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "chat_section_id": {"table": "chat_sections", "class": "local"}},
     uniqueIndexes: {}, blobColumns: [],
   },
   "spaces": {

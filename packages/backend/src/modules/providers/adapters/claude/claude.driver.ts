@@ -3997,9 +3997,15 @@ export function createClaudeDriver(config: ClaudeCodeAdapterConfig): ProviderDri
     };
 
     if (mateMcpServers) {
-      // Mate sessions use the document grants and MCP configs resolved by Mains.
+      // A scoped tool policy limits the built-ins available to the model.
+      // allowedTools alone only controls automatic approval.
+      if (toolPolicy?.allowedTools) {
+        options.tools = [...effectiveAllowedTools].filter(name => !name.startsWith("mcp__"));
+      }
       const enabledPlugins = disabledMateNativePlugins(workspacePath);
-      if (Object.keys(enabledPlugins).length) options.settings = { enabledPlugins };
+      if (Object.keys(enabledPlugins).length) {
+        options.settings = { ...(options.settings as Record<string, unknown>), enabledPlugins };
+      }
     }
 
     if (outputStyle) {

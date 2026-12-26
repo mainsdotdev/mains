@@ -1,7 +1,11 @@
 import { createContext, type ReactNode } from "react";
+import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { Companion, FileEditorPane } from "./layout";
 
-export const OpenSplitContext = createContext<((pane: Companion | { kind: "preview" }) => void) | null>(null);
+export type ChatDraft = { selection?: string; settings?: ConversationSettings };
+export type OpenSplit = (pane: Companion | { kind: "preview" }, draft?: ChatDraft) => void;
+export const AddChatQuoteContext = createContext<((runId: string, text: string) => void) | null>(null);
+export const OpenSplitContext = createContext<OpenSplit | null>(null);
 export const OpenWorkspaceEditorPaneContext = createContext<((pane: FileEditorPane) => void) | null>(null);
 export const OpenWorkspaceReviewPaneContext = createContext<((workspaceId: string) => void) | null>(null);
 

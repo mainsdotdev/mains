@@ -59,6 +59,16 @@ const appshot = (
 });
 
 describe("buildRunContextPayload", () => {
+  it("keeps selected reply text separate from the editable message and chat mentions", () => {
+    const item = { kind: "chat-selection", id: "selection", text: "The\n  > test <text>" } as const;
+    expect(hasComposerMessage("", 0, [item])).toBe(true);
+    expect(composerAnnotationPrompt([item])).toBe("Explain the selected text.");
+    expect(buildRunContextPayload([item]).initialContext).toEqual([{
+      kind: "selection", ref: "Selected chat text", content: item.text,
+      metadata: { source: "chat-selection", id: "selection" },
+    }]);
+  });
+
   it("sends the exact terminal excerpt once, including indentation, even without a typed message", () => {
     const item = { kind: "terminal", id: "excerpt", title: "Terminal 1", text: "failed\n  at index.ts:10" } as const;
     expect(hasComposerMessage("", 0, [item])).toBe(true);

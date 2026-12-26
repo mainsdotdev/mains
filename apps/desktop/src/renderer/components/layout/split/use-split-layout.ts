@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/ui";
+import type { ChatDraft } from "./context";
 import { useStore } from "react-redux";
 import { useLocation, useNavigate, matchPath } from "react-router-dom";
 import { assistantChatHref, mateChatKey } from "@/features/assistants/lib/assistant-navigation";
@@ -17,12 +18,12 @@ import type { Space } from "@/lib/redux/api/spaceApi";
 import { useGetAccountQuery } from "@/lib/redux/api/accountApi";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { activateWorkspaceView, addContextItemForKey, clearPendingRunId, forgetWorkspaceChatDraft, openReviewTab, setActiveTab, setComposerContextKey, setEditorMinimized,
-  setPrimaryChatDraft, setReviewMinimized, type WorkspaceState } from "@/lib/redux/slices/workspaceSlice";
+  setConversationSettings, setPrimaryChatDraft, setReviewMinimized, type WorkspaceState } from "@/lib/redux/slices/workspaceSlice";
 import { selectTerminal, terminalWorkspaceKey } from "@/lib/redux/slices/terminalSlice";
 import { recordVisit } from "@/lib/redux/slices/recentItemsSlice";
 import { setSessionPanelOpen } from "@/lib/redux/slices/appSettingsSlice";
 import { moveMatePanes, promoteWorkspaceChatPane, saveSplitLayout, type PreviewGroup } from "@/lib/redux/slices/previewSlice";
-import { isRunOwnerKey, isWorkspaceChatDraftOwnerKey, runIdFromOwnerKey } from "../../../../shared/ui-state-keys";
+import { isRunOwnerKey, isWorkspaceChatDraftOwnerKey, runIdFromOwnerKey, runOwnerKey } from "../../../../shared/ui-state-keys";
 import { focusPane, hidePane, initialLayout, layoutForPreview, layoutWithWorkspacePane, layoutWithTerminals, nextEditorKey, openPane, promoteEditor, promotePane, type Companion, type EditorKind, type FileEditorPane, type Layout, type TerminalPane, type WorkspaceChatPane } from "./layout";
 
 function chatLayout(group: PreviewGroup | undefined, owner: string) {
@@ -155,7 +156,16 @@ export function useSplitLayout(
     setLayout(current => focusPane(current, key));
   }
 
-  function open(pane: Companion | TerminalPane | { kind: "preview" }) {
+  function open(pane: Companion | TerminalPane | { kind: "preview" }, draft?: ChatDraft) {
+    if (pane.kind === "chat" && pane.sideChatParentId && !pane.runId && draft) {
+      const { key } = chatOwner(pane);
+      if (!workspacePanes || !key) {
+        toast.error("The original chat’s provider is unavailable.");
+        return;
+      }
+      if (draft.selection) attachChatSelection(key, draft.selection);
+      if (draft.settings) store.dispatch(setConversationSettings({ key, settings: draft.settings }));
+    }
     if (pane.kind !== "editor" && pane.kind !== "review") preview.reveal();
     if (group.expanded) preview.toggleExpanded();
     if (mates && !mainMateId && pane.kind === "mate") {
@@ -174,6 +184,10 @@ export function useSplitLayout(
       if (!workspacePanes) return current;
       const backendId = store.getState().backends.activeBackendId ?? "local";
       if (pane.runId && isRunOwnerKey(ownerKey, backendId, pane.runId)) return focusPane(current, "main");
+      if (pane.sideChatParentId) {
+        const parent = current.panes.find(item => item.kind === "chat" && item.runId === pane.sideChatParentId);
+        return openPane(focusPane(current, parent?.key ?? "main"), pane);
+      }
       const lastChat = [...current.recent].reverse().find(key => current.panes.some(item =>
         item.key === key && (item.kind === "main" || item.kind === "chat")));
       return openPane(focusPane(current, lastChat ?? "main"), pane);
@@ -191,6 +205,22 @@ export function useSplitLayout(
       backendId: store.getState().backends.activeBackendId, mode: "developer",
       workspaceId: pane.workspaceId, spaceId: pane.spaceId, providerId: profile?.providerId ?? "", draftId: pane.id }, pane.runId ?? null);
     return { key, profile };
+  }
+
+  function attachChatSelection(key: string, text: string) {
+    store.dispatch(addContextItemForKey({ key, item: { kind: "chat-selection", id: crypto.randomUUID(), text } }));
+  }
+
+  function addChatQuote(runId: string, text: string) {
+    const { backends } = store.getState();
+    const key = runOwnerKey(backends.activeBackendId, runId);
+    const target = ownerKey === key ? "main" : layout.panes.find(item => item.kind === "chat" && item.runId === runId)?.key;
+    if (!target) {
+      toast.error("Reopen the original conversation to add this quote.");
+      return;
+    }
+    attachChatSelection(key, text);
+    select(target);
   }
 
   function addTerminalSelection(item: ContextTerminalItem) {
@@ -215,7 +245,7 @@ export function useSplitLayout(
     if (!workspacePanes || !workspaceId || !viewKey || workspace.activeWorkspaceId !== workspaceId ||
         workspace.composerContextKey !== ownerKey) return;
     const current = chatLayout(currentPreview.byOwner[ownerKey], owner);
-    const candidates = current.panes.filter(pane => pane.kind === "chat");
+    const candidates = current.panes.filter(pane => pane.kind === "chat").filter(pane => !pane.sideChatParentId);
     const ordered = [...current.recent].reverse().flatMap(key => candidates.filter(pane => pane.key === key));
     const ready = [...ordered, ...candidates.filter(pane => !current.recent.includes(pane.key))]
       .filter(pane => !sendingDrafts.current.has(pane.id));
@@ -298,6 +328,7 @@ export function useSplitLayout(
     capacity, setCapacity, select, owner, groupId: groupId ?? ownerKey, accountId: account?.id ?? "", active, layout, setLayout, preview,
     mainPageId: page, mainBookId: book, mainMateId, mainIcon,
     closeMate: active && mainMateId && layout.panes.some(pane => pane.kind === "mate") ? closeMate : undefined,
+    addChatQuote: workspacePanes ? addChatQuote : null,
     workspaceChats: workspacePanes, closeWorkspaceChat, closeWorkspaceChatPane, setChatBusy, addTerminalSelection,
     openFileEditor: workspacePanes ? open : null,
     openReview: workspacePanes ? openReview : null,

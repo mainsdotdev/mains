@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import workspaceReducer, { rememberRunSettings, setComposerContextKey, setSelectedCollectionId } from "@/lib/redux/slices/workspaceSlice";
+import workspaceReducer, { addContextItem, rememberRunSettings, setComposerContextKey, setSelectedCollectionId } from "@/lib/redux/slices/workspaceSlice";
 import appSettingsReducer, { setDictationHintSeen, setDictationLanguage } from "@/lib/redux/slices/appSettingsSlice";
 import { toast } from "@/components/ui";
 import { KeyboardShortcutsProvider } from "@/providers/keyboard-shortcuts-provider";
@@ -137,6 +137,25 @@ const sendFollowUpShortcut = {
   metaKey: resolveKeyboardShortcut("composer.sendFollowUp", {})?.startsWith("Command+"),
   ctrlKey: resolveKeyboardShortcut("composer.sendFollowUp", {})?.startsWith("Control+"),
 };
+
+it("attaches a selected word above the composer without changing the draft or its formatting", async () => {
+  const { store, editor, user } = renderComposer("developer");
+  await user.click(editor);
+  await user.keyboard("What does this mean?");
+  editor.blur();
+  const item = { kind: "chat-selection", id: "one", text: "The" } as const;
+  act(() => {
+    store.dispatch(addContextItem(item));
+    store.dispatch(addContextItem({ ...item, id: "duplicate" }));
+  });
+  expect(screen.getByRole("button", { name: "The" })).toBeTruthy();
+  expect(editor.textContent).toBe("What does this mean?");
+  expect(editor.querySelector("blockquote")).toBeNull();
+  expect(document.activeElement).toBe(editor);
+  await user.click(screen.getByRole("button", { name: "Remove selected text" }));
+  expect(screen.queryByRole("button", { name: "The" })).toBeNull();
+  expect(editor.textContent).toBe("What does this mean?");
+});
 
 describe("New chat focus", () => {
   it("focuses the draft on each visit without replacing the editor or losing text", async () => {

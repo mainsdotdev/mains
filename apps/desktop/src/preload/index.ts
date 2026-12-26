@@ -764,6 +764,7 @@ const api = {
     startHandoff: (payload: import("@mains/contracts/run-handoff").StartRunHandoffPayload): Promise<ServiceResponse<import("@mains/contracts/run-handoff").StartRunHandoffResponse>> =>
       ipcRenderer.invoke(CHANNELS.runs.startHandoff, payload),
     execute: (payload: {
+      sideChatParentId?: string;
       clientPromptId?: string;
       accountId: string;
       workspaceId?: string;

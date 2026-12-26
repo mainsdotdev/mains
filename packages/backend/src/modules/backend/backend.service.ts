@@ -9,7 +9,7 @@ import { MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPAB
 import { WORKSPACE_FILE_SEARCH_CAPABILITY } from "@mains/contracts/search";
 import { MOBILE_ROUTINE_CALENDAR_EDITING_CAPABILITY, PULSE_SCHEDULE_CAPABILITY, ROUTINE_MONTHLY_CAPABILITY, ROUTINE_SCHEDULE_CAPABILITY } from "@mains/contracts/routine-schedule";
 import { MOBILE_PLAN_DECISION_CAPABILITY } from "@mains/contracts/plan-decision";
-import { CLAUDE_MESSAGE_FORK_CAPABILITY, IDLE_FORK_CAPABILITY } from "@mains/contracts/runs";
+import { CLAUDE_MESSAGE_FORK_CAPABILITY, IDLE_FORK_CAPABILITY, SIDE_CHAT_CAPABILITY } from "@mains/contracts/runs";
 import { MOBILE_PLUGIN_ICONS_CAPABILITY } from "@mains/contracts/plugin-icons";
 import { MOBILE_PROVIDER_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-provider-settings";
 import { MOBILE_HOME_CARDS_CAPABILITY, MANAGED_CLAUDE_HOME_CARDS_CAPABILITY, MANAGED_HOME_CARD_FEED_CAPABILITY, MANAGED_HOME_CARD_SETTINGS_CAPABILITY } from "@mains/contracts/mobile-home-cards";
@@ -355,6 +355,9 @@ export const backendService = {
       }
     }
     if (reachable.includes(CHANNELS.assistants.createTeam)) namespaces.push(MOBILE_MATE_TEAM_CREATION_CAPABILITY);
+    if (!options.pairedDevice && [CHANNELS.runs.execute, CHANNELS.runs.listRecent].every(channel => reachable.includes(channel))) {
+      namespaces.push(SIDE_CHAT_CAPABILITY);
+    }
     if (reachable.includes(CHANNELS.runs.createRealtimeConversation) && reachable.includes(CHANNELS.runs.startRealtime)) {
       namespaces.push(MATE_REALTIME_CONVERSATION_CAPABILITY, REALTIME_CONVERSATION_MODE_CAPABILITY);
     }

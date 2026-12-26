@@ -20,6 +20,7 @@ export type ToolCallStatus = "queued" | "running" | "done" | "error" | "canceled
 // Run DTOs
 // ─────────────────────────────────────────────────────────────
 export interface CreateRunPayload {
+  sideChatParentId?: string;
   assistantId?: string;
   id: string;
   accountId: string;
@@ -64,6 +65,7 @@ export interface RunResponse extends BackendOwnership {
   workspaceId: string | null;
   collectionId: string | null;
   chatSectionId?: string | null;
+  sideChatParentId?: string;
   spaceId: string | null;
   providerId: string;
   previousProviderIds?: string[];
@@ -365,6 +367,7 @@ export interface StartRunContextItem {
 
 /** Payload for starting a new work run */
 export interface StartRunPayload {
+  sideChatParentId?: string;
   assistantId?: string;
   /** Internal durable assistant dispatch identity; must not already exist. */
   reservedRunId?: string;

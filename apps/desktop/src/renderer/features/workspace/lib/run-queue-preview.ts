@@ -11,6 +11,7 @@ export interface QueuedMessagePreview {
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|bmp|heic|avif|svg)$/i;
 
 function contextAttachment(item: ContextItem): QueuedMessagePreview["attachment"] {
+  if (item.kind === "chat-selection") return { type: "file", name: "Selected text" };
   if (item.kind === "terminal") return { type: "file", name: `${item.title} output` };
   if (item.kind === "file") {
     return IMAGE_EXTENSION.test(item.name)

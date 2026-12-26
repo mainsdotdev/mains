@@ -171,7 +171,7 @@ export const searchRepo = {
           bm25(run_artifacts_fts) AS relevance
         FROM run_artifacts_fts JOIN run_artifacts a ON a.id = run_artifacts_fts.rowid
         JOIN runs r ON r.id = a.run_id
-        WHERE run_artifacts_fts MATCH @ftsQuery AND @hasFts = 1 AND r.account_id = @accountId AND r.is_archived = 0
+        WHERE run_artifacts_fts MATCH @ftsQuery AND @hasFts = 1 AND r.account_id = @accountId AND r.is_archived = 0 AND r.side_chat_parent_id IS NULL
           AND (@hiddenProviderId IS NULL OR r.provider_id <> @hiddenProviderId)
           AND a.kind IN ('user-prompt', 'report', 'result')
           AND coalesce(json_extract(${metadata}, '$.kind'), '') <> 'thinking'
@@ -194,7 +194,7 @@ export const searchRepo = {
             WHEN r.goal LIKE @contains ESCAPE '!' THEN 3 ELSE 4 END AS rank
         FROM runs r LEFT JOIN ranked_messages m ON m.runId = r.id AND m.messageRank = 1
         LEFT JOIN workspaces w ON w.id = r.workspace_id LEFT JOIN collections c ON c.id = r.collection_id
-        WHERE r.account_id = @accountId AND r.is_archived = 0
+        WHERE r.account_id = @accountId AND r.is_archived = 0 AND r.side_chat_parent_id IS NULL
           AND (@hiddenProviderId IS NULL OR r.provider_id <> @hiddenProviderId)
           AND (r.title LIKE @contains ESCAPE '!' OR r.goal LIKE @contains ESCAPE '!' OR m.artifactId IS NOT NULL)
       ) SELECT * FROM candidates
@@ -277,7 +277,7 @@ export const searchRepo = {
          LEFT JOIN workspaces w ON w.id = r.workspace_id
          LEFT JOIN collections c ON c.id = r.collection_id
          WHERE r.account_id = @accountId
-           AND r.is_archived = 0
+           AND r.is_archived = 0 AND r.side_chat_parent_id IS NULL
            AND (
              r.title LIKE @contains ESCAPE '!'
              OR r.goal LIKE @contains ESCAPE '!'
@@ -331,7 +331,7 @@ export const searchRepo = {
            LEFT JOIN collections c ON c.id = r.collection_id
            WHERE run_artifacts_fts MATCH @ftsQuery
              AND r.account_id = @accountId
-             AND r.is_archived = 0
+             AND r.is_archived = 0 AND r.side_chat_parent_id IS NULL
          ),
          ranked_matches AS (
            SELECT
@@ -395,7 +395,7 @@ export const searchRepo = {
          LEFT JOIN workspaces w ON w.id = r.workspace_id
          LEFT JOIN collections c ON c.id = r.collection_id
          WHERE r.account_id = @accountId
-           AND r.is_archived = 0
+           AND r.is_archived = 0 AND r.side_chat_parent_id IS NULL
            AND a.kind = 'document'
            AND (
              a.path LIKE @contains ESCAPE '!'

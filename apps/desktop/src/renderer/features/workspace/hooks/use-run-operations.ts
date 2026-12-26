@@ -16,6 +16,7 @@ import { hasComposerMessage } from "../lib/composer-message";
 import { useCallback, useState } from "react";
 import type { BackendDescriptor } from "@mains/contracts/backend";
 import { CHANNELS } from "@mains/contracts/channels";
+import { SIDE_CHAT_CAPABILITY } from "@mains/contracts/runs";
 import { REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
 import { appApi, getTransport } from "@/lib/transport";
@@ -45,6 +46,7 @@ export interface RunOperationsDeps {
   /** Embedded owners may retire preparation before the native write starts. */
   operationIsCurrent?: (accountId?: string) => boolean;
   atlasImage?: true;
+  sideChatParentId?: string;
   /** Pull a newly created run into the list, select it, and return its id. */
   registerNewRun: (runId: string) => Promise<string | null>;
   /** Refresh one run's transcript. */
@@ -59,6 +61,7 @@ export function useRunOperations({
   onRunUpdated,
   operationIsCurrent,
   atlasImage,
+  sideChatParentId,
 }: RunOperationsDeps) {
   const dispatch = useAppDispatch();
   const [isLoading, setIsLoading] = useState(false);
@@ -162,8 +165,18 @@ export function useRunOperations({
       );
 
       return runOperation(async (accountId, assertCurrent) => {
+        // An older server would ignore the parent field and launch a writable Code run.
+        if (sideChatParentId && getTransport().kind === "ws") {
+          const reply = await getTransport().invoke(CHANNELS.backend.describe);
+          assertCurrent();
+          const descriptor = reply.success ? reply.data as BackendDescriptor | undefined : undefined;
+          if (!descriptor?.capabilities?.includes(SIDE_CHAT_CAPABILITY)) {
+            throw new Error("Update the connected backend to use read-only side chats.");
+          }
+        }
         const result = await appApi.runs.execute({
           accountId,
+          ...(sideChatParentId ? { sideChatParentId } : {}),
           workspaceId: selectedWorkspace || undefined,
           collectionId:
             activeSpace?.mode === "developer"
@@ -191,7 +204,7 @@ export function useRunOperations({
         return registerNewRun(result.data.runId);
       }, null, "Failed to execute run");
     },
-    [runOperation, registerNewRun, activeSpaceId, activeSpace?.mode, atlasImage],
+    [runOperation, registerNewRun, activeSpaceId, activeSpace?.mode, atlasImage, sideChatParentId],
   );
 
   const continueRun = useCallback(async (

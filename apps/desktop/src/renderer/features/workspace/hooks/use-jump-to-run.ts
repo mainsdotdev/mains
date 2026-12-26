@@ -15,7 +15,7 @@ import { isCursorImageRun } from "@/features/atlas/lib/image-creation";
 export type RunJumpTarget = Pick<
   ActiveRun,
   "id" | "spaceId" | "providerId" | "mode" | "workspaceId" | "collectionId" | "assistantId"
-> & Partial<Pick<ActiveRun, "configSnapshot">>;
+> & Partial<Pick<ActiveRun, "configSnapshot" | "sideChatParentId" | "isReplica">>;
 
 /**
  * Open a run from outside the page it lives on — the background-run dock, or a
@@ -35,10 +35,11 @@ export function useJumpToRun(): (run: RunJumpTarget) => Promise<void> {
         navigate(atlasImageCreatorHref(run.collectionId ?? "", run.id));
         return;
       }
-      dispatch(setPendingRunId(run.id));
+      // Only the parent can occupy the primary workspace tab.
+      dispatch(setPendingRunId(run.sideChatParentId ?? run.id));
       dispatch(setSelectedCollectionId(run.collectionId));
       navigate(
-        run.mode === "developer" && run.workspaceId && run.providerId !== LEGACY_COPILOT_PROVIDER_ID
+        run.mode === "developer" && run.workspaceId && run.providerId !== LEGACY_COPILOT_PROVIDER_ID && !(run.isReplica && run.sideChatParentId)
           ? `${WORKSPACE_BASE_PATH}/${run.workspaceId}`
           : `${WORKSPACE_BASE_PATH}/runs/${run.id}`,
       );

@@ -17,6 +17,7 @@ export function composerAnnotationPrompt(items: readonly ContextItem[]): string 
     browserAnnotationPrompt(items),
     ...items.flatMap((item) => item.kind === "presentation" || item.kind === "document" ? [item.comment.trim() || "Review the attached document annotation."] : []),
     items.some((item) => item.kind === "review") ? "Address the attached review comments." : "",
+    items.some((item) => item.kind === "chat-selection") ? "Explain the selected text." : "",
     items.some((item) => item.kind === "terminal") ? "Review the selected terminal output." : "",
   ].filter(Boolean).join("\n\n");
 }

@@ -7,6 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { BRIDGE_MAX_CLOCK_SKEW_MS, type BridgeEnvelope, type BridgeUpsertBody } from "@mains/contracts/bridge-protocol";
 import { createTestDb } from "../../../test/setup-db";
 import { createBridgeEngine, type BridgeEngineOptions } from "./bridge.engine";
+import { BRIDGE_SCHEMA_VERSION } from "./bridge.records";
 import { bridgeRecordKeys } from "./bridge.crypto";
 import { createBridgeTestHub, bridgeTestCodec, bridgeTestRecordKey, closeBridgeTestConnections, disposeBridgeTestHub } from "../../../test/bridge-hub";
 import type { BridgeTransport } from "./bridge.transport";
@@ -14,6 +15,7 @@ import { registerEventSink } from "../../ipc-kit/event-bus";
 import { beginBridgeEnrollment, bindBridgeAccount, includeBridgeLocalHistory, removeBridgeReplicas, resetBridgeBackfill, setBridgeProjectScope } from "./bridge.product";
 
 const key = bridgeTestRecordKey;
+const futureSchema = BRIDGE_SCHEMA_VERSION + 1;
 const cleanups: (() => void)[] = [];
 afterAll(disposeBridgeTestHub);
 afterEach(() => { closeBridgeTestConnections(); for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
@@ -63,6 +65,122 @@ function project(n: Node, id: string) {
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
 
 describe("Bridge product retention and scope across independent databases", () => {
+  function sideChat(n: Node, id = "side", parent = "main", workspace = "project-workspace") {
+    n.sqlite.prepare(`INSERT INTO runs(id,owner_backend_id,account_id,provider_id,workspace_id,side_chat_parent_id)
+      VALUES(?,?,'default','claude_code',?,?)`).run(id, n.id, workspace, parent);
+    n.sqlite.prepare("INSERT INTO run_artifacts(run_id,kind,content) VALUES(?,'report','Side reply')").run(id);
+  }
+
+  it("keeps the main chat link and separate streams through updates, archiving and deletion", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    await settle(a, b);
+    project(a, "project");
+    run(a, "main", "project-workspace");
+    a.sqlite.exec("INSERT INTO run_artifacts(run_id,kind,content) VALUES('main','report','Main reply')");
+    sideChat(a);
+    await drain(a);
+    await b.engine.pull();
+    expect(row(b, "runs", "main")?.side_chat_parent_id).toBeNull();
+    expect(row(b, "runs", "side")).toMatchObject({ owner_backend_id: "A", workspace_id: "project-workspace", side_chat_parent_id: "main" });
+    await b.engine.pull("run:side");
+    expect(rows(b, "run_artifacts")).toMatchObject([{ run_id: "side", content: "Side reply" }]);
+    await b.engine.pull("run:main");
+    expect(rows(b, "run_artifacts")).toContainEqual(expect.objectContaining({ run_id: "main", content: "Main reply" }));
+    a.sqlite.exec("UPDATE runs SET is_archived=1; UPDATE runs SET title='Updated side chat' WHERE id='side'");
+    await settle(a, b);
+    expect(row(b, "runs", "side")).toMatchObject({ title: "Updated side chat", side_chat_parent_id: "main", is_archived: 1 });
+    a.sqlite.exec("UPDATE runs SET is_archived=0");
+    await settle(a, b);
+    expect(row(b, "runs", "side")).toMatchObject({ side_chat_parent_id: "main", is_archived: 0 });
+    a.sqlite.exec("DELETE FROM runs WHERE id='main'");
+    await settle(a, b);
+    expect(rows(b, "runs")).toEqual([]);
+    expect(rows(b, "run_artifacts")).toEqual([]);
+    expect(b.sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("waits for the parent when a side chat reaches another backend first", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    project(a, "project"); await settle(a, b);
+    run(a, "main", "project-workspace"); sideChat(a);
+    // A newer main chat edit puts its generation behind the child's in the outbox.
+    a.sqlite.exec("UPDATE runs SET title='Later edit' WHERE id='main'");
+    await a.engine.push("account", 1);
+    await b.engine.pull();
+    expect(rows(b, "runs")).toEqual([]);
+    expect(b.sqlite.prepare("SELECT reason FROM bridge_parked").all()).toEqual([{ reason: "parent:runs" }]);
+    await settle(a, b);
+    expect(row(b, "runs", "side")?.side_chat_parent_id).toBe("main");
+    expect(b.sqlite.prepare("SELECT reason FROM bridge_parked").all()).toEqual([]);
+  });
+
+  it("refuses nested, cross-workspace and reassigned side chats on the receiver", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    project(a, "project");
+    a.sqlite.exec(`INSERT INTO workspaces(id,owner_backend_id,account_id,project_id,name,root_path)
+      VALUES('other-workspace','A','default','project','Other','/other')`);
+    run(a, "main", "project-workspace"); run(a, "another", "project-workspace");
+    sideChat(a); await settle(a, b);
+    sideChat(a, "nested", "side");
+    sideChat(a, "elsewhere", "main", "other-workspace");
+    a.sqlite.exec("UPDATE runs SET side_chat_parent_id='another' WHERE id='side'");
+    await a.engine.push("account"); await b.engine.pull();
+    expect(row(b, "runs", "nested")).toBeUndefined();
+    expect(row(b, "runs", "elsewhere")).toBeUndefined();
+    expect(row(b, "runs", "side")?.side_chat_parent_id).toBe("main");
+    expect(b.engine.unverified()).toBe(3);
+    expect(b.sqlite.pragma("foreign_key_check")).toEqual([]);
+  });
+
+  it("syncs existing side chats and messages when enrolling with local history", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    a.sqlite.exec("UPDATE bridge_config SET enabled=0, tracking_enabled=0 WHERE id=1");
+    project(a, "project"); run(a, "main", "project-workspace"); sideChat(a);
+    beginBridgeEnrollment(a.sqlite, "A", true);
+    bindBridgeAccount(a.sqlite, "fingerprint", "http://hub", "account");
+    a.sqlite.exec("UPDATE bridge_config SET enabled=1 WHERE id=1");
+    await backfill(a); await settle(a, b);
+    expect(row(b, "runs", "side")?.side_chat_parent_id).toBe("main");
+    expect(rows(b, "run_artifacts")).toMatchObject([{ run_id: "side", content: "Side reply" }]);
+  });
+
+  it("keeps new side chats of an excluded main chat private until history is included", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
+    project(a, "project");
+    a.sqlite.exec("UPDATE bridge_config SET enabled=0, tracking_enabled=0 WHERE id=1");
+    run(a, "main", "project-workspace");
+    beginBridgeEnrollment(a.sqlite, "A", false);
+    bindBridgeAccount(a.sqlite, "fingerprint", "http://hub", "account");
+    a.sqlite.exec("UPDATE bridge_config SET enabled=1 WHERE id=1");
+    sideChat(a);
+    expect(a.engine.pending().some((entry) => entry.run_id === "side")).toBe(false);
+    await backfill(a); await settle(a, b);
+    expect(rows(b, "runs")).toEqual([]);
+    expect(await hub.inspect("run:side")).toEqual([]);
+    includeBridgeLocalHistory(a.sqlite);
+    await backfill(a); await settle(a, b);
+    expect(row(b, "runs", "side")?.side_chat_parent_id).toBe("main");
+    expect(rows(b, "run_artifacts")).toMatchObject([{ run_id: "side", content: "Side reply" }]);
+  });
+
+  it("lets an older peer read main chats and replay side chats once upgraded", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B", { schemaVersion: 5 });
+    project(a, "project"); run(a, "main", "project-workspace"); sideChat(a);
+    await drain(a); await b.engine.pull();
+    const records = (await hub.inspect("account")).map(({ envelope }) => bodyOf(envelope)).filter((body) => body.table === "runs") as BridgeUpsertBody[];
+    expect(records.find((body) => body.pk === "main")?.values).not.toHaveProperty("side_chat_parent_id");
+    expect(row(b, "runs", "main")).toBeDefined();
+    expect(row(b, "runs", "side")).toBeUndefined();
+    expect(b.sqlite.prepare("SELECT reason FROM bridge_parked").all()).toEqual([{ reason: "schema" }]);
+    await b.engine.stop();
+    b.engine = createBridgeEngine({ sqlite: b.sqlite, backendId: "B", recordKey: key, codec: hub.codec("B"), transport: hub.connect("B") });
+    await b.engine.bootstrap();
+    await b.engine.pull("run:side");
+    expect(row(b, "runs", "side")?.side_chat_parent_id).toBe("main");
+    expect(rows(b, "run_artifacts")).toMatchObject([{ run_id: "side", content: "Side reply" }]);
+    expect(b.sqlite.prepare("SELECT * FROM bridge_parked").all()).toEqual([]);
+  });
+
   it("syncs an old conversation to a fresh install without enabling its retired provider", async () => {
     const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
     await settle(a, b);
@@ -705,7 +823,7 @@ describe("Bridge parking, deterministic merges and durable recovery", () => {
   });
 
   it("does not decrypt parked records again on unchanged empty pulls, but explicit retry and restart still check them", async () => {
-    const hub = await createBridgeTestHub(), a = await node(hub, "A", { schemaVersion: 6 });
+    const hub = await createBridgeTestHub(), a = await node(hub, "A", { schemaVersion: futureSchema });
     const open = vi.fn((envelope: BridgeEnvelope) => bridgeTestCodec.open(envelope));
     const b = await node(hub, "B", { codec: { ...bridgeTestCodec, open } });
     space(a, "future"); await drain(a); await b.engine.pull();
@@ -718,7 +836,7 @@ describe("Bridge parking, deterministic merges and durable recovery", () => {
     expect(open.mock.calls.length).toBe(0);
     await b.engine.retryParked(); expect(open).toHaveBeenCalled(); open.mockClear();
     await b.engine.stop();
-    b.engine = createBridgeEngine({ sqlite: b.sqlite, backendId: "B", recordKey: key, codec: hub.codec("B", { ...bridgeTestCodec, open }), transport: hub.connect("B"), schemaVersion: 6 });
+    b.engine = createBridgeEngine({ sqlite: b.sqlite, backendId: "B", recordKey: key, codec: hub.codec("B", { ...bridgeTestCodec, open }), transport: hub.connect("B"), schemaVersion: futureSchema });
     await b.engine.pull();
     expect(row(b, "spaces", "future")).toBeTruthy(); expect(open).toHaveBeenCalled();
   });
@@ -765,10 +883,10 @@ describe("Bridge parking, deterministic merges and durable recovery", () => {
   });
 
   it("retains records from a newer schema until the receiving backend upgrades", async () => {
-    const hub = await createBridgeTestHub(), a = await node(hub, "A", { schemaVersion: 6 }), b = await node(hub, "B");
+    const hub = await createBridgeTestHub(), a = await node(hub, "A", { schemaVersion: futureSchema }), b = await node(hub, "B");
     space(a, "new-schema"); await drain(a); await b.engine.pull();
     expect(row(b, "spaces", "new-schema")).toBeUndefined(); expect(b.sqlite.prepare("SELECT reason FROM bridge_parked WHERE reason='schema'").get()).toBeTruthy();
-    await b.engine.stop(); b.engine = createBridgeEngine({ sqlite: b.sqlite, backendId: "B", recordKey: key, codec: hub.codec("B"), transport: hub.connect("B"), schemaVersion: 6, experimentalAtlas: true });
+    await b.engine.stop(); b.engine = createBridgeEngine({ sqlite: b.sqlite, backendId: "B", recordKey: key, codec: hub.codec("B"), transport: hub.connect("B"), schemaVersion: futureSchema, experimentalAtlas: true });
     await b.engine.retryParked(); expect(row(b, "spaces", "new-schema")).toBeTruthy(); expect(b.sqlite.prepare("SELECT * FROM bridge_parked").all()).toEqual([]);
   });
 
@@ -781,10 +899,10 @@ describe("Bridge parking, deterministic merges and durable recovery", () => {
       return hub.sign(bridgeTestCodec.seal({ ...logged.header, rowKey: keys.rowKey, registerKey: keys.registerKey!, hlc: { physicalMs: Date.now(), counter: 0 } } as BridgeEnvelope["header"],
         { ...(bodyOf(logged) as BridgeUpsertBody), table: "provider_session_entries", pk, register: "row", schemaVersion, values: { id: pk, run_id: "r" } }));
     };
-    await hub.connect("A").push("run:r", [retired("current", 5)]); await b.engine.pull("run:r");
+    await hub.connect("A").push("run:r", [retired("current", BRIDGE_SCHEMA_VERSION)]); await b.engine.pull("run:r");
     expect(b.sqlite.prepare("SELECT count(*) AS n FROM bridge_parked").get()).toEqual({ n: 0 });
     expect(b.sqlite.prepare("SELECT count(*) AS n FROM bridge_row_clock WHERE table_name='provider_session_entries'").get()).toEqual({ n: 0 });
-    await hub.connect("A").push("run:r", [retired("reintroduced", 6)]); await b.engine.pull("run:r");
+    await hub.connect("A").push("run:r", [retired("reintroduced", futureSchema)]); await b.engine.pull("run:r");
     expect(b.sqlite.prepare("SELECT reason FROM bridge_parked").all()).toEqual([{ reason: "schema" }]);
   });
 

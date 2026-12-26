@@ -7,11 +7,11 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import type { ModeId } from "@mains/contracts/modes";
-import { Text } from "@/components/ui";
-import { Chat } from "@/components/ui/icons";
+import { ActionDropdown, Button, Text } from "@/components/ui";
+import { ArrowUp, Chat } from "@/components/ui/icons";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   useGetRunByIdQuery,
@@ -37,6 +37,9 @@ import {
   parseStructuralPlanSnapshot,
 } from "@/features/workspace/components/todo-summary-bar";
 import { createRunCache } from "@/features/workspace/lib/run-cache";
+import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
+import { chatLabel } from "@/components/layout/sidebar/chat-item";
+import { useSideChats } from "@/features/workspace/hooks/use-side-chats";
 import { useRunHistory } from "@/features/workspace/hooks/use-run-history";
 import { useRunEventRefetch } from "@/features/workspace/hooks/use-run-event-refetch";
 import { CONTENT_COLUMN_GUTTER } from "@/features/workspace/lib/content-column";
@@ -54,6 +57,41 @@ const EMPTY_TURNS: RunTurn[] = [];
 
 const runVariant = (run: Pick<Run, "providerId">, fallback: ProviderVariant) =>
   getProviderVariantById(run.providerId)?.variant ?? fallback;
+
+/** Replica workspaces have no interactive split panes. Open the child’s own
+ * Bridge stream in the transcript while keeping its parent as the workspace tab. */
+function ReplicaChatNavigation({ run }: { run: Run }) {
+  const navigate = useNavigate();
+  const sideChats = useSideChats(run);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const open = (id: string) => navigate(`${WORKSPACE_BASE_PATH}/runs/${id}`);
+  const parentId = run.sideChatParentId;
+  if (parentId) return (
+    <Button variant="icon" iconSize="sm" tooltip="Back to main chat" aria-label="Back to main chat"
+      onClick={() => open(parentId)}>
+      <ArrowUp aria-hidden="true" className="size-3.5 -rotate-90" />
+    </Button>
+  );
+  if (!sideChats.length) return null;
+  const label = `Side chats (${sideChats.length})`;
+  return <>
+    <Button variant="icon" iconSize="sm" ref={trigger} tooltip={label} tooltipPosition="bottom"
+      aria-label={label} aria-haspopup="menu" aria-expanded={!!position}
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setPosition(position ? null : { x: rect.left, y: rect.bottom + 4 });
+      }}>
+      <ArrowUp aria-hidden="true" className="size-3.5 rotate-180" />
+    </Button>
+    {position && <ActionDropdown label="Side chats" position={position} triggerRef={trigger}
+      minWidth={220} onClose={() => setPosition(null)}
+      items={sideChats.map(child => ({
+        label: chatLabel(child), icon: <Chat className="size-3.5" />, symbol: "bubble.left",
+        onSelect: () => open(child.id),
+      }))} />}
+  </>;
+}
 
 /** Read-only transcript for a synced conversation or a retired provider. */
 export function ReplicaWorkspaceView({
@@ -92,7 +130,7 @@ export function ReplicaWorkspaceView({
       { skip: !workspaceId || !!routeRunId },
     );
   const workspaceRuns = useMemo(() => listedRuns.filter((run) =>
-    run.mode === mode && (!historyOnly || run.providerId === providerId) &&
+    !run.sideChatParentId && run.mode === mode && (!historyOnly || run.providerId === providerId) &&
     (run.isReplica ? run.ownerBackendId === workspace?.ownerBackendId : historyOnly && !workspace?.isReplica)),
   [listedRuns, mode, providerId, historyOnly, workspace?.isReplica, workspace?.ownerBackendId]);
   const requested =
@@ -112,6 +150,7 @@ export function ReplicaWorkspaceView({
       ? initialRun
       : workspaceRuns.find((row) => row.id === requested));
   const activeRunId = run?.id;
+  const mainRunId = run?.sideChatParentId ?? activeRunId;
   const { status, run: hydration } = useBridgeRun(activeRunId, !!run?.isReplica);
   const owner = bridgeBackend(
     status,
@@ -132,15 +171,15 @@ export function ReplicaWorkspaceView({
     );
   }, [dispatch, viewKey, workspaceId, providerId]);
   useLayoutEffect(() => {
-    if (!activeRunId) return;
-    dispatch(setActiveTab(activeRunId));
-    const ownerKey = runOwnerKey(backendId, activeRunId);
+    if (!mainRunId) return;
+    dispatch(setActiveTab(mainRunId));
+    const ownerKey = runOwnerKey(backendId, mainRunId);
     dispatch(setComposerContextKey(ownerKey));
     dispatch(
       setRightPaneContextKey({ ownerKey, browserExpansionKey: ownerKey }),
     );
-    if (pendingRunId === activeRunId) dispatch(clearPendingRunId());
-  }, [dispatch, activeRunId, pendingRunId, backendId]);
+    if (pendingRunId === mainRunId) dispatch(clearPendingRunId());
+  }, [dispatch, mainRunId, pendingRunId, backendId]);
   useEffect(() => {
     if (activeRunId) void load(activeRunId);
   }, [load, activeRunId, hydration?.ready]);
@@ -151,8 +190,10 @@ export function ReplicaWorkspaceView({
   const runVariantName = run ? runVariant(run, variant) : variant;
   const header = useMemo(() => mode === "developer" && run
     ? <ProjectChatHeader title={run.title || run.goal || "Untitled chat"} variant={runVariantName}
-      previousProviderIds={run.previousProviderIds} isActive />
-    : null, [mode, run, runVariantName]);
+      previousProviderIds={run.previousProviderIds} isActive>
+        {run.isReplica && !historyOnly && <ReplicaChatNavigation key={run.id} run={run} />}
+      </ProjectChatHeader>
+    : null, [mode, run, runVariantName, historyOnly]);
   useSetMainHeader(header);
   const visibleRun = run
     ? {

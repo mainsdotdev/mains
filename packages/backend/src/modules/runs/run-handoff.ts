@@ -44,7 +44,7 @@ function assertSourceSettled(run: RunResponse) {
 
 async function requireSource(runId: string) {
   const run = await runsRepo.findRunById(runId);
-  if (!run || run.accountId !== ACCOUNT_ID || run.isReplica || run.mode !== "developer" || !run.workspaceId) {
+  if (!run || run.accountId !== ACCOUNT_ID || run.isReplica || run.sideChatParentId || run.mode !== "developer" || !run.workspaceId) {
     throw new Error("Open a Code chat on its owning backend to hand it off.");
   }
   assertSourceSettled(run);
@@ -189,7 +189,7 @@ function makeContext(
 }
 
 function supportsInPlaceHandoff(run: RunResponse): boolean {
-  return run.accountId === ACCOUNT_ID && !run.isReplica && !run.isArchived && !run.assistantId &&
+  return run.accountId === ACCOUNT_ID && !run.isReplica && !run.isArchived && !run.assistantId && !run.sideChatParentId &&
     (run.mode !== "developer" || !!run.workspaceId) && !run.configSnapshot?.htmlAppEditRunId &&
     !run.configSnapshot?.atlasImage && isProviderId(run.providerId) && providerSupportsMode(run.providerId, run.mode);
 }

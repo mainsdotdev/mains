@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { PlaybookSessionProvider } from "@/features/playbooks/components/playbook-session";
 import { ShellHeader } from "../shell-header";
 import { ResizeHandle } from "../resize-handle";
-import { OpenSplitContext, OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext, PaneChromeContext, PreviewLayoutContext } from "./context";
+import { AddChatQuoteContext, OpenSplitContext, OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext, PaneChromeContext, PreviewLayoutContext } from "./context";
 import { CompanionPane, type EditorSuccessor } from "./companion-pane";
 import { GAP, lastPreviewId, MIN_WIDTH, movePane, nextEditorKey, paneCapacity, paneTracks, previewKey, visiblePanes, type Entry } from "./layout";
 import { MinimizedPanes, PaneGroup } from "./pane-group";
@@ -160,7 +160,8 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     const position = (dragging ? visible : order).findIndex(item => item.key === key);
     const show = active ? position >= 0 : pane.kind === "main" || pane.kind === "preview";
     const entrance = position <= 0 ? "fade" : visible.length === 2 ? "corner" : "right";
-    const canCloseChat = isWorkspaceChat(pane) && multipleWorkspaceChats;
+    const canCloseChat = isWorkspaceChat(pane) && multipleWorkspaceChats &&
+      (pane.kind !== "main" || layout.panes.some(item => item.kind === "chat" && !item.sideChatParentId));
     const chrome = active && show ? {
       position, grip: grip(key, position),
       closeMate: pane.kind === "main" ? controller.closeMate : undefined,
@@ -213,7 +214,9 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     renderPane({ kind: "preview", id, key: previewKey(id) }, content, browser);
   const companions = layout.panes.filter(pane => pane.kind !== "main" && pane.kind !== "preview")
     .sort((a, b) => a.key.localeCompare(b.key));
-  const editors = <>{renderPane(main)}{companions.map(pane => renderPane(pane))}</>;
+  const editors = <AddChatQuoteContext.Provider value={controller.addChatQuote}>
+    {renderPane(main)}{companions.map(pane => renderPane(pane))}
+  </AddChatQuoteContext.Provider>;
   return <OpenWorkspaceEditorPaneContext.Provider value={controller.openFileEditor}>
     <OpenWorkspaceReviewPaneContext.Provider value={controller.openReview}>
       <div ref={row} className="split-stage relative my-(--shell-edge-inset) min-w-0 flex-1 transition-[margin-left,margin-right] ease-out motion-reduce:transition-none"

@@ -13,6 +13,7 @@ export interface RunEvent {
 }
 
 export interface Run {
+  sideChatParentId?: string;
   ownerBackendId?: string;
   isReplica?: boolean;
   isArchived?: boolean;

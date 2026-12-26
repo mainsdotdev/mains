@@ -24,6 +24,21 @@ export interface MentionableChatsQuery {
   limit?: number;
 }
 
+/** A literal excerpt attached to a prompt. This grants no access to the source chat. */
+export interface ChatSelection {
+  id: string;
+  text: string;
+}
+
+export function readChatSelections(value: unknown): ChatSelection[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const { id, text } = entry;
+    return typeof id === "string" && id && typeof text === "string" && text.trim() ? [{ id, text }] : [];
+  });
+}
+
 export const CHAT_MENTION_SOURCE = "chat_mention";
 export const MAX_CHAT_MENTIONS = 3;
 export const CHAT_MENTION_LIMIT_ERROR = `Mention up to ${MAX_CHAT_MENTIONS} chats in one message.`;

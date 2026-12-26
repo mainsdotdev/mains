@@ -219,7 +219,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
     mode,
     visibleRunId,
     switchableWorkspaceIds,
-    { selection: localSelection ? "local" : undefined, routedWorkspaceId: pane?.workspaceId,
+    { selection: localSelection ? "local" : undefined, routedWorkspaceId: pane?.workspaceId, sideChatParentId: pane?.sideChatParentId,
       operationIsCurrent: companionIsCurrent, retainedRunIds: [...openRunIds, ...(showTabs && chatTabRunId ? [chatTabRunId] : []),
       ...(pendingRunId ? [pendingRunId] : []), ...(restoredTab && isRunTab(restoredTab) ? [restoredTab] : [])] },
   );
@@ -298,7 +298,9 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   const available = providerSpaces.some((space) => space.providerId === providerId && space.id === spaceId);
   const selectable = available && !composeTargetRun?.isReplica;
   const providerInactive = !available && !composeTargetRun?.isReplica && (!loadingProviders || !!composerSpace?.isArchived);
+  const sideChat = !!(pane?.sideChatParentId || composeTargetRun?.sideChatParentId);
   const conversation = useConversationSettings({
+    isolated: sideChat,
     backendId, providerId, ownerKey, runId: composeTargetRunId, run: composeTargetRun, mirrorOnly, providerInactive,
     draftModel: draftSpace?.model, keepDraftSettings: !!draftId,
     latestModel: composeTargetRunId
@@ -814,7 +816,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
       }
       if (!nextRunId) return null;
       rememberSettings(submittedSettings, revision, submittedProviderId);
-      dispatch(rememberSentModel({ backendId, providerId: submittedProviderId, spaceId: destination?.id ?? spaceId, settings: submittedSettings, order }));
+      if (!sideChat) dispatch(rememberSentModel({ backendId, providerId: submittedProviderId, spaceId: destination?.id ?? spaceId, settings: submittedSettings, order }));
       acceptPrompt(clientPromptId, nextRunId);
       accepted = true;
 
@@ -872,7 +874,7 @@ export function useWorkspacePage(pageProviderId: string, mirrorOnly = false, mir
   }, [goal, contextItems, runAdditionalDirectories, additionalDirectories, mode, workspaceId, selectedWorkspace,
     providerInactive, providerSpaces, conversationSettingsReady, handoffDisabled, setRuns,
     selectedModel, conversationSettings, newRunSettings, readyToSend, beginSettingsIntent, rememberSettings, saveDraftSettingsToRun, executeRun, continueRun, composeTargetRunId, composeTargetRun, selectTab, canResume,
-    setUploadedFiles, dispatch, providerId, spaceId, backendId, selectedCollectionId, showSubmittedRun, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history, localSelection, selectCompanionRun, companionIsCurrent, forgetDraft, onDraftBusy]);
+    setUploadedFiles, dispatch, providerId, spaceId, backendId, selectedCollectionId, showSubmittedRun, ownerKey, contextParts, appContext, attachAppRun, viewKey, supportsTurnSteer, runQueue, beginPrompt, acceptPrompt, rejectPrompt, history, localSelection, selectCompanionRun, companionIsCurrent, forgetDraft, onDraftBusy, sideChat]);
 
   // Auto-execute an instruction queued by the workspace UI.
   useEffect(() => {

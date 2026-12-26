@@ -2,6 +2,7 @@ import { useContext } from "react";
 import { useStore } from "react-redux";
 import { TerminalActionsContext } from "./split/terminal-actions";
 import type { WorkspaceChatPane } from "./split/layout";
+import { canStartSideChat, openSideChat } from "./split/side-chat";
 import { OpenSplitContext } from "./split/context";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import type { AssistantAvatar } from "@mains/contracts/assistants";
@@ -110,6 +111,8 @@ export function useNewMenuActions(browserEnabled: boolean, newChat?: Pick<Worksp
       const projects = (workspaces?.data ?? []).filter(available)
         .sort((a, b) => (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size) || a.name.localeCompare(b.name));
       const indexByWorkspace = new Map<string, number>();
+      const mainChatId = runIdFromOwnerKey(browser.tabOwnerKey, backendId);
+      const parent = chats?.data?.find(run => run.id === mainChatId && run.accountId === accountId);
       for (const workspace of projects) {
         const spawnChat = () => {
           if (isAvailable(workspace.id)) split({ workspaceId: workspace.id, spaceId: newChat.spaceId,
@@ -120,14 +123,18 @@ export function useNewMenuActions(browserEnabled: boolean, newChat?: Pick<Worksp
           run: spawnChat }) - 1;
         indexByWorkspace.set(workspace.id, workspaceIndex);
         actions.push({ item: { kind: "chat", title: "New chat", create: true, workspaceIndex }, run: spawnChat });
+        if (parent && parent.workspaceId === workspace.id && workspace.id === newChat.workspaceId && canStartSideChat(parent)) {
+          actions.push({ item: { kind: "chat", title: "New side chat", create: true, workspaceIndex }, run: () => {
+            if (isAvailable(workspace.id)) openSideChat(split, parent);
+          } });
+        }
       }
       currentWorkspace = indexByWorkspace.get(newChat.workspaceId);
-      const mainChatId = runIdFromOwnerKey(browser.tabOwnerKey, backendId);
       for (const run of chats?.data ?? []) {
         const workspaceId = run.workspaceId;
         const workspaceIndex = workspaceId ? indexByWorkspace.get(workspaceId) : undefined;
         if (!workspaceId || workspaceIndex === undefined || run.id === mainChatId || run.accountId !== accountId ||
-            run.mode !== "developer" || run.isArchived || run.isReplica || run.assistantId || !isProviderId(run.providerId)) continue;
+            run.mode !== "developer" || run.isArchived || run.isReplica || run.assistantId || run.sideChatParentId || !isProviderId(run.providerId)) continue;
         const title = chatLabel(run);
         actions.push({ item: { kind: "chat", title, workspaceIndex }, run: () => {
           if (isAvailable(workspaceId)) split({ kind: "chat", id: run.id, runId: run.id, title, workspaceId,

@@ -499,6 +499,27 @@ esac
     } finally { await driver.shutdown?.(); }
   });
 
+  it("limits the native tools of a read-only side chat and retains its permission rules when disabling plugins", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    fs.writeFileSync(path.join(fixture, "settings.json"), JSON.stringify({ enabledPlugins: { "tools@test": true } }));
+    const driver = createClaudeDriver({ settingSources: ["user"] });
+    const request = { runId: "read-only", accountId: "account-1", goal: "Explain this", mode: "chat" as const,
+      execution: { workspaceId: null, cwd: fixture }, mateMcpServers: [],
+      toolPolicy: { allowedTools: ["Read", "Grep", "mcp__mains__ReadChat"], disallowedTools: ["Bash", "Edit"] } };
+    try {
+      const first = await driver.createSession(request);
+      const resumed = await driver.resumeSession!({ ...request, message: "Continue" });
+      for (const { session } of [first, resumed]) {
+        expect(session).toMatchObject({ options: { tools: ["Read", "Grep"], strictMcpConfig: true, plugins: [] } });
+        const file = (session as { options: { settings: string } }).options.settings;
+        expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({
+          enabledPlugins: { "tools@test": false },
+          permissions: { allow: request.toolPolicy.allowedTools, deny: request.toolPolicy.disallowedTools },
+        });
+      }
+    } finally { await driver.shutdown?.(); }
+  });
+
   it("exposes permission-checked Linear reads only on the assigned Mate", async () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
     const installPath = path.join(fixture, "linear");

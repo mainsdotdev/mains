@@ -26,8 +26,12 @@ export function modeLabel(mode: ModeId): string {
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 export type RunTurnStatus = "active" | "completed";
 
+export const SIDE_CHAT_CAPABILITY = "sideChats";
+
 /** Recent conversations in one mode, optionally scoped to a provider, Page and Space. */
 export interface RunExperienceOptions {
+  /** Only return this chat's children. Ordinary lists exclude them. */
+  sideChatParentId?: string;
   accountId: string;
   providerId?: string;
   mode: ModeId;
@@ -169,6 +173,7 @@ export interface RunSteerResponse {
 export type ToolCallStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface RunResponse {
+  sideChatParentId?: string;
   /** Paired devices should hide fork actions for unsupported or not-yet-started sessions. */
   forkUnavailable?: boolean;
   handoffUnavailable?: boolean;

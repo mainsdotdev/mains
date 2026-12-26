@@ -76,15 +76,31 @@ beforeEach(() => {
   });
 });
 
-function renderOperations() {
+function renderOperations(sideChatParentId?: string) {
   return renderHook(() =>
     useRunOperations({
+      sideChatParentId,
       registerNewRun: async (runId) => runId,
       loadRunDetails: vi.fn(),
       onRunUpdated: vi.fn(),
     }),
   );
 }
+
+describe("side chat creation", () => {
+  it("keeps the workspace and sends the parent id only on a supporting host", async () => {
+    mocks.transport = { kind: "ws", invoke: vi.fn().mockResolvedValueOnce({ success: true, data: { capabilities: [] } })
+      .mockResolvedValueOnce({ success: true, data: { capabilities: ["sideChats"] } }) };
+    const { result } = renderOperations("active-parent");
+    const send = () => result.current.executeRun("Explain this", "project", "codex");
+    await act(async () => { expect(await send()).toBeNull(); });
+    expect(mocks.execute).not.toHaveBeenCalled();
+    await act(async () => { expect(await send()).toBe("run-1"); });
+    expect(mocks.execute).toHaveBeenCalledWith(expect.objectContaining({
+      sideChatParentId: "active-parent", workspaceId: "project", mode: "developer",
+    }));
+  });
+});
 
 describe("forking a conversation", () => {
   it("never lets an older host discard a Claude message boundary", async () => {

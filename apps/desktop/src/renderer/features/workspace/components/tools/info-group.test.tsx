@@ -65,6 +65,15 @@ function prompt(metadata: Record<string, unknown> = {}): EventGroup {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
+it("shows a sent chat selection as an annotation and keeps the message separate", () => {
+  render(<InfoGroup group={prompt({ attachments: [], browserAnnotations: [],
+    chatSelections: [{ id: "first", text: "The" }] })} />);
+  expect(screen.getByText("deneme")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "The" }));
+  expect(screen.getByRole("dialog", { name: "Selected text" }).textContent).toBe("The");
+  expect(screen.queryByRole("button", { name: /Edit selection|Delete selection|Remove selected text/ })).toBeNull();
+});
+
 it("shows sent terminal output as a read-only excerpt", () => {
   render(<InfoGroup group={prompt({ attachments: [], browserAnnotations: [],
     terminalSelections: [{ id: "excerpt", title: "Terminal 2", text: "<error>\n  at app.ts" }] })} />);

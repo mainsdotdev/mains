@@ -68,7 +68,7 @@ function describeChat(row: MentionedChatRow, title: string): string {
  * Replaces what the client sent for each mentioned chat with this backend's own record of it.
  * A chat that was deleted after it was picked does not block the message; the agent is told instead.
  */
-export function prepareChatMentions(items: StartRunContextItem[] | undefined, accountId: string): StartRunContextItem[] | undefined {
+export function prepareChatMentions(items: StartRunContextItem[] | undefined, accountId: string, sideChatParentId?: string): StartRunContextItem[] | undefined {
   if (!items?.some((item) => item.metadata?.source === CHAT_MENTION_SOURCE)) return items;
   const seen = new Set<string>();
   const prepared = items.flatMap((item): StartRunContextItem[] => {
@@ -86,6 +86,8 @@ export function prepareChatMentions(items: StartRunContextItem[] | undefined, ac
       metadata: { source: CHAT_MENTION_SOURCE, runId: selected.runId, title, providerId: row?.providerId ?? selected.providerId },
     }];
   });
+  // The backend supplies the parent without using one of the user’s @ mentions.
+  if (sideChatParentId) seen.delete(sideChatParentId);
   if (seen.size > MAX_CHAT_MENTIONS) throw new Error(CHAT_MENTION_LIMIT_ERROR);
   return prepared;
 }

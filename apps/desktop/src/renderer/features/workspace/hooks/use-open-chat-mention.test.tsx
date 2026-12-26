@@ -2,6 +2,7 @@
 
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OpenSplitContext } from "@/components/layout/split/context";
 import { useOpenChatMention } from "./use-open-chat-mention";
 
 const mocks = vi.hoisted(() => ({ jump: vi.fn(), load: vi.fn(), initiate: vi.fn(), error: vi.fn(), postAction: vi.fn() }));
@@ -26,6 +27,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("useOpenChatMention", () => {
+  it("reopens a mentioned side chat in a pane without replacing the main tab", async () => {
+    const openSplit = vi.fn();
+    mocks.load.mockResolvedValue({ id: "side", workspaceId: "app", spaceId: "s", sideChatParentId: "main" });
+    const { result } = renderHook(() => useOpenChatMention(), { wrapper: ({ children }) =>
+      <OpenSplitContext.Provider value={openSplit}>{children}</OpenSplitContext.Provider> });
+    await act(async () => { await result.current("side"); });
+    expect(openSplit).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", runId: "side", sideChatParentId: "main" }));
+    expect(mocks.jump).not.toHaveBeenCalled();
+  });
+
+  it("routes a synced side chat to the replica reader even when a local split is available", async () => {
+    const openSplit = vi.fn();
+    const side = { id: "side", isReplica: true, workspaceId: "remote", spaceId: "s", sideChatParentId: "main" };
+    mocks.load.mockResolvedValue(side);
+    const { result } = renderHook(() => useOpenChatMention(), { wrapper: ({ children }) =>
+      <OpenSplitContext.Provider value={openSplit}>{children}</OpenSplitContext.Provider> });
+    await act(async () => { await result.current("side"); });
+    expect(openSplit).not.toHaveBeenCalled();
+    expect(mocks.jump).toHaveBeenCalledWith(side);
+  });
+
   it("opens the chat where it lives now", async () => {
     const run = { id: "login", workspaceId: "app", isArchived: false };
     mocks.load.mockResolvedValue(run);

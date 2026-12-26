@@ -23,6 +23,7 @@ import type {
   RunRealtimeEvent,
   VoiceTaskLink,
 } from "@mains/contracts/realtime";
+import { assertSideChatAvailable, readOnlySettings, sideChatContext, sideChatTools } from "./run-side-chat";
 import { insertRunInputArtifact } from "./run-input-artifact";
 import { assertRunCanContinue, canSteerRun, claimRunResponse, isRunResponseStarting, realtimeConnections, startingRunResponseIds } from "./run-lifecycle";
 import { answerAsyncQuestions, assertAsyncQuestionCanReply, assertAsyncQuestionDecisionCurrent, dismissAsyncQuestions } from "./run-async-questions";
@@ -762,6 +763,22 @@ function assertRunCanRetire(runId: string): void {
   }
 }
 
+// Claiming the parent blocks new children and continuations until the whole
+// family has retired. SQLite applies the archive update or cascade atomically.
+async function retireChatFamily(run: RunResponse, action: RunSessionLifecycleAction) {
+  if (run.sideChatParentId) {
+    assertRecordAvailable(recordKey("run", run.sideChatParentId));
+    if (action !== "delete") throw new Error("Archive or restore the original conversation instead.");
+  }
+  const family = [run, ...runsRepo.sideChats(run.id)];
+  for (const child of family.slice(1)) {
+    assertRecordAvailable(recordKey("run", child.id));
+    assertRunCanRetire(child.id);
+  }
+  for (const chat of family) await syncCodexRunSession(chat, action);
+  return family;
+}
+
 function assertProviderRunnable(providerId: string): void {
   if (providerId === LEGACY_COPILOT_PROVIDER_ID) {
     throw new Error("GitHub Copilot is no longer available. Existing conversations are read-only.");
@@ -964,6 +981,7 @@ export const runsService = {
     }
     const run = await runsRepo.findRunById(payload.runId);
     if (!run) throw new Error("Run not found");
+    if (run.sideChatParentId) throw new Error("Voice is unavailable in read-only side chats.");
     if (run.accountId !== payload.accountId)
       throw new Error("Run does not belong to this account");
     if (run.isArchived)
@@ -1838,6 +1856,7 @@ export const runsService = {
 
   async createRun(payload: CreateRunPayload): Promise<string> {
     assertProviderRunnable(payload.providerId);
+    if (payload.sideChatParentId !== undefined) throw new Error("Send a message to start a side chat.");
     if (payload.assistantId) throw new Error("Use the assistant conversation endpoint to create assistant runs");
     if (payload.workspaceId) assertOwnedRecord("workspaces", payload.workspaceId);
     return runsRepo.insertRun(payload);
@@ -1897,6 +1916,9 @@ export const runsService = {
       assertRunRunnable(storedRun);
     }
     if (storedRun?.assistantId && (payload.model !== undefined || payload.conversationSettings !== undefined || payload.configSnapshot !== undefined || payload.systemPrompt !== undefined || payload.toolPolicySnapshot !== undefined)) throw new Error("Assistant execution profiles are fixed in V1");
+    if ("sideChatParentId" in payload) throw new Error("A chat’s parent cannot be changed.");
+    if (storedRun?.sideChatParentId && (payload.configSnapshot !== undefined || payload.toolPolicySnapshot !== undefined ||
+        payload.systemPrompt !== undefined || payload.sessionId !== undefined)) throw new Error("Side chats are read-only.");
     if ("assistantId" in payload) throw new Error("Conversation assistant identity cannot be changed");
     const patch = { ...payload };
     if (payload.conversationSettings !== undefined) {
@@ -1907,6 +1929,9 @@ export const runsService = {
         storedRun.providerId,
         payload.conversationSettings,
       );
+    }
+    if (storedRun?.sideChatParentId && patch.conversationSettings) {
+      patch.conversationSettings = readOnlySettings(storedRun.providerId, patch.conversationSettings);
     }
     const updated = await runsRepo.updateRun(id, patch);
     if (!updated) throw new Error("Run not found");
@@ -1981,7 +2006,7 @@ export const runsService = {
     if (run.accountId !== payload.accountId) {
       throw new Error("Run does not belong to this account");
     }
-    if (run.mode === "developer" && (!run.workspaceId || run.isArchived || run.assistantId)) {
+    if (run.mode === "developer" && (!run.workspaceId || run.isArchived || run.assistantId || run.sideChatParentId)) {
       throw new Error("Only active workspace chats can be pinned in Code");
     }
     assertProviderVisible(run.providerId, hiddenProviderId);
@@ -2023,12 +2048,14 @@ export const runsService = {
       const run = await runsRepo.findRunById(id);
       if (!run) throw new Error("Run not found");
       assertRunCanRetire(id);
-      await syncCodexRunSession(run, "delete");
+      const family = await retireChatFamily(run, "delete");
       const staged: ReturnType<typeof stageRecordStorage>[] = [];
       try {
         if (run.mode !== "developer") staged.push(stageRecordStorage(path.dirname(managedRunDir(id, run.mode))));
-        staged.push(stageRecordStorage(managedRunImageDir(id)));
-        staged.push(stageRecordStorage(managedPiSessionDir(id)));
+        for (const chat of family) {
+          staged.push(stageRecordStorage(managedRunImageDir(chat.id)));
+          staged.push(stageRecordStorage(managedPiSessionDir(chat.id)));
+        }
         await runsRepo.deleteRun(id);
       } catch (error) {
         if (await runsRepo.findRunById(id)) {
@@ -2046,9 +2073,9 @@ export const runsService = {
 
   /** Delete every run of a workspace (project removal cleanup). */
   async deleteRunsByWorkspace(workspaceId: string): Promise<void> {
-    const runIds = await runsRepo.findRunIdsByWorkspaceId(workspaceId);
-    for (const runId of runIds) assertRunCanRetire(runId);
-    for (const runId of runIds) await this.deleteRun(runId);
+    await this.assertWorkspaceCanRetire(workspaceId);
+    const parents = await runsRepo.findRunIdsByWorkspaceId(workspaceId, true);
+    for (const runId of parents) await this.deleteRun(runId);
   },
 
   async deleteRunsByAssistant(accountId: string, assistantId: string): Promise<void> {
@@ -2075,7 +2102,7 @@ export const runsService = {
       if (!run) throw new Error("Run not found");
       assertRunCanRetire(id);
       if (run.isArchived) return run;
-      await syncCodexRunSession(run, "archive");
+      await retireChatFamily(run, "archive");
       const archived = await runsRepo.archiveRun(id);
       if (!archived) throw new Error("Run not found");
       return archived;
@@ -2113,7 +2140,7 @@ export const runsService = {
       }
       assertRunCanRetire(id);
       if (!run.isArchived) return run;
-      await syncCodexRunSession(run, "unarchive");
+      await retireChatFamily(run, "unarchive");
       const unarchived = await runsRepo.unarchiveRun(id, { detachCollection });
       if (!unarchived) throw new Error("Run not found");
       return unarchived;
@@ -2525,6 +2552,12 @@ export const runsService = {
    * The session owns the lifecycle from here on; this method returns immediately.
    */
   async executeRun(payload: StartRunPayload, hiddenProviderId?: string, origin: RunOrigin = "background"): Promise<StartRunResponse> {
+    const sideChat = payload.sideChatParentId !== undefined;
+    if (sideChat) {
+      const reference = await sideChatContext(payload, hiddenProviderId);
+      payload = { ...payload, initialContext: [reference, ...(payload.initialContext ?? [])],
+        configSnapshot: undefined, additionalDirectories: [], systemPrompt: undefined };
+    }
     const assistant = payload.assistantId ? assistantsService.requireForWork(payload.assistantId, payload.accountId) : null;
     if (assistant) payload = { ...payload, providerId: assistant.providerId, spaceId: assistant.spaceId, mode: payload.mode ?? "work", model: assistant.model, collectionId: undefined, conversationSettings: assistant.conversationSettings, systemPrompt: undefined, configSnapshot: { ...assistant.conversationSettings.config, conversationSettings: assistant.conversationSettings }, toolPolicySnapshot: undefined };
     assertProviderVisible(payload.providerId, hiddenProviderId);
@@ -2606,8 +2639,9 @@ export const runsService = {
         payload.accountId,
         mode,
       );
+      const providerMode = sideChat ? "chat" : mode;
       const baseInstructions = composeExtraInstructions(
-        mode,
+        providerMode,
         space?.systemPrompt,
       );
       // Persist the *composed* values — the run row records what actually ran.
@@ -2618,16 +2652,17 @@ export const runsService = {
         typeof provider.config?.outputStyle === "string"
           ? { outputStyle: provider.config.outputStyle }
           : {};
-      const conversationSettings = resolveConversationSettings(
+      let conversationSettings = resolveConversationSettings(
         payload.providerId,
         provider.config,
-        composeConfigSnapshot(mode, payload.providerId, payload.configSnapshot),
+        composeConfigSnapshot(providerMode, payload.providerId, payload.configSnapshot),
         payload.model,
         payload.conversationSettings,
         { inheritProviderPermissions: payload.configSnapshot?.sandboxMode === undefined },
       );
+      if (sideChat) conversationSettings = readOnlySettings(payload.providerId, conversationSettings);
       const configSnapshot = normalizeAdditionalDirectories(
-        composeConfigSnapshot(mode, payload.providerId, {
+        composeConfigSnapshot(providerMode, payload.providerId, {
           ...(assistant ? { assistantId: assistant.id, assistantSkillTool: true, assistantSkillCreatorTool: true } : {}),
           ...providerOutputStyle,
           ...(payload.configSnapshot ?? {}),
@@ -2641,16 +2676,18 @@ export const runsService = {
         }),
         payload.providerId,
       );
-      const toolPolicy = composeToolPolicy(mode, payload.toolPolicySnapshot);
-      const mentions = prepareAssistantMentions({ accountId: payload.accountId, mode, assistantId: assistant?.id ?? null, prompt: payload.goal, promptId: payload.clientPromptId,
-        context: { initialContext: prepareChatMentions(payload.initialContext, payload.accountId), contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
+      const toolPolicy = composeToolPolicy(providerMode, payload.toolPolicySnapshot);
+      const mentions = prepareAssistantMentions({ accountId: payload.accountId, mode: providerMode, assistantId: assistant?.id ?? null, prompt: payload.goal, promptId: payload.clientPromptId,
+        context: { initialContext: prepareChatMentions(payload.initialContext, payload.accountId, payload.sideChatParentId), contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       payload = { ...payload, clientPromptId: mentions.promptId, initialContext: mentions.items };
       const execution = resolveRunExecution({ runId, mode, workspace });
-      if (workspace) {
+      if (workspace && !sideChat) {
         await workspaceService.update(workspace.id, { status: "in_progress" });
       }
+      if (payload.sideChatParentId) assertRecordAvailable(recordKey("run", payload.sideChatParentId));
 
       await runsRepo.insertRun({
+        sideChatParentId: payload.sideChatParentId,
         id: runId,
         assistantId: assistant?.id,
         accountId: payload.accountId,
@@ -2702,7 +2739,8 @@ export const runsService = {
         runId,
         accountId: payload.accountId,
         providerId: payload.providerId,
-        execution,
+        // The main agent owns the worktree diff and undo history.
+        execution: sideChat ? { ...execution, workspaceId: null } : execution,
         initialPromptContent: payload.goal,
         initialTurnMetadata: payload.providerTurnLineage
           ? providerTurnLineageMetadata(payload.providerTurnLineage)
@@ -2723,9 +2761,9 @@ export const runsService = {
           providerTurnLineage: payload.providerTurnLineage,
           model: conversationSettings.model || undefined,
           systemPrompt: payload.systemPrompt,
-          mode,
+          mode: providerMode,
           mateApprovalMode: assistant?.codexApprovalMode,
-          ...mateToolSelection(assistant),
+          ...(sideChat ? sideChatTools : mateToolSelection(assistant)),
           extraInstructions,
           context: payload.initialContext as WorkRunContextItem[] | undefined,
           toolPolicy,
@@ -2931,7 +2969,10 @@ export const runsService = {
         throw new Error("The conversation changed providers. Review your queued message on an updated iPhone.");
       }
       assertRunRunnable(existing);
-      const mentions = prepareAssistantMentions({ accountId, mode: existing.mode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
+      assertSideChatAvailable(existing);
+      const sideChat = !!existing.sideChatParentId;
+      const providerMode = sideChat ? "chat" : existing.mode;
+      const mentions = prepareAssistantMentions({ accountId, mode: providerMode, assistantId: existing.assistantId ?? null, prompt: message, promptId: payload.clientPromptId, fallbackPromptId: payload.clientUserMessageId,
         context: { initialContext: prepareChatMentions(additionalContext, accountId), contextFiles: payload.contextFiles, contextIssues: payload.contextIssues, contextSignals: payload.contextSignals, contextSkills: payload.contextSkills } });
       additionalContext = mentions.items;
       payload = { ...payload, clientPromptId: mentions.promptId };
@@ -3012,7 +3053,7 @@ export const runsService = {
         );
         const previousModel = latestKnownModel(existingTurns, run.model);
         const assistant = run.assistantId ? assistantsService.require(run.assistantId, accountId) : null;
-        const conversationSettings = resolveConversationSettings(
+        let conversationSettings = resolveConversationSettings(
           run.providerId,
           provider.config,
           run.configSnapshot,
@@ -3036,21 +3077,22 @@ export const runsService = {
             conversationSettings.config[planExit.key] === planExit.planValue) {
           conversationSettings.config = { ...conversationSettings.config, [planExit.key]: planExit.nextValue };
         }
-        const toolPolicy = composeToolPolicy(run.mode, run.toolPolicySnapshot);
+        if (sideChat) conversationSettings = readOnlySettings(run.providerId, conversationSettings);
+        const toolPolicy = composeToolPolicy(providerMode, run.toolPolicySnapshot);
         const configSnapshot = normalizeAdditionalDirectories(
-          composeConfigSnapshot(run.mode, run.providerId, {
+          composeConfigSnapshot(providerMode, run.providerId, {
             ...(run.configSnapshot ?? {}),
             ...conversationSettings.config,
             conversationSettings,
             ...(atlasPage ? { atlasPageId: atlasPage.id } : {}),
-            ...(payload.additionalDirectories !== undefined
+            ...(sideChat ? { additionalDirectories: [] } : payload.additionalDirectories !== undefined
               ? { additionalDirectories: payload.additionalDirectories }
               : {}),
           }),
           run.providerId,
         );
 
-        if (workspace) {
+        if (workspace && !sideChat) {
           await workspaceService.update(workspace.id, {
             status: "in_progress",
           });
@@ -3101,11 +3143,11 @@ export const runsService = {
           clientPromptId: payload.clientPromptId ?? payload.clientUserMessageId,
           model: conversationSettings.model || undefined,
           systemPrompt: run.systemPrompt,
-          mode: run.mode,
+          mode: providerMode,
           mateApprovalMode: assistant?.codexApprovalMode,
-          ...mateToolSelection(assistant),
+          ...(sideChat ? sideChatTools : mateToolSelection(assistant)),
           extraInstructions: joinInstructions(
-            composeExtraInstructions(run.mode, space?.systemPrompt),
+            composeExtraInstructions(providerMode, space?.systemPrompt),
             await buildAssistantInstructions(runId, run.assistantId, accountId, message, configSnapshot),
             projectInstructions,
             atlasPage?.instructions ?? null,
@@ -3130,7 +3172,7 @@ export const runsService = {
           runId,
           accountId,
           providerId: run.providerId,
-          execution,
+          execution: sideChat ? { ...execution, workspaceId: null } : execution,
           initialPromptContent: message,
           initialTurnMetadata: payload.providerTurnLineage
             ? providerTurnLineageMetadata(payload.providerTurnLineage)
@@ -3193,6 +3235,7 @@ export const runsService = {
       const run = await runsRepo.findRunById(runId);
       if (!run || run.accountId !== accountId) throw new Error("Conversation not found.");
       assertProviderVisible(run.providerId, hiddenProviderId);
+      assertSideChatAvailable(run);
       assertRunTarget(run, payload.expectedTarget);
       if (run.providerId !== PROVIDER_IDS.codex || !run.sessionId) {
         throw new Error("Context compaction requires an existing Codex conversation.");
@@ -3212,18 +3255,20 @@ export const runsService = {
       }
       const execution = resolveRunExecution({ runId, mode: run.mode, workspace });
       const assistant = run.assistantId ? assistantsService.require(run.assistantId, accountId) : null;
-      const conversationSettings = resolveConversationSettings(run.providerId, provider.config, run.configSnapshot, run.model, assistant?.conversationSettings);
+      let conversationSettings = resolveConversationSettings(run.providerId, provider.config, run.configSnapshot, run.model, assistant?.conversationSettings);
+      if (run.sideChatParentId) conversationSettings = readOnlySettings(run.providerId, conversationSettings);
       const request = {
-        runId, execution, sessionId: run.sessionId, mode: run.mode,
+        runId, execution, sessionId: run.sessionId, mode: run.sideChatParentId ? "chat" as const : run.mode,
         model: conversationSettings.model || undefined,
         configSnapshot: { ...run.configSnapshot, ...conversationSettings.config },
         mateApprovalMode: assistant?.codexApprovalMode,
-        ...mateToolSelection(assistant),
+        ...(run.sideChatParentId ? sideChatTools : mateToolSelection(assistant)),
       };
       assertRecordAvailable(recordKey("run", runId));
 
       await runsRepo.updateRun(runId, { status: "running", startedAt: new Date(), endedAt: null, lastError: null });
-      const session = createRunSession({ runId, accountId, providerId: run.providerId, execution });
+      const session = createRunSession({ runId, accountId, providerId: run.providerId,
+        execution: run.sideChatParentId ? { ...execution, workspaceId: null } : execution });
       wireSessionCompletion(adapter.compactContext(request, (event) => session.project(event)), session);
     } finally {
       release();
@@ -3422,6 +3467,7 @@ export const runsService = {
       assertProviderVisible(sourceRun.providerId, hiddenProviderId);
       assertRunTarget(sourceRun, payload.expectedTarget);
       assertRunRunnable(sourceRun);
+      if (sourceRun.sideChatParentId) throw new Error("Start a new side chat from the original conversation.");
       if (message === undefined) {
         assertRecordAvailable(recordKey("run", sourceRunId));
         assertRunCanContinue(sourceRun, runSessionRegistry.get(sourceRunId)?.phase, realtimeConnections.has(sourceRunId));

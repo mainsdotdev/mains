@@ -124,6 +124,7 @@ vi.mock("../workspace", async () => {
   };
 });
 
+import { claimRunResponse } from "./run-lifecycle";
 import { runsService } from "./runs.service";
 import { runsRepo } from "./runs.repo";
 import { insertRunInputArtifact } from "./run-input-artifact";
@@ -1198,6 +1199,97 @@ describe("runsService", () => {
   // stamps it on the run row, and hands the resolved instruction delta
   // to the adapter; continueRun re-applies the stored snapshot.
   // ─────────────────────────────────────────────────────────────
+  describe("side chats", () => {
+    function setup(providerId: "codex" | "claude_code" = "codex") {
+      if (providerId !== "claude_code") createProvider(db, { id: providerId });
+      const workspace = createWorkspace(db);
+      const space = createSpace(db, { mode: "developer", providerId });
+      const parent = createRun(db, { id: "main-chat", workspaceId: workspace.id, mode: "developer",
+        title: "Main chat", status: "running", providerId, spaceId: space.id });
+      const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun } as never);
+      const input = { accountId: "default", workspaceId: workspace.id, providerId, spaceId: space.id,
+        goal: "What does that mean?", mode: "developer" as const, sideChatParentId: parent.id };
+      return { startRun, continueRun, workspace, input, parent };
+    }
+
+    it.each(["codex", "claude_code"] as const)("uses the read-only harness on %s on send and resume without claiming the parent", async provider => {
+      const { startRun, continueRun, workspace, input, parent } = setup(provider);
+      const config = provider === "codex" ? { sandboxMode: "danger-full-access", permissionProfile: ":danger-full-access",
+        planMode: true, goalMode: true } : { permissionMode: "bypassPermissions" };
+      const conversationSettings = { model: "model", config };
+      const { runId } = await runsService.executeRun({ ...input, conversationSettings });
+      await flushBackground();
+      expect(runId).not.toBe(parent.id);
+      expect(await runsService.getRunById(parent.id)).toMatchObject({ status: "running" });
+      expect(await runsService.getRunById(runId)).toMatchObject({ workspaceId: workspace.id,
+        mode: "developer", sideChatParentId: parent.id });
+      expect(startRun.mock.calls[0][0].context[0].content).toContain("Main chat");
+      expect((await runsService.readMentionedChat(runId, { chatId: parent.id })).chat.running).toBe(true);
+      await runsService.continueRun({ accountId: "default", runId, message: "And why?", conversationSettings });
+      await flushBackground();
+      for (const request of [startRun.mock.calls[0][0], continueRun.mock.calls[0][0]]) {
+        expect(request).toMatchObject({ mode: "chat", mateMcpServers: [], mateApprovalMode: "never",
+          execution: { cwd: workspace.rootPath }, toolPolicy: { disallowedTools: expect.arrayContaining(["Write", "Edit", "Bash"]) } });
+        const policy = provider === "codex" ? { sandboxMode: "read-only", permissionProfile: "", planMode: false, goalMode: false }
+          : { permissionMode: "default" };
+        expect(request.configSnapshot).toMatchObject({ ...policy, conversationSettings: { config: policy } });
+      }
+      expect(gitService.captureDiffSnapshot).not.toHaveBeenCalled();
+    });
+
+    it("shows a side chat only under its parent and retires both histories together", async () => {
+      const { input, parent, workspace } = setup();
+      const { runId } = await runsService.executeRun(input);
+      await flushBackground();
+      const query = { accountId: "default", mode: "developer" as const };
+      const children = () => runsService.listRecentRuns({ ...query, sideChatParentId: parent.id });
+      expect((await children()).map(chat => chat.id)).toEqual([runId]);
+      expect((await runsService.listRecentRuns(query)).map(chat => chat.id)).toEqual([parent.id]);
+      expect((await runsRepo.findRunsByWorkspace(workspace.id)).map(chat => chat.id)).toEqual([parent.id]);
+      expect(runsRepo.listCodeProjectChats("default", [workspace.id], null).chats.map(chat => chat.id)).toEqual([parent.id]);
+      await runsRepo.updateRun(parent.id, { status: "succeeded" });
+      await runsService.archiveRun(parent.id);
+      expect(await children()).toHaveLength(0);
+      expect((await runsRepo.findRunById(runId))?.isArchived).toBe(true);
+      expect((await runsRepo.findArchivedRuns()).map(chat => chat.id)).toEqual([parent.id]);
+      await runsService.unarchiveRun(parent.id);
+      expect((await children()).map(chat => chat.id)).toEqual([runId]);
+      await runsService.deleteRun(parent.id);
+      expect(await runsRepo.findRunById(runId)).toBeNull();
+    });
+
+    it("keeps both chats intact while a side response is starting", async () => {
+      const { input, parent } = setup();
+      const { runId } = await runsService.executeRun(input);
+      await flushBackground();
+      await runsRepo.updateRun(parent.id, { status: "succeeded" });
+      const release = claimRunResponse(runId);
+      try {
+        await expect(runsService.archiveRun(parent.id)).rejects.toThrow("Stop active responses");
+        await expect(runsService.deleteRun(parent.id)).rejects.toThrow("Stop active responses");
+        expect((await runsRepo.findRunById(parent.id))?.isArchived).toBe(false);
+        expect((await runsRepo.findRunById(runId))?.sideChatParentId).toBe(parent.id);
+      } finally { release(); }
+    });
+
+    it("rejects mismatched sources, nested side chats, and unsupported providers", async () => {
+      const { input, parent, startRun } = setup();
+      for (const override of [{ accountId: "foreign" }, { workspaceId: "other" }, { sideChatParentId: "missing" },
+        { providerId: "pi" }, { assistantId: "mate" }]) {
+        await expect(runsService.executeRun({ ...input, ...override })).rejects.toThrow();
+      }
+      expect(startRun).not.toHaveBeenCalled();
+      const { runId } = await runsService.executeRun(input);
+      await flushBackground();
+      await expect(runsService.executeRun({ ...input, sideChatParentId: runId })).rejects.toThrow();
+      await runsRepo.archiveRun(parent.id);
+      await expect(runsService.executeRun(input)).rejects.toThrow();
+      expect(startRun).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("executeRun mode snapshot", () => {
     beforeEach(() => {
       vi.mocked(gitService.getHeadSha).mockClear();

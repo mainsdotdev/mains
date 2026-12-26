@@ -293,6 +293,7 @@ export function buildRunContextPayload(
     browserSelections,
     appshots,
     codeSelections,
+    chatSelections,
     terminalSelections,
     reviewComments,
     documentAnnotations,
@@ -321,6 +322,12 @@ export function buildRunContextPayload(
     ...browser.initialContext,
     ...documents.initialContext,
     ...codeSelectionsToContext(codeSelections),
+    ...chatSelections.map(({ id, text }) => ({
+      kind: "selection" as const,
+      ref: "Selected chat text",
+      content: text,
+      metadata: { source: "chat-selection", id },
+    })),
     ...terminalSelections.map(({ id, title, text }) => ({
       kind: "selection" as const,
       ref: `Terminal output — ${title}`,

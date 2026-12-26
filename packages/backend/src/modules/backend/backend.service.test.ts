@@ -201,6 +201,14 @@ describe("backendService", () => {
       expect(PAIRED_DEVICE_COMMANDS.has(updateCli)).toBe(false);
     });
 
+    it("advertises side chats only with both creation and history on a full client", async () => {
+      registerHandler(CHANNELS.runs.execute, async () => ok(null));
+      expect((await backendService.describe()).capabilities).not.toContain("sideChats");
+      registerHandler(CHANNELS.runs.listRecent, async () => ok([]));
+      expect((await backendService.describe()).capabilities).toContain("sideChats");
+      expect((await backendService.describe({ pairedDevice: true })).capabilities).not.toContain("sideChats");
+    });
+
     it("shows a paired device only the namespaces it may reach", async () => {
       registerHandler("runs:getAll", async () => ok([]));
       registerHandler("runs:execute", async () => ok(null));

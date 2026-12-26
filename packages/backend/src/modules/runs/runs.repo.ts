@@ -85,7 +85,7 @@ function sectionIdentity({ accountId, sectionId }: ChatSectionIdentity) {
 
 function sectionChatScope(accountId: string, backendId: string) {
   return and(eq(runs.accountId, accountId), eq(runs.ownerBackendId, backendId),
-    eq(runs.mode, "developer"), eq(runs.isArchived, false), isNull(runs.assistantId),
+    eq(runs.mode, "developer"), eq(runs.isArchived, false), isNull(runs.assistantId), isNull(runs.sideChatParentId),
     sql`exists (select 1 from ${workspaces} where ${workspaces.id} = ${runs.workspaceId}
       and ${workspaces.accountId} = ${accountId} and ${workspaces.ownerBackendId} = ${backendId}
       and ${workspaces.isArchived} = 0)`);
@@ -347,7 +347,7 @@ export const runsRepo = {
   // ─────────────────────────────────────────────────────────────
   async findAllRuns(limit = 100, includeArchived = false, hiddenProviderId?: string): Promise<RunResponse[]> {
     const rows = await getDb().select(chatColumns(hiddenProviderId)).from(runs).where(and(
-      includeArchived ? undefined : eq(runs.isArchived, false),
+      isNull(runs.sideChatParentId), includeArchived ? undefined : eq(runs.isArchived, false),
       hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
     )).orderBy(desc(runs.createdAt)).limit(limit);
     return rows.map(mapRunRowToResponse);
@@ -361,7 +361,7 @@ export const runsRepo = {
       })
       .from(runs)
       .leftJoin(assistants, and(eq(assistants.id, runs.assistantId), eq(assistants.accountId, runs.accountId)))
-      .where(and(eq(runs.isArchived, true), hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined))
+      .where(and(eq(runs.isArchived, true), isNull(runs.sideChatParentId), hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined))
       .orderBy(desc(runs.updatedAt));
     return rows.map(({ run, assistant }) => ({
       ...mapRunRowToResponse(run),
@@ -403,7 +403,7 @@ export const runsRepo = {
     ));
     const rows = db.select(chatColumns(hiddenProviderId)).from(runs).where(and(
       eq(runs.accountId, accountId), eq(runs.mode, "developer"), eq(runs.isArchived, false),
-      isNull(runs.assistantId), inArray(runs.workspaceId, active),
+      isNull(runs.assistantId), isNull(runs.sideChatParentId), inArray(runs.workspaceId, active),
       or(ne(runs.ownerBackendId, getLocalBackendId(db)), and(isNull(runs.pinnedAt), isNull(runs.chatSectionId))),
       hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined, beforeSectionChat(cursor),
     )).orderBy(desc(runs.updatedAt), desc(runs.id)).limit(CHAT_SECTION_PAGE_SIZE + 1).all();
@@ -510,7 +510,8 @@ export const runsRepo = {
           eq(runs.accountId, options.accountId),
           eq(runs.mode, options.mode),
           eq(runs.isArchived, false),
-          sql`${runs.assistantId} IS NULL`,
+          isNull(runs.assistantId),
+          options.sideChatParentId ? eq(runs.sideChatParentId, options.sideChatParentId) : isNull(runs.sideChatParentId),
           options.spaceId ? eq(runs.spaceId, options.spaceId) : undefined,
           options.atlasPageId
             ? sql`json_extract(${runs.configSnapshot}, '$.atlasPageId') = ${options.atlasPageId}`
@@ -520,7 +521,7 @@ export const runsRepo = {
       .orderBy(...(options.atlasPageId
         ? [desc(runs.updatedAt), desc(runs.createdAt), desc(runs.id)]
         : [desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)]))
-      .limit(options.limit ?? 50);
+      .limit(options.limit ?? (options.sideChatParentId ? -1 : 50));
     return rows.map(mapRunRowToResponse);
   },
 
@@ -535,7 +536,7 @@ export const runsRepo = {
       .from(runs)
       .where(
         and(
-          ownedHere(runs.ownerBackendId),
+          ownedHere(runs.ownerBackendId), isNull(runs.sideChatParentId),
           inArray(runs.status, ["queued", "running"]),
           eq(runs.isArchived, false),
         ),
@@ -562,7 +563,7 @@ export const runsRepo = {
     const rows = await db
       .select()
       .from(runs)
-      .where(condition)
+      .where(and(condition, isNull(runs.sideChatParentId)))
       .orderBy(desc(runs.createdAt))
       .limit(limit);
     return rows.map(mapRunRowToResponse);
@@ -575,7 +576,7 @@ export const runsRepo = {
   ): Promise<RunResponse[]> {
     const db = getDb();
     // Assistant execution may use this repo, while its conversation stays in the assistant surface.
-    const conditions = [eq(runs.workspaceId, workspaceId), isNull(runs.assistantId)];
+    const conditions = [eq(runs.workspaceId, workspaceId), isNull(runs.assistantId), isNull(runs.sideChatParentId)];
     if (!options.includeArchived) conditions.push(eq(runs.isArchived, false));
     if (options.providerId) conditions.push(eq(runs.providerId, options.providerId));
     if (hiddenProviderId) conditions.push(ne(runs.providerId, hiddenProviderId));
@@ -593,11 +594,15 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async findRunIdsByWorkspaceId(workspaceId: string): Promise<string[]> {
+  sideChats(parentId: string): RunResponse[] {
+    return getDb().select().from(runs).where(eq(runs.sideChatParentId, parentId)).all().map(mapRunRowToResponse);
+  },
+
+  async findRunIdsByWorkspaceId(workspaceId: string, parentsOnly = false): Promise<string[]> {
     const rows = await getDb()
       .select({ id: runs.id })
       .from(runs)
-      .where(and(ownedHere(runs.ownerBackendId), eq(runs.workspaceId, workspaceId)));
+      .where(and(ownedHere(runs.ownerBackendId), eq(runs.workspaceId, workspaceId), parentsOnly ? isNull(runs.sideChatParentId) : undefined));
     return rows.map((row) => row.id);
   },
 
@@ -640,6 +645,7 @@ export const runsRepo = {
       ownerBackendId: getLocalBackendId(db),
       id: payload.id,
       assistantId: payload.assistantId,
+      sideChatParentId: payload.sideChatParentId,
       accountId: payload.accountId,
       workspaceId: payload.workspaceId,
       collectionId: payload.collectionId,
@@ -656,7 +662,19 @@ export const runsRepo = {
         ? JSON.stringify(payload.toolPolicySnapshot)
         : null,
     };
-    if (initial && "history" in initial) {
+    if (payload.sideChatParentId) {
+      // The parent may have been archived during async provider preparation.
+      // Check it and insert on the same synchronous SQLite turn.
+      db.transaction((tx) => {
+        const parent = tx.select({ id: runs.id }).from(runs).where(and(
+          eq(runs.id, payload.sideChatParentId!), eq(runs.accountId, payload.accountId),
+          eq(runs.workspaceId, payload.workspaceId!), eq(runs.isArchived, false),
+          isNull(runs.sideChatParentId), ownedHere(runs.ownerBackendId),
+        )).get();
+        if (!parent) throw new Error("The original conversation is no longer available.");
+        tx.insert(runs).values(row).run();
+      });
+    } else if (initial && "history" in initial) {
       db.transaction((tx) => {
         tx.insert(runs).values({ ...row, sessionId: initial.sessionId }).run();
         for (const message of initial.history.messages) {
@@ -832,7 +850,7 @@ export const runsRepo = {
     await db
       .update(runs)
       .set({ isArchived: true, updatedAt: sql`(unixepoch())` })
-      .where(eq(runs.id, id));
+      .where(or(eq(runs.id, id), eq(runs.sideChatParentId, id)));
     return this.findRunById(id);
   },
 
@@ -841,7 +859,7 @@ export const runsRepo = {
     await db
       .update(runs)
       .set({ isArchived: false, ...(options.detachCollection ? { collectionId: null } : {}), updatedAt: sql`(unixepoch())` })
-      .where(eq(runs.id, id));
+      .where(or(eq(runs.id, id), eq(runs.sideChatParentId, id)));
     return this.findRunById(id);
   },
 
@@ -1575,6 +1593,7 @@ function mapRunRowToResponse(row: typeof runs.$inferSelect & { previousProviderI
     workspaceId: row.workspaceId,
     collectionId: row.collectionId,
     ...(row.chatSectionId ? { chatSectionId: row.chatSectionId } : {}),
+    ...(row.sideChatParentId ? { sideChatParentId: row.sideChatParentId } : {}),
     spaceId: row.spaceId,
     providerId: row.providerId,
     ...(previousProviderIds?.length ? { previousProviderIds } : {}),
