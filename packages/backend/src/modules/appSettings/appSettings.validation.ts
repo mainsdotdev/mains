@@ -1,4 +1,5 @@
 import { isSeededSpaceId, type OnboardingSpaceSelection } from "@mains/contracts/spaces";
+import { isIsolatedTextProviderId } from "@mains/contracts/provider-ids";
 import type { AppSettingsPatch } from "./appSettings.dto";
 
 // ─────────────────────────────────────────────────────────────
@@ -30,6 +31,7 @@ export function sanitizeAppSettingsPatch(
           [providerId, model].some(s => s.length > 200 || s !== s.trim() || /\p{Cc}/u.test(s))) {
         throw new Error("Choose a provider and model for Condition");
       }
+      if (providerId && !isIsolatedTextProviderId(providerId)) throw new Error("Choose Claude or Codex for Condition");
       out.playbookCondition = { providerId, model };
     }
     if (MUTABLE_FIELDS.has(key as keyof AppSettingsPatch)) {

@@ -1218,6 +1218,21 @@ describe("Playbook decisions", () => {
     expect(current(id).error).toContain("Choose an Agent Condition model in Settings → Playbooks");
     expect(rows("playbook_deliveries")).toHaveLength(0);
   });
+
+  it("stops an Agent Condition saved earlier with an unsupported provider before calling it", async () => {
+    await appSettingsService.getSettings();
+    fixture.sqlite.prepare("update app_settings set playbook_condition = ?").run(JSON.stringify({ providerId: "cursor", model: "auto" }));
+    const adapter = vi.spyOn(adapters, "createWorkAdapter");
+    const flow = draft(await mate(), { ...rule, mode: "ai", criteria: "Pick one" }, notify);
+    flow.steps[1].links = [...link("2", "y"), ...link("2", "n")];
+    const id = start(books.create(flow));
+    await books.tick();
+    adapter.mockClear();
+    await finishTask(id, "Classify this");
+    expect(current(id).error).toContain("Agent Conditions need Claude or Codex");
+    expect(adapter).not.toHaveBeenCalled();
+    expect(rows("playbook_deliveries")).toHaveLength(0);
+  });
 });
 
 const direct = { kind: "run", providerId: "codex", model: "test-model", effortLevel: "high",

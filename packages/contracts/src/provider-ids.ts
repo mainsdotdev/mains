@@ -35,12 +35,26 @@ export const SUPPORTED_PROVIDER_IDS = [
   PROVIDER_IDS.pi,
 ] as const satisfies readonly ProviderId[];
 
+/**
+ * Providers offered for background text generation over outside content
+ * (bookmark pages, playbook inputs). Their drivers honor `isolated` and leave
+ * no saved chat; add a provider here only once its driver does both.
+ */
+export const ISOLATED_TEXT_PROVIDER_IDS = [
+  PROVIDER_IDS.claude,
+  PROVIDER_IDS.codex,
+] as const satisfies readonly ProviderId[];
+
 export type StoredProviderId = ProviderId | typeof LEGACY_COPILOT_PROVIDER_ID;
 
 const PROVIDER_ID_SET: ReadonlySet<string> = new Set(SUPPORTED_PROVIDER_IDS);
 
 export function isProviderId(value: unknown): value is ProviderId {
   return typeof value === "string" && PROVIDER_ID_SET.has(value);
+}
+
+export function isIsolatedTextProviderId(value: unknown): value is (typeof ISOLATED_TEXT_PROVIDER_IDS)[number] {
+  return (ISOLATED_TEXT_PROVIDER_IDS as readonly unknown[]).includes(value);
 }
 
 export function isStoredProviderId(value: unknown): value is StoredProviderId {

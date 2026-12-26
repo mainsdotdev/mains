@@ -280,7 +280,7 @@ describe("Atlas bookmarks", () => {
     await atlasService.setAutoTagging({ accountId, config: { enabled: true, providerId: "codex", model: "cheap" } });
     const item = await atlasService.saveBookmark({ accountId, url: "https://example.com", tags: ["Research"] });
     atlasBookmarks.start(); await waitForReady(item.id);
-    expect(ai.generate).toHaveBeenCalledTimes(1); expect(ai.generate.mock.calls[0][1].model).toBe("cheap");
+    expect(ai.generate).toHaveBeenCalledTimes(1); expect(ai.generate.mock.calls[0][1]).toMatchObject({ model: "cheap", isolated: true, signal: expect.any(AbortSignal) });
     const before = atlasService.get({ accountId, id: item.id })!;
     expect(before.tags?.find((tag) => tag.name === "Research")?.source).toBe("user");
     await atlasService.saveBookmark({ accountId, id: item.id, url: item.url!, note: "Only a note changed" });
@@ -334,6 +334,18 @@ describe("Atlas bookmarks", () => {
     newResponse(new Response('<title>New title</title>', { headers: { "content-type": "text/html" } }));
     await waitForReady(saved.id);
     expect(atlasService.get({ accountId, id: saved.id })?.title).toBe("New title");
+  });
+  it("tags only with providers that generate text in isolation, including settings saved earlier", async () => {
+    const config = { enabled: true, providerId: "cursor", model: "cheap" };
+    await expect(atlasService.setAutoTagging({ accountId, config })).rejects.toThrow("Choose Claude or Codex");
+    expect(await atlasService.getAutoTagging({ accountId })).toMatchObject({ enabled: false });
+    await expect(atlasService.setAutoTagging({ accountId, config: { ...config, enabled: false } })).resolves.toMatchObject({ enabled: false });
+    await appSettingsService.updateAtlasAutoTagging(config);
+    const saved = await atlasService.saveBookmark({ accountId, url: "https://example.com" });
+    atlasBookmarks.start();
+    await vi.waitFor(() => expect(atlasService.get({ accountId, id: saved.id })?.bookmarkState?.error).toContain("Choose Claude or Codex"));
+    expect(atlasService.get({ accountId, id: saved.id })?.description).toBe("Useful React documentation");
+    expect(ai.generate).not.toHaveBeenCalled();
   });
   it("keeps a missing model as a retryable error instead of substituting another model", async () => {
     await atlasService.setAutoTagging({ accountId, config: { enabled: true, providerId: "codex", model: "cheap" } });

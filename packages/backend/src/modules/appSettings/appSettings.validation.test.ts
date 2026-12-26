@@ -25,6 +25,17 @@ describe("sanitizeAppSettingsPatch", () => {
     expect(sanitizeAppSettingsPatch(patch)).toEqual(patch);
   });
 
+  it("offers Agent Conditions only on providers that generate text in isolation", () => {
+    for (const providerId of ["claude_code", "codex"]) {
+      const playbookCondition = { providerId, model: "small" };
+      expect(sanitizeAppSettingsPatch({ playbookCondition })).toEqual({ playbookCondition });
+    }
+    expect(sanitizeAppSettingsPatch({ playbookCondition: { providerId: "", model: "" } })).toEqual({ playbookCondition: { providerId: "", model: "" } });
+    for (const providerId of ["cursor", "opencode", "pi", "antigravity"]) {
+      expect(() => sanitizeAppSettingsPatch({ playbookCondition: { providerId, model: "small" } })).toThrow("Choose Claude or Codex");
+    }
+  });
+
   it("strips unknown keys", () => {
     const result = sanitizeAppSettingsPatch({
       enableWorktrees: false,
