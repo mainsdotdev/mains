@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   accountInfo: undefined as AccountInfo | undefined,
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
   voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null; onSelectVoice(voice: string): Promise<boolean> }) => null),
-  permissionCatalog: { profilesSupported: true, profiles: [] as Array<{ id: string; description: string | null; allowed: boolean }>, allowedSandboxModes: null as string[] | null, allowedApprovalPolicies: null as string[] | null, requiresNamedProfile: false },
+  allowedApprovalPolicies: null as string[] | null,
+  permissionProfile: "",
   memorySettings: {
     supported: true,
     memoriesEnabled: true,
@@ -44,7 +45,7 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
   useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
   useConsumeProviderRateLimitResetCreditMutation: () => [mocks.consumeCredit, { isLoading: false }],
-  useGetCodexPermissionsQuery: () => ({ currentData: mocks.permissionCatalog, refetch: vi.fn() }),
+  useGetCodexPermissionsQuery: () => ({ currentData: { allowedApprovalPolicies: mocks.allowedApprovalPolicies } }),
   useListWorkspacesQuery: () => ({ currentData: [] }),
   useListCodexHooksQuery: () => ({ currentData: { supported: true, hooks: [], notices: [] }, refetch: vi.fn() }),
   useSetCodexHookEnabledMutation: () => [vi.fn(), { isLoading: false }],
@@ -57,7 +58,7 @@ vi.mock("./provider-settings-shared", () => ({
     provider: { id: "codex", isEnabled: true },
     isLoading: false,
     error: null,
-    config: { sandboxMode: "workspace-write", webSearchMode: mocks.webSearchMode },
+    config: { sandboxMode: "workspace-write", permissionProfile: mocks.permissionProfile, webSearchMode: mocks.webSearchMode },
     updateConfig: mocks.updateConfig,
     updating: false,
   }),
@@ -82,7 +83,8 @@ beforeEach(() => {
   mocks.dispatch.mockClear();
   mocks.updateConfig.mockReset().mockResolvedValue(true);
   mocks.webSearchMode = undefined;
-  mocks.permissionCatalog = { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false };
+  mocks.allowedApprovalPolicies = null;
+  mocks.permissionProfile = "";
   mocks.accountInfo = undefined;
   mocks.testConnection.mockReset();
   mocks.connection = { isLoading: false };
@@ -139,19 +141,6 @@ describe("Codex account settings", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("offers allowed profiles and persists their native id rather than a sandbox value", async () => {
-    mocks.permissionCatalog.requiresNamedProfile = true;
-    mocks.permissionCatalog.profiles = [
-      { id: "project-edit", description: "Project files only", allowed: true },
-      { id: "forbidden-profile", description: "Blocked by policy", allowed: false },
-    ];
-    render(<CodexSettings />);
-    fireEvent.click(screen.getByRole("button", { name: "Codex permissions" }));
-    fireEvent.click(await screen.findByRole("option", { name: /project-edit/ }));
-    expect(screen.queryByRole("option", { name: /forbidden-profile/ })).toBeNull();
-    expect(mocks.updateConfig).toHaveBeenCalledWith({ permissionProfile: "project-edit" });
   });
 
   it("shows a Google Cloud account as connected", () => {
@@ -371,24 +360,25 @@ describe("Codex Web Search settings", () => {
   });
 });
 
-describe("Codex sandbox settings", () => {
-  it("only saves Full Access after confirmation", () => {
+describe("Codex provider settings", () => {
+  it("keeps approval policy and network access without a permission picker", () => {
+    mocks.allowedApprovalPolicies = ["on-request", "untrusted"];
     render(<CodexSettings />);
-    const chooseFullAccess = () => {
-      fireEvent.click(screen.getByRole("button", { name: "Codex permissions" }));
-      fireEvent.click(screen.getByRole("option", { name: /Full Access/ }));
-    };
 
-    chooseFullAccess();
-    expect(mocks.updateConfig).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(mocks.updateConfig).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Codex permissions" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Allow network access" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approval policy" }));
+    expect(screen.queryByRole("option", { name: /Never/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /Untrusted/ }));
+    expect(mocks.updateConfig).toHaveBeenCalledExactlyOnceWith({ approvalMode: "untrusted" });
+  });
 
-    chooseFullAccess();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(mocks.updateConfig).toHaveBeenCalledExactlyOnceWith({
-      sandboxMode: "danger-full-access",
-      permissionProfile: "",
-    });
+  it("respects network access from an existing permission profile", () => {
+    mocks.permissionProfile = "project-edit";
+    render(<CodexSettings />);
+
+    expect(screen.getByText("Defined by profile")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Allow network access" })).toBeNull();
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
   });
 });

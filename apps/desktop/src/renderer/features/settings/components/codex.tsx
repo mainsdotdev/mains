@@ -1,9 +1,7 @@
-import { codexPermissionValue, codexPermissionPatch, codexPermissionBlockReason } from "@mains/contracts/codex-permissions";
-import { codexPermissionOptions } from "@/lib/codex-permission-options";
 import { useEffect, useState } from "react";
 import { appEvents } from "@/lib/transport";
 import { getTransport } from "@/lib/transport/registry";
-import { Alert, Button, FullAccessConfirmationModal, Select, Text, Toggle, toast } from "@/components/ui";
+import { Alert, Button, Select, Text, Toggle, toast } from "@/components/ui";
 import {
   SettingsSection,
   SettingsRow,
@@ -221,11 +219,8 @@ export default function CodexSettings() {
   const { provider, isLoading, error, config, updateConfig, updating } =
     useProviderSettings<CodexAdapterConfig>(PROVIDER_IDS.codex);
   const permissions = useGetCodexPermissionsQuery({ id: PROVIDER_IDS.codex }, { skip: !provider?.isEnabled, refetchOnMountOrArgChange: true });
-  const permissionValue = codexPermissionValue(config);
-  const permissionOptions = codexPermissionOptions(permissions.currentData, !!permissions.error, permissionValue);
-  const allowedPermissions = permissionOptions.filter((option) => !option.disabledReason);
-  const approvalOptions = APPROVAL_OPTIONS.filter((option) => !permissions.currentData?.allowedApprovalPolicies || permissions.currentData.allowedApprovalPolicies.includes(option.value));
-  const [pendingPermission, setPendingPermission] = useState("danger-full-access");
+  const allowedPolicies = permissions.currentData?.allowedApprovalPolicies;
+  const approvalOptions = APPROVAL_OPTIONS.filter((option) => !allowedPolicies || allowedPolicies.includes(option.value));
   const voices = useGetProviderRealtimeVoicesQuery(PROVIDER_IDS.codex, {
     skip: !provider?.isEnabled,
     refetchOnMountOrArgChange: true,
@@ -284,8 +279,6 @@ export default function CodexSettings() {
 
   const [isStructuredOutputsModalOpen, setIsStructuredOutputsModalOpen] =
     useState(false);
-  const [isFullAccessConfirmationOpen, setIsFullAccessConfirmationOpen] =
-    useState(false);
   const [resetAttempt, setResetAttempt] = useState<{
     transport: ReturnType<typeof getTransport>;
     accountId?: string;
@@ -296,9 +289,6 @@ export default function CodexSettings() {
     useConsumeProviderRateLimitResetCreditMutation();
 
   const approvalMode = config.approvalMode ?? "on-request";
-  const permissionDescription = permissions.error ? "Could not load Codex permissions. Reopen settings to retry."
-    : permissions.currentData ? codexPermissionBlockReason(permissions.currentData, permissionValue) ?? "Choose a sandbox mode or a named Codex permission profile"
-    : "Loading Codex permissions…";
   const networkAccessEnabled = config.networkAccessEnabled ?? true;
   const skipGitRepoCheck = config.skipGitRepoCheck ?? false;
 
@@ -533,7 +523,9 @@ export default function CodexSettings() {
         <SettingsDivider />
         <SettingsRow
           {...SETTINGS_SEARCH.codex.approvalPolicy}
-          description="Choose when Codex asks for approval"
+          description={permissions.error
+            ? "Could not load Codex approval policies. Reopen settings to retry."
+            : "Choose when Codex asks for approval"}
         >
           <Select
             value={approvalMode}
@@ -545,30 +537,6 @@ export default function CodexSettings() {
               const label =
                 APPROVAL_OPTIONS.find((o) => o.value === value)?.label ?? value;
               toast.success(`Approval: ${label}`);
-            }}
-          />
-        </SettingsRow>
-        <SettingsDivider />
-        <SettingsRow
-          {...SETTINGS_SEARCH.codex.permissions}
-          description={permissionDescription}
-        >
-          <Select
-            value={permissionValue}
-            aria-label="Codex permissions"
-            options={allowedPermissions}
-            disabled={!permissions.currentData || !!permissions.error || updating}
-            onOpenChange={(open) => { if (open) void permissions.refetch(); }}
-            onChange={(value) => {
-              if (value === "danger-full-access" || value === "profile::danger-full-access") {
-                setPendingPermission(value);
-                setIsFullAccessConfirmationOpen(true);
-                return;
-              }
-              updateConfig(codexPermissionPatch(value));
-              const label =
-                allowedPermissions.find((o) => o.value === value)?.label ?? value;
-              toast.success(`Permissions: ${label}`);
             }}
           />
         </SettingsRow>
@@ -645,17 +613,6 @@ export default function CodexSettings() {
         isOpen={isStructuredOutputsModalOpen}
         onClose={() => setIsStructuredOutputsModalOpen(false)}
         providerId={PROVIDER_IDS.codex}
-      />
-
-      <FullAccessConfirmationModal
-        isOpen={isFullAccessConfirmationOpen}
-        onCancel={() => setIsFullAccessConfirmationOpen(false)}
-        onConfirm={() => {
-          setIsFullAccessConfirmationOpen(false);
-          if (!allowedPermissions.some((option) => option.value === pendingPermission)) return;
-          updateConfig(codexPermissionPatch(pendingPermission));
-          toast.success("Permissions: Full Access");
-        }}
       />
 
       <Alert

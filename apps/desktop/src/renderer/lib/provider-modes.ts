@@ -1,15 +1,11 @@
-/**
- * Single source-of-truth for provider mode lists used in both settings UI
- * (long descriptions) and workspace toolbars (short labels). When you need
- * to add or rename a mode, change it here — both surfaces pick it up.
- */
+/** Provider mode labels and descriptions for the composer and Mate editors. */
 
 import type { AntigravityPermissionMode, PiPermissionMode } from "@mains/contracts/run-settings";
 import type { ClaudePermissionMode } from "../../shared/claude-permission-modes";
 
 export interface ModeOption<TValue extends string = string> {
   value: TValue;
-  /** Long form, e.g. "Workspace Write" — used in settings rows */
+  /** Long form, e.g. "Workspace Write" — used in dropdowns */
   label: string;
   /** Short form, e.g. "Write" — used in toolbar pill */
   shortLabel: string;

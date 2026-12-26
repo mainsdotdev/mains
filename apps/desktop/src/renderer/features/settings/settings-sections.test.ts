@@ -82,6 +82,21 @@ describe("Settings sections", () => {
     expect(providers?.items.find((item) => item.id === "antigravity")?.label).toBe("Antigravity");
   });
 
+  it("leaves conversation mode controls out of provider settings search", async () => {
+    const { getSearchableSettings } = await import("./lib/settings-search");
+    for (const [section, control] of [
+      ["codex", "permissions"],
+      ["claude", "permission-mode"],
+      ["antigravity", "default-permission-mode"],
+      ["cursor", "mode"],
+      ["opencode", "agent"],
+    ] as const) {
+      const ids = getSearchableSettings(section).map((item) => item.searchId);
+      expect(ids).not.toContain(control);
+      expect(ids).toContain("text-generation");
+    }
+  });
+
   it("keeps Connections out of the Settings navigation", async () => {
     vi.resetModules();
     const { SETTINGS_NAV_GROUPS } = await import("./settings-sections");

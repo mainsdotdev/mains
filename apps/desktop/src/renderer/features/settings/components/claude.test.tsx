@@ -47,6 +47,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps output settings and leaves permission mode to the composer", () => {
+  render(<ClaudeSettings />);
+  expect(screen.getByRole("button", { name: "Output style" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Permission mode" })).toBeNull();
+});
+
 it("opens the iOS Home Cards panel for Claude", () => {
   render(<ClaudeSettings />);
   expect(mocks.homeCards.mock.calls.at(-1)?.[0]).toEqual({ providerId: PROVIDER_IDS.claude, providerEnabled: true });

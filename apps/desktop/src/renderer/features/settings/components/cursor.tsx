@@ -1,6 +1,5 @@
-import { Select, Text } from "@/components/ui";
-import { SettingsSection, SettingsRow } from "./settings-layout";
-import { SETTINGS_SEARCH } from "../lib/settings-search";
+import { Text } from "@/components/ui";
+import { SettingsRow } from "./settings-layout";
 import {
   ProviderAccountSection,
   ProviderCliSection,
@@ -8,21 +7,13 @@ import {
   useProviderSettings,
 } from "./provider-settings-shared";
 import type { CursorAdapterConfig } from "../../../../shared/adapter.types";
-import { CURSOR_MODES } from "@/lib/provider-modes";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { getProviderVariant } from "@/lib/provider-variants";
 import { useGetProviderAccountInfoQuery } from "@/lib/redux/api/providersApi";
 
-export default function CursorSettings(
-) {
-  const {
-    provider,
-    isLoading,
-    error,
-    config,
-    updateConfig,
-  } = useProviderSettings<CursorAdapterConfig>(PROVIDER_IDS.cursor);
-  const mode = config.mode ?? "agent";
+export default function CursorSettings() {
+  const { provider, isLoading, error } =
+    useProviderSettings<CursorAdapterConfig>(PROVIDER_IDS.cursor);
 
   const { data: accountInfo, isLoading: isLoadingAccount } =
     useGetProviderAccountInfoQuery(PROVIDER_IDS.cursor);
@@ -70,23 +61,6 @@ export default function CursorSettings(
           </SettingsRow>
         )}
       </ProviderCliSection>
-
-      <SettingsSection title="Configuration">
-        <SettingsRow {...SETTINGS_SEARCH.cursor.mode} description="How Cursor operates during runs">
-          <Select
-            value={mode}
-            aria-label="Cursor mode"
-            onChange={(value) =>
-              updateConfig({ mode: value as CursorAdapterConfig["mode"] })
-            }
-            options={CURSOR_MODES.map((m) => ({
-              value: m.value,
-              label: m.label,
-              description: m.description,
-            }))}
-          />
-        </SettingsRow>
-      </SettingsSection>
     </ProviderSettingsLayout>
   );
 }

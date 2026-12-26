@@ -115,23 +115,16 @@ it("locks the last active agent even when a custom Space is visible", () => {
   expect(mocks.archiveSpace).not.toHaveBeenCalled();
 });
 
-it("shows the signed-in account and installed CLI and saves an advertised permission default", () => {
-  mocks.updateProvider.mockReturnValue({ unwrap: () => Promise.resolve(provider) });
+it("shows the account and CLI without a default permission picker", () => {
   showSettings();
 
   expect(screen.getByRole("heading", { name: "Antigravity" })).toBeTruthy();
   expect(screen.getByText("Signed in")).toBeTruthy();
   expect(screen.getByText("Version 1.5.23")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Update CLI" })).toBeTruthy();
-  const permission = screen.getByRole("button", { name: "Default Antigravity permission mode" });
-  expect(permission.textContent).toBe("Auto");
-  fireEvent.click(permission);
-  expect(screen.queryByRole("option", { name: /accept edits/i })).toBeNull();
-  fireEvent.click(screen.getByRole("option", { name: /plan/i }));
-  expect(mocks.updateProvider).toHaveBeenCalledWith({
-    id: "antigravity",
-    payload: { config: { ...provider.config, mode: "plan" } },
-  });
+  expect(screen.queryByRole("button", { name: "Default Antigravity permission mode" })).toBeNull();
+  expect(screen.queryByText("Configuration")).toBeNull();
+  expect(mocks.updateProvider).not.toHaveBeenCalled();
 });
 
 it("shows the configured sign-in command and lets the user recheck", () => {

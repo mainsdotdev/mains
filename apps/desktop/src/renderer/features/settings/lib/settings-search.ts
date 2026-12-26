@@ -67,7 +67,6 @@ export const SETTINGS_SEARCH = {
     accessibility: setting("accessibility", "Accessibility", "permission"),
   },
   claude: {
-    permissions: setting("permission-mode", "Permission Mode", "tool approval"),
     outputStyle: setting("output-style", "Output Style", "writing response"),
     structuredOutput: setting("structured-output", "Structured Output", "JSON schema"),
     mcpServers: setting("mcp-servers", "MCP Servers", "tools", () => capabilities.revealInFolder),
@@ -85,7 +84,6 @@ export const SETTINGS_SEARCH = {
     memory: setting("memory", "Conversation memory", "saved memories"),
     hooks: setting("hooks", "Hooks"),
     approvalPolicy: setting("approval-policy", "Approval Policy", "ask confirmation"),
-    permissions: setting("permissions", "Permissions", "sandbox permission profile"),
     networkAccess: setting("network-access", "Network Access", "internet sandbox"),
     webSearch: setting("web-search", "Web Search", "internet"),
     skipGitCheck: setting("skip-git-check", "Skip Git Check", "repository"),
@@ -93,15 +91,12 @@ export const SETTINGS_SEARCH = {
     textGeneration,
   },
   cursor: {
-    mode: setting("mode", "Mode", "agent run"),
     textGeneration,
   },
   opencode: {
-    agent: setting("agent", "Agent", "session"),
     textGeneration,
   },
   antigravity: {
-    permissions: setting("default-permission-mode", "Default permission mode", "tool approval"),
     textGeneration,
   },
   pi: {
