@@ -21,6 +21,7 @@ import {
   toolHistoryTime,
   chatSections,
   runs,
+  runSessionHistory,
   runContext,
   runArtifacts,
   runAttachments,
@@ -715,9 +716,17 @@ export const runsRepo = {
       const updated = tx.update(runs).set({
         ...target, configSnapshot: JSON.stringify(target.configSnapshot), sessionId: null,
       }).where(and(eq(runs.id, run.id), ownedHere(runs.ownerBackendId), eq(runs.accountId, run.accountId),
-        eq(runs.providerId, run.providerId), eq(runs.status, run.status), isNull(runs.assistantId),
+        eq(runs.providerId, run.providerId), sql`${runs.sessionId} IS ${run.sessionId}`,
+        eq(runs.status, run.status), isNull(runs.assistantId),
         eq(runs.isArchived, false))).run();
       if (!updated.changes) return null;
+      // A switch can happen before the previous provider ever acquired a session.
+      // Keep real identities even for idle forks with no turns to annotate.
+      if (run.sessionId?.trim()) {
+        tx.insert(runSessionHistory).values({
+          runId: run.id, providerId: run.providerId, sessionId: run.sessionId, handedOffAt: new Date(),
+        }).onConflictDoNothing().run();
+      }
       // Usage belongs to the provider that performed the turn. Freeze that
       // fallback before the dashboard starts seeing the new run provider.
       tx.update(runTurns).set({

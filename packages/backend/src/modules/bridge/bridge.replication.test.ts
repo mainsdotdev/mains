@@ -181,6 +181,32 @@ describe("Bridge product retention and scope across independent databases", () =
     expect(b.sqlite.prepare("SELECT * FROM bridge_parked").all()).toEqual([]);
   });
 
+  it("syncs prior sessions with their run and keeps the active session readable on older peers", async () => {
+    const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B", { schemaVersion: 6 });
+    for (const n of [a, b]) n.sqlite.exec("INSERT INTO providers(id,kind,display_name) VALUES('codex','agent_runtime','Codex')");
+    run(a, "switched");
+    a.sqlite.exec(`UPDATE runs SET session_id='active' WHERE id='switched';
+      INSERT INTO run_session_history(run_id,provider_id,session_id,handed_off_at) VALUES
+        ('switched','claude_code','old-claude',1000), ('switched','codex','old-codex',2000)`);
+    await drain(a);
+    await pullAll(b);
+    expect(row(b, "runs", "switched")).toMatchObject({ provider_id: "claude_code", session_id: "active" });
+    expect(rows(b, "run_session_history")).toEqual([]);
+    expect(b.sqlite.prepare("SELECT reason FROM bridge_parked").pluck().all()).toEqual(["schema", "schema"]);
+    await b.engine.stop();
+    b.engine = createBridgeEngine({ sqlite: b.sqlite, backendId: "B", recordKey: key, codec: hub.codec("B"), transport: hub.connect("B") });
+    await b.engine.bootstrap();
+    await b.engine.pull("run:switched");
+    expect(rows(b, "run_session_history")).toMatchObject([
+      { run_id: "switched", provider_id: "claude_code", session_id: "old-claude", handed_off_at: 1000 },
+      { run_id: "switched", provider_id: "codex", session_id: "old-codex", handed_off_at: 2000 },
+    ]);
+    expect(row(b, "runs", "switched")?.session_id).toBe("active");
+    a.sqlite.exec("DELETE FROM runs WHERE id='switched'");
+    await settle(a, b);
+    expect(rows(b, "run_session_history")).toEqual([]);
+  });
+
   it("syncs an old conversation to a fresh install without enabling its retired provider", async () => {
     const hub = await createBridgeTestHub(), a = await node(hub, "A"), b = await node(hub, "B");
     await settle(a, b);

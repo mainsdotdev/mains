@@ -1,7 +1,7 @@
 import type { BridgeEnvelope, BridgeHeader, BridgeStream, BridgeUpsertBody, BridgeValue } from "@mains/contracts/bridge-protocol";
 import type { SQLiteInstance } from "../../db/types";
 import { bridgeRecordKeys, type BridgeCodec } from "./bridge.crypto";
-import { BRIDGE_TABLES, SIDE_CHAT_SCHEMA_VERSION } from "./bridge.records";
+import { BRIDGE_TABLES, RUN_SESSION_HISTORY_SCHEMA_VERSION, SIDE_CHAT_SCHEMA_VERSION } from "./bridge.records";
 import { ownerSql, projectIdSql, runIdSql, tickSql } from "./bridge.capture";
 import { createHash } from "node:crypto";
 import { aliasSet, canonicalPk, clockOf, compareClock, definition, getClock, isAtlas, quote, rowWhere, type RowClock, type SqlRow } from "./bridge.sql";
@@ -164,6 +164,8 @@ export function prepareRecord(store: BridgeStore, entry: OutboxEntry): PreparedR
     else if (body.schemaVersion < SIDE_CHAT_SCHEMA_VERSION) delete body.values.side_chat_parent_id;
     else body.values.side_chat_parent_id = null;
   }
+  if ("values" in body && body.table === "run_session_history")
+    body.schemaVersion = Math.max(body.schemaVersion, RUN_SESSION_HISTORY_SCHEMA_VERSION);
   if ("values" in body && (body.table === "atlas_tags" || body.table === "atlas_item_tags"
     || body.table === "atlas_items" && (body.register === "bookmark" || body.values.kind === "bookmark")))
     body.schemaVersion = Math.max(body.schemaVersion, 5);

@@ -657,6 +657,22 @@ export const runs = sqliteTable(
   ],
 );
 
+/** Native sessions left behind by in-place handoffs. Only runs.session_id can resume. */
+export const runSessionHistory = sqliteTable(
+  "run_session_history",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    runId: text("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull().references(() => providers.id, { onDelete: "restrict" }),
+    sessionId: text("session_id").notNull(),
+    handedOffAt: integer("handed_off_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("idx_run_session_history_run").on(t.runId, t.handedOffAt),
+    uniqueIndex("uniq_run_session_history_session").on(t.providerId, t.sessionId, t.runId),
+  ],
+);
+
 /** A share belongs to the local installation that published it. */
 export const runShareCredentials = sqliteTable("run_share_credentials", {
   origin: text("origin").primaryKey().notNull(),

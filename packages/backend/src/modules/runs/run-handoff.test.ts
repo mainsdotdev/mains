@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_RUN_HANDOFF_MESSAGE, RUN_HANDOFF_AGENT_UNAVAILABLE, RUN_HANDOFF_MODEL_UNAVAILABLE,
@@ -13,7 +13,7 @@ import { createTestDb } from "../../../test/setup-db";
 import { createCollection, createRunTurn, createProvider, createRun, createRunArtifact, createRunContext, createSpace, createToolCall, createWorkspace } from "../../../test/factories";
 import { installTestBackendRuntime } from "../../../test/backend-runtime";
 import { getLocalBackendId } from "../../db/backend-identity";
-import { providers, spaces } from "../../db/schema";
+import { providers, runSessionHistory, spaces } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import { atlasService } from "../atlas";
 import { providersService } from "../providers";
@@ -240,6 +240,53 @@ describe("Code provider handoff", () => {
 describe("in-place handoff", () => {
   const change = { runId: sourceRunId, sourceProviderId: "claude_code", targetSpaceId: "space-codex" };
 
+  function priorSessions() {
+    return db.select().from(runSessionHistory).orderBy(runSessionHistory.id).all();
+  }
+
+  it("keeps distinct sessions when revisiting a provider and skips switches without a session", async () => {
+    const back = { runId: sourceRunId, sourceProviderId: "codex", targetSpaceId: "space-claude_code" };
+    await runsRepo.updateRun(sourceRunId, { sessionId: "first" });
+    await runsService.handoffInPlace(change);
+    await runsService.handoffInPlace(back);
+    await runsRepo.updateRun(sourceRunId, { sessionId: "second" });
+    await runsService.handoffInPlace(change);
+    await runsRepo.updateRun(sourceRunId, { sessionId: "first" });
+    expect(await runsService.handoffInPlace(back)).toMatchObject({ providerId: "claude_code", sessionId: null });
+    // Re-encountering the same provider and session should not duplicate its record.
+    await runsRepo.updateRun(sourceRunId, { sessionId: "second" });
+    await runsService.handoffInPlace(change);
+    expect(priorSessions()).toMatchObject([
+      { runId: sourceRunId, providerId: "claude_code", sessionId: "first", handedOffAt: expect.any(Date) },
+      { runId: sourceRunId, providerId: "claude_code", sessionId: "second" },
+      { runId: sourceRunId, providerId: "codex", sessionId: "first" },
+    ]);
+    await runsRepo.deleteRun(sourceRunId);
+    expect(priorSessions()).toEqual([]);
+  });
+
+  it("rolls back the provider change if the outgoing session cannot be saved", async () => {
+    await runsRepo.updateRun(sourceRunId, { sessionId: "original" });
+    db.run(sql`CREATE TRIGGER reject_history BEFORE INSERT ON run_session_history
+      BEGIN SELECT RAISE(ABORT, 'history write failed'); END`);
+    await expect(runsService.handoffInPlace(change)).rejects.toThrow();
+    expect(await runsRepo.findRunById(sourceRunId)).toMatchObject({ providerId: "claude_code", sessionId: "original" });
+    expect(priorSessions()).toEqual([]);
+    expect(adapter.detachSession).not.toHaveBeenCalled();
+  });
+
+  it("does not detach or record a stale session if it changed during provider checks", async () => {
+    await runsRepo.updateRun(sourceRunId, { sessionId: "original" });
+    vi.mocked(providersService.getModels).mockImplementationOnce(async () => {
+      await runsRepo.updateRun(sourceRunId, { sessionId: "replacement" });
+      return [{ id: "codex-model", displayName: "codex" }];
+    });
+    await expect(runsService.handoffInPlace(change)).rejects.toThrow(RUN_HANDOFF_STALE);
+    expect(await runsRepo.findRunById(sourceRunId)).toMatchObject({ providerId: "claude_code", sessionId: "replacement" });
+    expect(priorSessions()).toEqual([]);
+    expect(adapter.detachSession).not.toHaveBeenCalled();
+  });
+
   it("keeps the forked Claude prompts and first Codex turn attributed after a handoff", async () => {
     await runsRepo.updateRun(sourceRunId, { sessionId: "claude-original" });
     const turn = createRunTurn(db, { runId: sourceRunId, turnIndex: 0, status: "completed" });
@@ -252,6 +299,7 @@ describe("in-place handoff", () => {
     const { runId } = await runsService.forkRun({ sourceRunId, accountId: "default", lastMessageArtifactId: reply.id });
 
     await runsService.handoffInPlace({ ...change, runId });
+    expect(priorSessions()).toMatchObject([{ runId, providerId: "claude_code", sessionId: "claude-fork" }]);
     const inherited = await runsService.getHistoryPage({ runId });
     expect(inherited.turns).toEqual([]);
     expect(inherited.artifacts.map(row => row.metadata?.forkProviderId)).toEqual(["claude_code", "claude_code"]);
@@ -476,6 +524,10 @@ describe("in-place handoff", () => {
     }), expect.any(Function));
     expect((await runsService.handoffInPlace({ runId: sourceRunId, sourceProviderId: "codex",
       targetSpaceId: "space-claude_code" }))).toMatchObject({ id: sourceRunId, sessionId: null, model: "claude_code-model", previousProviderIds: ["codex"] });
+    expect(priorSessions()).toMatchObject([
+      { runId: sourceRunId, providerId: "claude_code", sessionId: "old-claude" },
+      { runId: sourceRunId, providerId: "codex", sessionId: "new-codex" },
+    ]);
     expect((await runsRepo.findTurnsByRun(sourceRunId)).map(turn => turn.metadata?.handoffProviderId))
       .toEqual(["claude_code", "codex", "codex"]);
     const claude = resolveDashboardRange("claude_code");
@@ -531,6 +583,7 @@ describe("in-place handoff", () => {
     vi.mocked(providersService.getModels).mockResolvedValue([]);
     await expect(runsService.handoffInPlace(change)).rejects.toThrow(RUN_HANDOFF_MODEL_UNAVAILABLE);
     expect(await runsRepo.findRunById(sourceRunId)).toMatchObject({ providerId: "claude_code", sessionId: "old" });
+    expect(priorSessions()).toEqual([]);
     expect(adapter.detachSession).not.toHaveBeenCalled();
   });
 });

@@ -103,6 +103,7 @@ export function installBridgeCapture(sqlite: SQLiteInstance): void {
     // Capture triggers can also be installed before an older database migrates.
     const hasSideChats = !!sqlite.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='side_chat_parent_id'").get();
     for (const [table, def] of syncedTables) {
+      if (table === "run_session_history" && !sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue;
       const pkNew = portablePkSql(table, "NEW"), pkOld = portablePkSql(table, "OLD");
       // Primary keys are immutable. Re-adding a permanently deleted identity is never allowed.
       sqlite.exec(`DROP TRIGGER IF EXISTS ${quote(`bridge_${table}_identity`)};

@@ -4,7 +4,8 @@ import * as schema from "../../db/schema";
 
 /** Only side chat roots require this version. Main chats keep the original row shape. */
 export const SIDE_CHAT_SCHEMA_VERSION = 6;
-export const BRIDGE_SCHEMA_VERSION = SIDE_CHAT_SCHEMA_VERSION;
+export const RUN_SESSION_HISTORY_SCHEMA_VERSION = 7;
+export const BRIDGE_SCHEMA_VERSION = RUN_SESSION_HISTORY_SCHEMA_VERSION;
 
 /** Capture before migration 0062 and run records from earlier peers share the
  * original column set. Keep exact register checks for both shapes. */
@@ -275,6 +276,13 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     registers: {"row": ["id", "run_id", "kind", "ref", "content", "entity_id", "content_hash", "metadata", "created_at"]},
     localColumns: [], references: {"run_id": {"table": "runs", "class": "required"}, "entity_id": {"table": "entities", "class": "local"}},
     uniqueIndexes: {}, blobColumns: [],
+  },
+  "run_session_history": {
+    class: "backend-owned", primaryKey: ["id"], idKind: "run-integer", stream: "run",
+    ownerRoot: "runs", primaryRegister: "row",
+    registers: {"row": ["id", "run_id", "provider_id", "session_id", "handed_off_at"]},
+    localColumns: [], references: {"run_id": {"table": "runs", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}},
+    uniqueIndexes: {"uniq_run_session_history_session": "single-writer"}, blobColumns: [],
   },
   "run_turn_changes": {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "run",
