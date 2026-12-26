@@ -46,7 +46,7 @@ When several agents are working at once, it can be hard to track what each one c
 Onboarding detects installed agents and guides you through sign-in. Install any required CLI on the computer running Mains.
 
 - **Claude Code** comes with the Mac app. Sign in to start using it.
-- **OpenAI Codex** uses the Codex CLI. Install it with `npm install -g @openai/codex`. [Codex CLI guide](https://developers.openai.com/codex/cli)
+- **OpenAI Codex** requires Codex CLI 0.153.0 or later. Mains targets the 0.180.0 app-server protocol. Install the CLI with `npm install -g @openai/codex`. [Codex CLI guide](https://developers.openai.com/codex/cli)
 - **Cursor** uses the Cursor Agent CLI. [Cursor CLI setup](https://docs.cursor.com/en/cli/overview)
 - **OpenCode** uses its own CLI. Open its provider page in Mains Settings for setup instructions.
 - **Antigravity** requires Antigravity CLI 1.5.1 or later. Sign in with `agy acp --login`.
