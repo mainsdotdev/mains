@@ -43,7 +43,7 @@ import { CuaReplDisplay, type CuaReplParams } from "./cua-repl-display";
 import { GenericToolDisplay } from "./generic-tool-display";
 import { RegisterDeliverableDisplay, type RegisterDeliverableParams } from "./register-deliverable-display";
 import { AtlasReadPageDisplay, AtlasCreatePageDisplay, AtlasUpdatePageDisplay } from "./atlas-page-tool-display";
-import { TOOL_ROW_TEXT, ToolStatusProvider, eventToolStatus } from "./_shared";
+import { McpProgressLine, TOOL_ROW_TEXT, ToolStatusProvider, eventToolStatus } from "./_shared";
 import {
   TaskProgressStrip,
   type SubagentMetadata,
@@ -411,6 +411,7 @@ function ToolCallBody({ event, isCompact = true, presentation = "tool", browserA
     !hasParamsOrInput &&
     !hasSummary &&
     !hasMeaningfulOutput(event.metadata?.output) &&
+    !event.metadata?.mcpProgress &&
     !event.metadata?.mcpApp;
 
   // Lifecycle status (queued/running/done/error/canceled) flows down to every
@@ -426,6 +427,7 @@ function ToolCallBody({ event, isCompact = true, presentation = "tool", browserA
   const wrap = (node: ReactNode) => (
     <TranscriptItemScope id={event.id}><ToolStatusProvider value={status}>
       {node}
+      {presentation === "tool" && <McpProgressLine event={event} />}
       {presentation === "tool" && (task || subagent) && (
         <TranscriptItemScope id={`${event.id}/task`}><TaskProgressStrip task={task} subagent={subagent} isCompact={isCompact} /></TranscriptItemScope>
       )}

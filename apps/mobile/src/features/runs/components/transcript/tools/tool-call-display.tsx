@@ -2,6 +2,8 @@ import { type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { isDeferredToolOutput } from "@mains/contracts/runs";
 
+import { useRunHistory } from "@/backend/run-history";
+import { useMcpProgress } from "@/backend/streaming-messages";
 import { ThemedText } from "@/components/ui";
 import type { ToolCallRow } from "@/db/schema";
 import {
@@ -19,12 +21,25 @@ import {
   toolOutputText,
   toolSummary,
 } from "@/lib/tool-output";
-import { resolveTool } from "@/lib/tool-registry";
+import { resolveTool, toPresentTense } from "@/lib/tool-registry";
 import { useThemeColors, spacing } from "@/theme";
 
 import { useFileLinkFilter } from "../file-links";
 import { DiffStat, ToolCodeBody, ToolDetail, ToolDiffBody, ToolRow, ToolTextBody } from "./tool-row";
 import { HistoryContentLink } from "../../history-content-link";
+
+export function McpProgressLine({ call, grouped = false }: { call: ToolCallRow; grouped?: boolean }) {
+  const colors = useThemeColors();
+  const history = useRunHistory(call.backendId, call.runId);
+  const message = useMcpProgress(call.runId, call.toolId ?? "");
+  if (history.end || !message) return null;
+  return (
+    <ThemedText variant="caption2" numberOfLines={1} accessibilityLiveRegion="polite"
+      style={{ color: colors.secondaryLabel, marginStart: 15 + spacing.sm }}>
+      {grouped ? `${toPresentTense(resolveTool(call.toolName).verb)} · ${message}` : message}
+    </ThemedText>
+  );
+}
 
 /**
  * A tool call in the transcript.
@@ -55,6 +70,7 @@ export function ToolCallDisplay({
       symbol={tool.symbol}
       verb={tool.verb}
       status={call.status}
+      progress={call.status === "running" && call.toolId ? <McpProgressLine call={call} /> : null}
       detail={view.detail ?? <ToolDetail>{toolSummary(params)}</ToolDetail>}
       stat={view.stat}
       error={call.error}

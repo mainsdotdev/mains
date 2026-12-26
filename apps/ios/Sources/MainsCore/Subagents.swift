@@ -133,7 +133,8 @@ public struct SubagentProjection: Sendable {
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
-    public static func flow(for agent: SessionSubagent, page: HistoryPage, previews: [SubagentMessagePreview] = [], dates: [String: Date] = [:]) -> SubagentFlow {
+    public static func flow(for agent: SessionSubagent, page: HistoryPage, previews: [SubagentMessagePreview] = [],
+                            dates: [String: Date] = [:], progress: [String: String] = [:]) -> SubagentFlow {
         let calls = page.toolCalls.filter { agent.callIDs.contains($0.id) }.sorted { $0.id < $1.id }
         let latest = calls.first { $0.id == agent.latestCallID }
         let spawn = calls.first
@@ -150,7 +151,8 @@ public struct SubagentProjection: Sendable {
         for call in page.toolCalls where !agent.callIDs.contains(call.id) &&
             (call.parentToolCallId.map(anchors.contains) == true || agent.agentID.map({ call.metadata?["agentId"].string == $0 }) == true) {
             rows.append(.init(id: "tool:\(call.id)", kind: .tool, text: "", date: call.createdAt,
-                              live: ["running", "queued"].contains(call.status), deferredArtifactID: nil, tool: call))
+                              live: ["running", "queued"].contains(call.status), deferredArtifactID: nil, tool: call,
+                              toolProgress: call.status == "running" ? call.toolId.flatMap { progress[$0] } : nil))
         }
         var persisted: Set<String> = []
         for artifact in page.artifacts {

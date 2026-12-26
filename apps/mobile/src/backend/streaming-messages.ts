@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-import { createTranscriptStreams } from "@mains/contracts/transcript-stream";
+import { createTranscriptStreams, mcpProgressCallId } from "@mains/contracts/transcript-stream";
 import type { RunEphemeralEvent } from "@mains/contracts/runs";
 
 /** One cumulative assistant-message snapshot currently alive only on the wire. */
@@ -15,6 +15,7 @@ export interface StreamingMessage {
 interface RunStreams {
   model: ReturnType<typeof createTranscriptStreams>;
   snapshot: readonly StreamingMessage[];
+  progress: Map<string, string>;
   listeners: Set<() => void>;
   frame: number | null;
 }
@@ -28,6 +29,7 @@ function stateFor(runId: string): RunStreams {
     state = {
       model: createTranscriptStreams(),
       snapshot: EMPTY,
+      progress: new Map(),
       listeners: new Set(),
       frame: null,
     };
@@ -40,10 +42,16 @@ function publish(runId: string): void {
   const state = runs.get(runId);
   if (!state) return;
   state.frame = null;
-  const previews = state.model.values();
-  state.snapshot = previews.length ? previews.map((stream) => ({
-    key: `stream-${stream.streamId}`, streamId: stream.streamId, text: stream.content, at: stream.timestamp,
-  })) : EMPTY;
+  const messages: StreamingMessage[] = [];
+  state.progress.clear();
+  for (const stream of state.model.values()) {
+    const callId = mcpProgressCallId(stream);
+    if (callId) state.progress.set(callId, stream.content);
+    else messages.push({
+      key: `stream-${stream.streamId}`, streamId: stream.streamId, text: stream.content, at: stream.timestamp,
+    });
+  }
+  state.snapshot = messages.length ? messages : EMPTY;
   for (const listener of state.listeners) listener();
   if (state.model.values().length === 0 && state.listeners.size === 0) runs.delete(runId);
 }
@@ -55,22 +63,15 @@ function schedulePublish(runId: string): void {
   state.frame = requestAnimationFrame(() => publish(runId));
 }
 
-function isAssistantMessage(event: RunEphemeralEvent): boolean {
-  return (
-    event.event.type === "artifact" &&
-    event.event.metadata?.source === "agent_message_streaming" &&
-    typeof event.event.streamId === "string" &&
-    event.event.streamId.length > 0
-  );
-}
-
-/** Accept the backend's cumulative message value; never write it to SQLite. */
+/** Keep text and per-call progress in memory until the turn finishes. */
 export function receiveStreamingMessage(payload: RunEphemeralEvent): void {
-  if (!isAssistantMessage(payload)) return;
-  const streamId = payload.event.streamId!;
+  const { event } = payload;
+  const { streamId } = event;
+  if (event.type !== "artifact" || typeof streamId !== "string" || !streamId) return;
+  if (event.metadata?.source !== "agent_message_streaming" && !mcpProgressCallId(event)) return;
   const state = stateFor(payload.runId);
-  if (state.model.receive({ kind: payload.event.kind, streamId, content: payload.event.content ?? "",
-    metadata: payload.event.metadata, timestamp: payload.ts })) schedulePublish(payload.runId);
+  if (state.model.receive({ kind: event.kind, streamId, content: event.content ?? "",
+    metadata: event.metadata, timestamp: payload.ts })) schedulePublish(payload.runId);
 }
 
 /**
@@ -98,6 +99,7 @@ export function clearStreamingMessages(runId: string): void {
   if (state.frame !== null) cancelAnimationFrame(state.frame);
   state.frame = null;
   state.model.clear();
+  state.progress.clear();
   state.snapshot = EMPTY;
   for (const listener of state.listeners) listener();
   if (state.listeners.size === 0) runs.delete(runId);
@@ -132,4 +134,11 @@ export function useStreamingMessages(runId: string): readonly StreamingMessage[]
   );
   const getRunSnapshot = useCallback(() => snapshot(runId), [runId]);
   return useSyncExternalStore(subscribeToRun, getRunSnapshot, getRunSnapshot);
+}
+
+/** Only the card whose message changed needs to redraw. */
+export function useMcpProgress(runId: string, callId: string): string | undefined {
+  const listen = useCallback((listener: () => void) => subscribe(runId, listener), [runId]);
+  const read = useCallback(() => runs.get(runId)?.progress.get(callId), [runId, callId]);
+  return useSyncExternalStore(listen, read, read);
 }

@@ -72,6 +72,7 @@ const roots = [
   "v2/McpResourceReadResponse.ts",
   "v2/McpServerToolCallParams.ts",
   "v2/McpServerToolCallResponse.ts",
+  "v2/McpToolCallProgressNotification.ts",
   "v2/PluginInstallParams.ts",
   "v2/PluginInstallResponse.ts",
   "v2/PluginInstalledParams.ts",

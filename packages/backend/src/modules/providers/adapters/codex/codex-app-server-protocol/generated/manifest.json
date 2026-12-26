@@ -902,6 +902,10 @@
       "sha256": "639a626f2b8932812fd0c94c027b35aea0dd8fad18bcc720d690ef5f824d2c75"
     },
     {
+      "path": "v2/McpToolCallProgressNotification.ts",
+      "sha256": "39ff4bfe3cbd0d2b886dbba70e4916182c9e75802217e3ae2a5e4914569c6e16"
+    },
+    {
       "path": "v2/McpToolCallResult.ts",
       "sha256": "12c5eea02e7f24e3c64114837dc070186e6a807694034e746bac2f8d03d50fbd"
     },

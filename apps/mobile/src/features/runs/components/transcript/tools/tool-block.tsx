@@ -6,7 +6,7 @@ import type { ToolCallRow } from "@/db/schema";
 import { mergeToolCalls, summarizeToolBlock } from "@/lib/tool-groups";
 import { useThemeColors, spacing, useStatusColors } from "@/theme";
 
-import { ToolCallDisplay } from "./tool-call-display";
+import { McpProgressLine, ToolCallDisplay } from "./tool-call-display";
 
 /**
  * A stretch of consecutive tool calls, as one line that opens.
@@ -95,7 +95,9 @@ function Block({
             <ToolCallDisplay key={call.id} call={call} onOpenFile={onOpenFile} />
           ))}
         </View>
-      ) : null}
+      ) : calls.map((call) => call.status === "running" && call.toolId
+        ? <McpProgressLine key={call.id} call={call} grouped />
+        : null)}
     </View>
   );
 }

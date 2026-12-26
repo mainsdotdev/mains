@@ -458,6 +458,10 @@ try {
     "server: string",
     "uri: string",
   ]);
+  assertContains("ServerNotification.ts", ['"method": "item/mcpToolCall/progress"']);
+  assertContains("v2/McpToolCallProgressNotification.ts", [
+    "threadId: string", "turnId: string", "itemId: string", "message: string",
+  ]);
   assertContains("v2/McpServerToolCallParams.ts", [
     "threadId: string",
     "server: string",

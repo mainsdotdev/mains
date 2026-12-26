@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TOOL_ROW_TEXT } from "./_shared";
+import { McpProgressLine, TOOL_ROW_TEXT, toPresentTense } from "./_shared";
 import { ArrowUp, BrowserCursor } from "@/components/ui/icons";
 import { prepareToolCalls } from "../../lib/group-tool-calls";
 import { resolveTool } from "../../lib/resolve-tool";
@@ -137,6 +137,10 @@ function ToolCallGroupImpl({ group }: { group: EventGroup }) {
           className={`size-3.5 shrink-0 translate-y-px opacity-100 transition-all duration-200 group-hover:opacity-100 ${isExpanded ? "rotate-180" : "rotate-90"} ${TOOL_GROUP_LABEL_TEXT}`}
         />
       </Button>
+
+      {!isExpanded && toolEvents.map((event) => event.metadata?.mcpProgress
+        ? <McpProgressLine key={event.id} event={event} label={toPresentTense(resolveTool(event.content).displayName)} />
+        : null)}
 
       <div className={`grid transition-all duration-200 ease-out ${isExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
         <div className="min-h-0 overflow-hidden">

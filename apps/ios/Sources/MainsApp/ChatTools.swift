@@ -152,7 +152,8 @@ struct ChatToolBlock: View {
                                     .accessibilityIdentifier("mateQuestion-\(call.id)")
                             }
                         } else {
-                            ChatToolRow(session: session, providerID: providerID, call: call, displayStatus: row.toolDisplayStatus)
+                            ChatToolRow(session: session, providerID: providerID, call: call, displayStatus: row.toolDisplayStatus,
+                                        progress: row.toolProgress)
                         }
                     }
                 }
@@ -187,9 +188,15 @@ struct ChatToolBlock: View {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(rows) { row in
                             if let call = row.tool {
-                                ChatToolRow(session: session, providerID: providerID, call: call, displayStatus: row.toolDisplayStatus,
+                                ChatToolRow(session: session, providerID: providerID, call: call, displayStatus: row.toolDisplayStatus, progress: row.toolProgress,
                                             browserActivityTitle: calls.count == 1 ? browserActivityTitle : nil)
                             }
+                        }
+                    }
+                } else {
+                    ForEach(rows) { row in
+                        if let progress = row.toolProgress, let tool = row.toolPresentation {
+                            ToolProgressLine(text: "\(tool.verb) · \(progress)")
                         }
                     }
                 }
@@ -235,6 +242,13 @@ private struct ToolContentSelection: Identifiable {
     let source: String
 }
 
+private struct ToolProgressLine: View {
+    let text: String
+    var body: some View {
+        Text(verbatim: text).font(.caption).foregroundStyle(.secondary).lineLimit(1).padding(.leading, 22)
+    }
+}
+
 private struct ChatToolRow: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
@@ -243,6 +257,7 @@ private struct ChatToolRow: View {
     let providerID: String
     let call: ToolCall
     var displayStatus: String? = nil
+    var progress: String? = nil
     var browserActivityTitle: String? = nil
     @State private var expanded = false
     @State private var fullContent: ToolContentSelection?
@@ -292,6 +307,7 @@ private struct ChatToolRow: View {
                 .background(GeometryReader { geometry in
                     Color.clear.preference(key: ActiveToolFramesKey.self, value: view.running ? [call.id: geometry.frame(in: .global)] : [:])
                 })
+            if let progress { ToolProgressLine(text: progress) }
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
                     if showsOriginalDetail { Text(view.detail).foregroundStyle(.secondary) }

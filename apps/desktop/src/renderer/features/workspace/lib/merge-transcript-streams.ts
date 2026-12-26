@@ -1,9 +1,22 @@
 import type { RunEvent } from "../types";
 import type { StreamingEvent } from "../hooks/use-streaming-events";
 
+/** Progress can arrive before the running row is fetched. It never owns a transcript row. */
+export function withMcpProgress(event: RunEvent, streams: readonly StreamingEvent[]): RunEvent {
+  const meta = event.metadata;
+  if (event.type !== "tool_call" || meta?.codexItemType !== "mcp_tool_call" ||
+      meta.status !== "running" || typeof meta.toolCallId !== "string") return event;
+  const mcpProgress = streams.find((stream) =>
+    stream.kind === "mcp_progress" && stream.metadata?.toolCallId === meta.toolCallId)?.content;
+  return mcpProgress ? { ...event, metadata: { ...meta, mcpProgress } } : event;
+}
+
 /** One reconciliation path for ordinary and assistant conversations. */
 export function mergeTranscriptStreams(dbEvents: RunEvent[], streamingEvents: StreamingEvent[], historical: boolean): RunEvent[] {
   if (historical || streamingEvents.length === 0) return dbEvents;
+  const progress = streamingEvents.filter((se) => se.kind === "mcp_progress");
+  const rows = progress.length ? dbEvents.map((event) => withMcpProgress(event, progress)) : dbEvents;
+  if (progress.length === streamingEvents.length) return rows;
 
   // Prefer a native stream identity when the provider persists one. The final
   // text can differ from the last delta, or repeat a previous turn's text.
@@ -18,11 +31,11 @@ export function mergeTranscriptStreams(dbEvents: RunEvent[], streamingEvents: St
   );
 
   const activeStreams = streamingEvents.filter(
-    (se) => !dbArtifactStreamIds.has(se.streamId) &&
+    (se) => se.kind !== "mcp_progress" && !dbArtifactStreamIds.has(se.streamId) &&
       (se.metadata?.streamId === se.streamId || !dbArtifactContents.has(se.content.trim())),
   );
 
-  if (activeStreams.length === 0) return dbEvents;
+  if (activeStreams.length === 0) return rows;
 
   const streamRunEvents: RunEvent[] = activeStreams.map((se) => {
     // Command progress and provider thoughts stay out of assistant bubbles;
@@ -50,7 +63,7 @@ export function mergeTranscriptStreams(dbEvents: RunEvent[], streamingEvents: St
     };
   });
 
-  const merged = [...dbEvents, ...streamRunEvents];
+  const merged = [...rows, ...streamRunEvents];
   // A spoken message stays where speech began, even if work artifacts finish
   // before its final transcript. Persisted voice messages keep this timestamp.
   if (activeStreams.some((event) => event.metadata?.voice === true)) {

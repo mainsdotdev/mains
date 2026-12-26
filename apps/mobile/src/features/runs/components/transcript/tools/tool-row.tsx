@@ -35,6 +35,7 @@ export function ToolRow({
   symbol,
   verb,
   status,
+  progress,
   detail,
   stat,
   error,
@@ -43,6 +44,7 @@ export function ToolRow({
   symbol: string;
   verb: string;
   status: ToolStatus;
+  progress?: ReactNode;
   /** The tool's own middle slot — a path, a command, a pattern. */
   detail?: ReactNode;
   /** Right-aligned counts — a string, or a node when it needs its own color. */
@@ -104,6 +106,8 @@ export function ToolRow({
           />
         ) : null}
       </Pressable>
+
+      {progress}
 
       {error ? (
         <ThemedText variant="footnote" numberOfLines={3} style={{ color: colors.systemRed }}>

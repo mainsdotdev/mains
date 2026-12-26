@@ -11,7 +11,9 @@ import {
   useGetRunArtifactsQuery,
   useGetToolCallsByRunQuery,
 } from "@/lib/redux/api";
+import { useRunActivity } from "../hooks/use-run-activity";
 import { useRunEventRefetch } from "../hooks/use-run-event-refetch";
+import { withMcpProgress } from "../lib/merge-transcript-streams";
 import { mapToolCallToEvent } from "../lib/run-event-mappers";
 import { selectSubagentEntry } from "../lib/select-subagents";
 import { formatSubagentConfiguration } from "../lib/subagent-configuration";
@@ -76,6 +78,7 @@ export function SubagentDetail({
     useGetRunArtifactsQuery(runId, { refetchOnMountOrArgChange: true });
   // Stable empty fallback — a fresh `[]` per render would churn the flow memo.
   const artifacts = artifactRows ?? EMPTY_ARTIFACTS;
+  const activity = useRunActivity(runId);
 
   // Live refresh off the persisted-event signal — one coalesced burst
   // refreshes both sources.
@@ -216,7 +219,7 @@ export function SubagentDetail({
               // Standalone rows carry their own icon and tool name.
               <ToolCallItem
                 key={item.key}
-                event={mapToolCallToEvent(item.call)!}
+                event={withMcpProgress(mapToolCallToEvent(item.call)!, activity)}
                 isCompact={false}
               />
             ),

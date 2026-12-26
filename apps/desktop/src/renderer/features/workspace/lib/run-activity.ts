@@ -1,9 +1,9 @@
 /// <reference lib="es2022.intl" />
 
 import { isTerminalRunStatus } from "@mains/contracts/runs";
-import type { TranscriptStream } from "@mains/contracts/transcript-stream";
+import { mcpProgressCallId, type TranscriptStream } from "@mains/contracts/transcript-stream";
 
-type ActivityKind = "thinking" | "tool_progress" | "sleep";
+type ActivityKind = "thinking" | "tool_progress" | "mcp_progress" | "sleep";
 export interface RunActivityStream extends TranscriptStream {
   id: string;
   type: "artifact";
@@ -15,6 +15,8 @@ const thoughtSentences = typeof Intl.Segmenter === "function" ? new Intl.Segment
 
 /** Provider aliases are normalized before either surface reads live activity. */
 export function runActivityKind(event: { kind: string; streamId?: string; metadata?: Record<string, unknown> }): ActivityKind | undefined {
+  // Each MCP call owns its own status line, separate from the run's command preview.
+  if (mcpProgressCallId(event)) return "mcp_progress";
   if (event.metadata?.voice || event.metadata?.isFromSubagent || event.metadata?.parentToolCallId) return undefined;
   if (event.kind === "thinking" || event.kind === "tool_progress" || event.kind === "sleep") return event.kind;
   const source = event.metadata?.source;
@@ -65,12 +67,14 @@ export function createRunActivityStore() {
       const kind = runActivityKind(event);
       if (!kind || !event.streamId || finished.has(runId)) return;
       const previous = snapshot.get(runId) ?? EMPTY;
-      const existing = previous.find((stream) => stream.kind === kind);
+      const matches = (stream: RunActivityStream) => stream.kind === kind &&
+        (kind !== "mcp_progress" || stream.streamId === event.streamId);
+      const existing = previous.find(matches);
       const content = event.content ?? "";
       const trimmed = content.trim();
       // An old stream's retirement must not erase its replacement.
       if (!trimmed && existing?.streamId !== event.streamId) return;
-      const streams = previous.filter((stream) => stream.kind !== kind);
+      const streams = previous.filter((stream) => !matches(stream));
       if (trimmed) streams.push({
         id: `stream-${event.streamId}`, type: "artifact", kind,
         // Antigravity sends cumulative snapshots of a thought.

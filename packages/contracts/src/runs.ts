@@ -587,9 +587,8 @@ export interface RunPullRequestCreatedEvent {
 }
 
 /**
- * `runs:ephemeralEvent` push — an in-memory artifact snapshot used while an
- * agent message is still being written. It is never persisted or replayed;
- * clients recover from the normal run snapshot after reconnecting.
+ * `runs:ephemeralEvent` carries live message, thought and tool progress snapshots.
+ * Clients discard these on disconnect and recover from normal run history.
  */
 export interface RunEphemeralEvent {
   runId: string;

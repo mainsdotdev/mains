@@ -101,6 +101,26 @@ describe("shared foreground activity", () => {
     expect(dock.result.current.run).toBe("Checking the next turn");
   });
 
+  it("scopes MCP snapshots by call and clears them on cancellation without affecting command progress", () => {
+    const chat = renderHook(() => useStreamingEvents("run", new Set<string>()));
+    function progress(toolCallId: string, text: string) {
+      thought(text, `mcp-${toolCallId}`, "tool_progress", { source: "codex_mcp_progress", toolCallId });
+    }
+    thought("Compiling", "cmd", "tool_progress");
+    progress("one", "Searching");
+    progress("two", "Reading");
+    progress("one", "Indexing");
+    frame();
+    expect(chat.result.current.streamingEvents.map((event) => event.content)).toEqual(["Compiling", "Reading", "Indexing"]);
+    progress("two", "");
+    frame();
+    expect(chat.result.current.streamingEvents.map((event) => event.content)).toEqual(["Compiling", "Indexing"]);
+    emit(CHANNELS.runs.statusChanged, { runId: "run", status: "canceled", ts: 2000 });
+    progress("one", "Late status");
+    frame();
+    expect(chat.result.current.streamingEvents).toEqual([]);
+  });
+
   it("keeps command progress separate and ignores a retired thought's delayed clear", () => {
     vi.useFakeTimers();
     const dock = renderHook(() => useBackgroundRunActivity(["run"]));

@@ -92,7 +92,7 @@ import {
 } from "../providers/adapters/claude/claude.driver";
 import {
   createCodexEventMapper,
-  type CodexEventRunState,
+  createCodexEventRunState,
 } from "../providers/adapters/codex/codex-event-mapper";
 
 describe("RunSession", () => {
@@ -1883,6 +1883,36 @@ describe("RunSession", () => {
       expect(file!.path).toBe("/src/index.ts");
     });
 
+    it("streams Codex MCP progress without adding history rows or replacing the tool result", async () => {
+      const session = makeSession();
+      const state = createCodexEventRunState("thread", { workspaceId: "w1", rootPath: null, runId: "r1" });
+      const mapper = createCodexEventMapper({ getRunState: () => state });
+      const received: RunEphemeralEvent["event"][] = [];
+      const off = registerEventSink({ kind: "test", send(channel, payload) {
+        if (channel === CHANNELS.runs.ephemeralEvent) received.push((payload as RunEphemeralEvent).event);
+      } });
+      const item = { type: "mcpToolCall", server: "reports", tool: "export", id: "export-1" };
+      const send = async (method: string, params: object) => {
+        for (const event of mapper.mapNotification(method, { threadId: "thread", turnId: "turn", ...params }, "r1")) {
+          await session.project(event);
+        }
+      };
+      try {
+        await send("item/started", { item });
+        await send("item/mcpToolCall/progress", { itemId: item.id, message: "Reading" });
+        await send("item/mcpToolCall/progress", { itemId: item.id, message: "Writing" });
+        const [running] = await runsRepo.findToolCallsByRun("r1");
+        expect(running).toMatchObject({ status: "running", metadata: { toolCallId: item.id, codexItemType: "mcp_tool_call" } });
+        const result = { content: [{ type: "text", text: "Ready" }] };
+        await send("item/completed", { item: { ...item, result } });
+        await session.finalize({ status: "succeeded" });
+        expect(received.map((event) => event.content)).toEqual(["Reading", "Writing", ""]);
+        expect(new Set(received.map((event) => event.streamId)).size).toBe(1);
+        expect(await runsRepo.findArtifactsByRun("r1")).toEqual([]);
+        expect(await runsRepo.findToolCallsByRun("r1")).toMatchObject([{ id: running.id, status: "done", output: result }]);
+      } finally { off(); }
+    });
+
     it("does not insert an artifact for ephemeral events", async () => {
       const session = makeSession();
       await flushBackground();
@@ -2296,29 +2326,7 @@ describe("RunSession", () => {
       async (suggestionsOnly) => {
         const session = makeSession();
         await flushBackground();
-        const state: CodexEventRunState = {
-          threadId: "thread-parent",
-          turnId: null,
-          currentMessageItemId: null,
-          agentMessageBuffer: "",
-          emittedAgentMessageItemIds: new Set(),
-          emittedAsyncQuestionItemIds: new Set(),
-          emittedContextCompactionItemIds: new Set(),
-          startedContextCompactionItemIds: new Set(),
-          pendingFlush: [],
-          mainsCtx: { workspaceId: "w1", rootPath: null, runId: "r1" },
-          fileChangeBuffers: new Map(),
-          fileChangeItems: new Map(),
-          commandOutputBuffers: new Map(),
-          reasoningBuffers: new Map(),
-          emittedImagePaths: new Set(),
-          emittedDocPaths: new Set(),
-          emittedVisualizationKeys: new Set(),
-          runStartedAt: Date.now(),
-          planBuffers: new Map(),
-          lastPlanSnapshot: null,
-          subAgents: new Map(),
-        };
+        const state = createCodexEventRunState("thread-parent", { workspaceId: "w1", rootPath: null, runId: "r1" });
         const mapper = createCodexEventMapper({
           getRunState: () => state,
           onParentThreadStarted: vi.fn(),

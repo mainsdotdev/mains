@@ -500,7 +500,7 @@ it("keeps an in-flight row running when thought and progress snapshots arrive", 
   expect(view.getByText("Running npm test")).toBeTruthy();
 });
 
-it.each(["default", "assistant"] as const)("restores the %s Thinking line after a Codex sleep completes", async (appearance) => {
+function liveTranscript(appearance: "default" | "assistant") {
   const listeners = new Set<(data: unknown) => void>();
   setTransport({
     kind: "test",
@@ -513,16 +513,70 @@ it.each(["default", "assistant"] as const)("restores the %s Thinking line after 
     },
   });
   const persisted = new Set<string>();
-  function Transcript({ events }: { events: RunEvent[] }) {
+  function Transcript({ events, historical = false }: { events: RunEvent[]; historical?: boolean }) {
     useRunActivityLifecycle();
     const { streamingEvents } = useStreamingEvents(run.id, persisted);
-    return <WorkspaceEvents {...props} appearance={appearance} currentEvents={mergeTranscriptStreams(events, streamingEvents, false)} />;
+    return <WorkspaceEvents {...props} appearance={appearance} currentEvents={mergeTranscriptStreams(events, streamingEvents, historical)} />;
   }
-  const sendSleep = (content: string) => act(() => {
-    for (const listener of listeners) listener({ runId: run.id, ts: 4000, event: {
-      type: "artifact", kind: "sleep", streamId: "codex-sleep-run-turn-item", content,
-    } });
+  const send = (event: object) => act(() => {
+    for (const listener of listeners) listener({ runId: run.id, ts: 4000, event: { type: "artifact", ...event } });
   });
+  return { Transcript, send };
+}
+
+it("replaces progress beneath the matching MCP tool and keeps it out of history and other cards", async () => {
+  const { Transcript, send } = liveTranscript("default");
+  const call = (id: string, status = "running"): RunEvent => ({
+    id: `tool-${id}`, type: "tool_call", content: "mcp__reports__export: ", timestamp: new Date(2500),
+    metadata: { toolName: "mcp__reports__export", codexItemType: "mcp_tool_call", toolCallId: id, status },
+  });
+  const update = (id: string, content: string) => send({
+    kind: "tool_progress", streamId: `codex-mcp-run-turn-${id}`, content,
+    metadata: { source: "codex_mcp_progress", toolCallId: id },
+  });
+  const first = call("a");
+  const view = render(<Transcript events={[prompt]} />);
+  try {
+    update("a", "Collecting data");
+    update("unrelated", "Other tool");
+    view.rerender(<Transcript events={[prompt, first]} />);
+    const line = await view.findByText("Collecting data");
+    expect(line.getAttribute("role")).toBe("status");
+    expect(line.closest("[data-transcript-list]")).toBeTruthy();
+    expect(view.queryByText("Other tool")).toBeNull();
+    update("a", "Processing 45 of 100");
+    expect(await view.findByText("Processing 45 of 100")).toBe(line);
+    expect(view.queryByText("Collecting data")).toBeNull();
+    expect(first.metadata).not.toHaveProperty("mcpProgress");
+
+    view.rerender(<Transcript events={[prompt, first, call("b")]} />);
+    update("b", "Writing files");
+    await view.findByText("Writing files");
+    expect(view.getAllByText("Processing 45 of 100")).toHaveLength(1);
+    const group = view.container.querySelector<HTMLButtonElement>('[data-transcript-list] button[aria-expanded="false"]')!;
+    fireEvent.click(group);
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    expect(view.getAllByText("Writing files")).toHaveLength(1);
+    expect(view.getAllByText("Processing 45 of 100")).toHaveLength(1);
+
+    view.rerender(<Transcript events={[prompt, first, call("b", "error")]} />);
+    expect(view.queryByText("Writing files")).toBeNull();
+    expect(view.getByText("Processing 45 of 100")).toBeTruthy();
+    view.rerender(<Transcript events={[prompt, first]} historical />);
+    expect(view.queryByText("Processing 45 of 100")).toBeNull();
+    view.rerender(<Transcript events={[prompt, first]} />);
+    expect(view.getByText("Processing 45 of 100")).toBeTruthy();
+    update("a", "");
+    await waitFor(() => expect(view.queryByText("Processing 45 of 100")).toBeNull());
+  } finally {
+    view.unmount();
+    resetTransport();
+  }
+});
+
+it.each(["default", "assistant"] as const)("restores the %s Thinking line after a Codex sleep completes", async (appearance) => {
+  const { Transcript, send } = liveTranscript(appearance);
+  const sendSleep = (content: string) => send({ kind: "sleep", streamId: "codex-sleep-run-turn-item", content });
   const view = render(<Transcript events={[prompt]} />);
   try {
     const thinking = view.getByText("Thinking");
