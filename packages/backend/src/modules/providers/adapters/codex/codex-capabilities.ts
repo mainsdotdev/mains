@@ -36,7 +36,7 @@ import type { CodexAppServerResult } from "./codex-app-server-protocol/rpc";
 import type { McpServerOauthLoginCompletedNotification } from "./codex-app-server-protocol/generated/v2/McpServerOauthLoginCompletedNotification";
 import { awaitResourceResult, createAsyncResourceLifecycle, type ResourceReadContext } from "../../../../runtime/async-resource-lifecycle";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
-import { discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource, type McpAppLaunchTarget } from "./codex-mcp-apps";
+import { connectedAppAccounts, discoverMcpAppEntrypoints, installedMcpAppEntrypoints, type McpAppPluginSource, type McpAppLaunchTarget } from "./codex-mcp-apps";
 import { createCodexMcpInventory, type McpInventoryFilter } from "./codex-mcp-inventory";
 import { codexMateMcpConfig, configuredMateMcpServers } from "./codex-mate-mcp";
 import type { CodexMatePluginCatalog } from "./codex-mate-plugins";
@@ -1285,6 +1285,11 @@ export function createCodexCapabilities(
       }
     }
 
+    const wantedNames = new Set(detail.mcpServers);
+    const [serverName] = wantedNames;
+    // An unfiltered inventory or a named codex_apps read already covers the hosted apps.
+    const coversHosted = wantedNames.size > 1 || serverName === "codex_apps";
+    let hostedInventory: McpServerStatus[] = [];
     let mcpServerStatuses: NonNullable<PluginDetail["mcpServerStatuses"]> =
       detail.mcpServers.map((name) => ({
         name,
@@ -1293,7 +1298,6 @@ export function createCodexCapabilities(
         toolCount: 0,
       }));
     if (detail.mcpServers.length > 0) {
-      const wantedNames = new Set(detail.mcpServers);
       const runtimeByName = new Map<
         string,
         NonNullable<PluginDetail["mcpServerStatuses"]>[number]
@@ -1301,12 +1305,13 @@ export function createCodexCapabilities(
       try {
         // A native server can own tools unrelated to the plugin's hosted apps.
         // Only codex_apps can be narrowed by a single hosted connector here.
-        const [serverName] = wantedNames;
         const filter = wantedNames.size === 1 ? {
           serverName,
           ...(serverName === "codex_apps" && detail.apps.length === 1 ? { connectorId: detail.apps[0].id } : {}),
         } : undefined;
-        for (const status of await readMcpInventory(filter)) {
+        const inventory = await readCurrentDiscovery(() => loadMcpInventory(filter, server));
+        if (coversHosted) hostedInventory = inventory;
+        for (const status of inventory) {
           if (!wantedNames.has(status.name)) continue;
           runtimeByName.set(status.name, {
             name: status.name,
@@ -1332,6 +1337,23 @@ export function createCodexCapabilities(
       }
     }
 
+    // Hosted apps need not declare a bundled MCP server. Reuse any inventory we already
+    // read, and avoid starting a full MCP scan just to show accounts on older servers.
+    const connected = detail.summary.installed ? apps.filter(app => app.callable) : [];
+    if (connected.length && !coversHosted && mcpInventory.supportsNamedReads(server)) {
+      try {
+        hostedInventory = await readCurrentDiscovery(() => loadMcpInventory({
+          serverName: "codex_apps",
+          ...(connected.length === 1 && { connectorId: connected[0].id }),
+        }, server));
+      } catch (error) {
+        if (!isUnsupportedRpc(error)) logger.warn("Failed to read connected app accounts:", error);
+      }
+    }
+    for (const app of connected) {
+      const accounts = connectedAppAccounts(hostedInventory, app.id);
+      if (accounts.length) app.connectedAccounts = accounts;
+    }
     return { ...detail, apps, mcpServerStatuses };
   }
 

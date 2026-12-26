@@ -361,6 +361,54 @@ describe("plugin detail navigation", () => {
     await act(async () => { finish(); });
   });
 
+  it("shows the hosted profiles, opens ChatGPT for management and refreshes on return", () => {
+    const app = {
+      id: "app-gmail", name: "Gmail", installed: true, callable: true, installUrl: "https://chatgpt.com/apps/gmail",
+      connectedAccounts: [
+        { displayName: "me@example.com", label: "Primary" }, { displayName: "team@example.com", label: "Work" },
+      ],
+    };
+    const detail = { summary: plugin, skills: [], mcpServers: [], apps: [app] };
+    mocks.readPlugin.mockReturnValue({ data: detail, refetch: mocks.refetch });
+    vi.stubGlobal("api", { shell: { openExternal: mocks.open } });
+    const page = () => <MemoryRouter initialEntries={[`/plugins?plugin=${encodeURIComponent(plugin.id)}`]}>
+      <ProviderPlugins providerId="codex" />
+    </MemoryRouter>;
+    const view = render(page());
+    const list = within(screen.getByRole("region", { name: "Connected accounts" }));
+    for (const { displayName, label } of app.connectedAccounts) {
+      expect(list.getByText(displayName)).toBeTruthy();
+      expect(list.getByText(label)).toBeTruthy();
+    }
+    fireEvent.click(list.getByRole("button", { name: "Manage in ChatGPT" }));
+    expect(mocks.open).toHaveBeenCalledExactlyOnceWith(app.installUrl);
+    expect(mocks.uninstall).not.toHaveBeenCalled();
+    expect(mocks.startOAuth).not.toHaveBeenCalled();
+    mocks.refetch.mockImplementation(() => {
+      mocks.readPlugin.mockReturnValue({ data: { ...detail, apps: [{ ...app, connectedAccounts: [] }] }, refetch: mocks.refetch });
+      view.rerender(page());
+    });
+    fireEvent.focus(window);
+    expect(screen.queryByText("Connected accounts")).toBeNull();
+    expect(screen.queryByText("team@example.com")).toBeNull();
+    expect(screen.getByText("Connected")).toBeTruthy();
+  });
+
+  it("keeps accounts under their app and only sends management clicks to ChatGPT", () => {
+    const apps = [
+      { id: "mail", name: "Mail", callable: true, installUrl: "https://chatgpt.com/apps/mail" },
+      { id: "calendar", name: "Calendar", callable: true, installUrl: "https://chatgpt.com.example.org/" },
+    ].map(app => ({ ...app, connectedAccounts: [{ displayName: app.id + "@example.com" }] }));
+    mocks.readPlugin.mockReturnValue({ data: { summary: plugin, skills: [], mcpServers: [], apps }, refetch: mocks.refetch });
+    render(<MemoryRouter initialEntries={[`/plugins?plugin=${encodeURIComponent(plugin.id)}`]}>
+      <ProviderPlugins providerId="codex" />
+    </MemoryRouter>);
+    const list = within(screen.getByRole("region", { name: "Connected accounts" }));
+    expect(list.getByText("Mail").parentElement?.textContent).toContain("mail@example.com");
+    expect(list.getByText("Calendar").parentElement?.textContent).toContain("calendar@example.com");
+    expect(list.getAllByRole("button")).toEqual([list.getByRole("button", { name: "Manage Mail in ChatGPT" })]);
+  });
+
   it("refreshes the connection on returning from hosted setup and replaces Connect with Connected", async () => {
     const detail = {
       mcpServerStatuses: [

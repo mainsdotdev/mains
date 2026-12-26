@@ -2215,6 +2215,8 @@ export interface PluginAppSummary {
   installed?: boolean;
   runtimeEnabled?: boolean;
   callable?: boolean;
+  /** Display-only profiles from a hosted app. Connection identifiers stay on the backend. */
+  connectedAccounts?: Array<{ displayName: string; label?: string }>;
 }
 
 export interface PluginDetail {

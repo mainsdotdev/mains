@@ -26,6 +26,7 @@ import type {
   CodexMemorySettings,
   ConnectorMcpServerInfo,
   ConnectorOAuthStartResult,
+  PluginAppSummary,
   RateLimitInfo,
 } from "../../../../shared/adapter.types";
 
@@ -41,6 +42,7 @@ export type {
   ConnectorMcpServerInfo,
   ConnectorOAuthStartResult,
   ConnectorOverview,
+  PluginAppSummary,
 } from "../../../../shared/adapter.types";
 
 /** A Codex thread goal (mirrors `GoalInfo` in shared/adapter.types). */
@@ -218,24 +220,6 @@ export interface PluginSkillSummary {
   description?: string;
   shortDescription?: string;
   enabled: boolean;
-}
-
-export interface PluginAppSummary {
-  id: string;
-  name: string;
-  needsAuth: boolean;
-  description?: string;
-  installUrl?: string;
-  isAccessible?: boolean;
-  isEnabled?: boolean;
-  /** Grouping label from the marketplace, e.g. "Team communication". */
-  category?: string;
-  /** Remote logo URL resolved from the codex connector directory cache. */
-  iconUrl?: string;
-  /** Runtime state from app/installed; absent when the CLI lacks that RPC. */
-  installed?: boolean;
-  runtimeEnabled?: boolean;
-  callable?: boolean;
 }
 
 export interface PluginDetailResponse {

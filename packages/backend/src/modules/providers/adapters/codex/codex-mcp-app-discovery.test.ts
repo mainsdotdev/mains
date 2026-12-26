@@ -42,10 +42,11 @@ describe("installed MCP App discovery", () => {
     sendRequest.mockImplementation(async (method, params) => {
       if (method === "plugin/read") return { plugin: { summary: plugin, apps: [{ id: "canvas-connector" }],
         mcpServers: ["codex_apps"], skills: [] } };
-      if (method === "app/installed") return { apps: [] } as any;
+      if (method === "app/installed") return { apps: [{ id: "canvas-connector", enabled: true, callable: true }] } as any;
       if (method === "app/list") return { data: [], nextCursor: null } as any;
       if (method === "mcpServerStatus/list") return { data: [
-        { name: "codex_apps", tools: { first: { _meta: { connectorId: "canvas-connector" } },
+        { name: "codex_apps", tools: { first: { _meta: { connectorId: "canvas-connector",
+          link_accounts: [{ link_id: "one", link_name: "Work" }] } },
           second: { _meta: { connector_id: "calendar" } } } },
         { name: "local", tools: {} },
       ], nextCursor: null } as any;
@@ -53,12 +54,67 @@ describe("installed MCP App discovery", () => {
     });
     const detail = await capabilities.readPlugin("canvas", "/marketplace");
     expect(detail.mcpServerStatuses).toMatchObject([{ name: "codex_apps", toolCount: 1 }]);
+    expect(detail.apps[0]?.connectedAccounts).toEqual([{ displayName: "Work" }]);
     const overview = await capabilities.listConnectors();
     expect(overview.mcpServers).toMatchObject([{ name: "codex_apps", toolCount: 2 }, { name: "local", toolCount: 0 }]);
     const base = { cursor: null, limit: 100, detail: "toolsAndAuthOnly" };
     expect(sendRequest.mock.calls.filter(([m]) => m === "mcpServerStatus/list").map(([, p]) => p)).toEqual([
       { ...base, serverName: "codex_apps", connectorId: "canvas-connector" }, base,
     ]);
+  });
+
+  it("lists a hosted plugin's accounts once per link and drops them after disconnect", async () => {
+    const { server, capabilities, sendRequest } = fixture();
+    capabilities.enableMcpFilters(server, "connector");
+    const original = sendRequest.getMockImplementation()!;
+    const personal = { link_id: "one", link_name: "Primary", profile_email: "me@example.com", profile_id: "private" };
+    const work = { link_id: "two", link_name: " Work ", profile_name: "Team" };
+    const unrelated = { link_id: "other", profile_email: "other@example.com" };
+    let connected = true;
+    sendRequest.mockImplementation(async (method, params) => {
+      if (method === "app/installed") return { apps: [{ id: "canvas-connector", enabled: true, callable: connected }] } as any;
+      if (method === "mcpServerStatus/list") return { data: [
+        { name: "codex_apps", tools: {
+          view: { _meta: { connector_id: "canvas-connector", link_accounts: [personal, work,
+            null, {}, { link_id: "synthetic_link::canvas", link_name: "Unlinked" }, { link_id: "no-profile" }] } },
+          edit: { _meta: { connectorId: "canvas-connector", link_accounts: [work, personal] } },
+          conflict: { _meta: { connector_id: "canvas-connector", connectorId: "other", link_accounts: [unrelated] } },
+          foreign: { _meta: { connector_id: "other", link_accounts: [unrelated] } },
+        } },
+        { name: "local", tools: { local: { _meta: { connector_id: "canvas-connector", link_accounts: [unrelated] } } } },
+      ], nextCursor: null } as any;
+      return original(method, params);
+    });
+    try {
+      const detail = await capabilities.readPlugin("canvas", "/marketplace");
+      expect(detail.apps[0]?.connectedAccounts).toEqual([
+        { displayName: "me@example.com", label: "Primary" }, { displayName: "Team", label: "Work" },
+      ]);
+      expect(detail.mcpServerStatuses).toEqual([]);
+      connected = false;
+      expect((await capabilities.readPlugin("canvas", "/marketplace")).apps[0]?.connectedAccounts).toBeUndefined();
+      expect(sendRequest.mock.calls.filter(([method]) => method === "mcpServerStatus/list").map(([, params]) => params))
+        .toEqual([{ cursor: null, limit: 100, detail: "toolsAndAuthOnly", serverName: "codex_apps", connectorId: "canvas-connector" }]);
+    } finally { capabilities.shutdown(); }
+  });
+
+  it("keeps the connector status when profiles are unavailable and avoids extra legacy scans", async () => {
+    const { server, capabilities, sendRequest } = fixture();
+    const original = sendRequest.getMockImplementation()!;
+    sendRequest.mockImplementation(async (method, params) => {
+      if (method === "app/installed") return { apps: [{ id: "canvas-connector", enabled: true, callable: true }] } as any;
+      if (method === "mcpServerStatus/list") throw new Error("Method not found");
+      return original(method, params);
+    });
+    try {
+      await capabilities.readPlugin("canvas", "/marketplace");
+      expect(sendRequest.mock.calls.some(([method]) => method === "mcpServerStatus/list")).toBe(false);
+      capabilities.enableMcpFilters(server, "connector");
+      const detail = await capabilities.readPlugin("canvas", "/marketplace");
+      expect(detail.apps[0]?.callable).toBe(true);
+      expect(detail.apps[0]?.connectedAccounts).toBeUndefined();
+      expect(sendRequest.mock.calls.filter(([method]) => method === "mcpServerStatus/list")).toHaveLength(1);
+    } finally { capabilities.shutdown(); }
   });
 
   it("rechecks the inventory when an account changes during launch and closes the unused thread", async () => {
