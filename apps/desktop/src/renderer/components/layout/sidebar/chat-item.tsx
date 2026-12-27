@@ -28,6 +28,7 @@ import { RunProviderIcons } from "@/features/workspace/components/run-provider-i
 import { chatMenuItems, type ChatSectionActions } from "@/features/workspace/components/chat-menu-items";
 import { ProjectIcon } from "./project-icon";
 import { SidebarItemHoverCard } from "./sidebar-item-hover-card";
+import type { WorkspaceOpenWith } from "./use-workspace-open-with";
 import type { BridgeBackendInfo } from "@mains/contracts/bridge";
 import { DeviceBadge } from "@/features/bridge/components/device-badge";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
@@ -66,7 +67,7 @@ export function chatLabel(run: Pick<RecentRun, "title" | "goal">): string {
 
 interface ChatItemProps {
   inProject?: boolean;
-  workspaceContext?: { branch: string | null; isWorktree: boolean };
+  workspaceContext?: { branch: string | null; isWorktree: boolean; openWith?: WorkspaceOpenWith };
   device?: BridgeBackendInfo;
   run: RecentRun;
   variant: AsciiSpinnerVariant;
@@ -120,6 +121,7 @@ export function ChatItem({
 
   const label = chatLabel(run);
   const isEditing = draft !== null;
+  const openWith = workspaceContext?.openWith;
 
   const startRename = () => {
     if (run.isReplica) return;
@@ -139,6 +141,7 @@ export function ChatItem({
     event.stopPropagation();
     if (run.isReplica) return;
     if (isMenuOpen) { setIsMenuOpen(false); return; }
+    openWith?.preload();
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
       setMenuPosition({
@@ -153,6 +156,7 @@ export function ChatItem({
   return (
     <SidebarItemHoverCard
       title={label}
+      onHover={openWith?.preload}
       updatedAt={run.updatedAt}
       description={
         workspaceContext ? workspaceContext.branch ?? undefined :
@@ -319,6 +323,7 @@ export function ChatItem({
       {isMenuOpen && !run.isReplica && <ActionDropdown
         key={run.id}
         label="Chat actions"
+        loading={openWith?.loading}
         position={menuPosition}
         triggerRef={triggerRef}
         aboveBrowser
@@ -326,7 +331,7 @@ export function ChatItem({
         items={chatMenuItems({
           isPinned, onTogglePin, onRename: startRename, onArchive, onDelete,
           sectionActions, sectionId: run.chatSectionId,
-          extra: run.mode === "developer" ? undefined : [{
+          extra: run.mode === "developer" ? openWith?.items() : [{
             label: "Move", symbol: "folder", icon: <OpenWith className="size-3.5" />,
             submenu: [
               { label: "No project", selected: run.collectionId === null,

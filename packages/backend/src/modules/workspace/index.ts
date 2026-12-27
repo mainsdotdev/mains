@@ -1,5 +1,7 @@
 export { captureWorkspaceDiff, createWorkspaceDiffScheduler, shutdownWorkspaceDiffs } from "./workspace-diff-lifecycle";
 export { registerWorkspaceIpc, unregisterWorkspaceIpc } from "./workspace.ipc";
+export { waitForWorkspaceSetup } from "./workspace-setup";
+export { attachWorktreeLog } from "./worktree-progress";
 export { shutdownWorkspaceIntakes } from "./workspace-intake-lifecycle";
 export {
   workspaceService,

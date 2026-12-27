@@ -220,7 +220,8 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "projects", primaryRegister: "row",
     registers: {"row": ["id", "owner_backend_id", "account_id", "name", "root_path", "workspaces_path", "branches", "remote_origin", "default_branch", "setup_script", "run_script", "archive_script", "icon", "sort_order", "commit_instructions", "pr_instructions", "is_archived", "created_at", "updated_at"]},
-    localColumns: [], references: {"account_id": {"table": "accounts", "class": "required"}},
+    // Only the owning backend can launch the project setup script.
+    localColumns: ["wait_for_setup"], references: {"account_id": {"table": "accounts", "class": "required"}},
     uniqueIndexes: {"uniq_projects_account_origin": "owner-scoped", "uniq_projects_account_root": "owner-scoped"}, blobColumns: [],
   },
   "providers": {

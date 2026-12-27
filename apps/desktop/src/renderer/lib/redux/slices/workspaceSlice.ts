@@ -1,4 +1,5 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import type { ChatWorktreeSource } from "@mains/contracts/workspace-intake";
 import { acknowledgeProviderLogin, closeProviderLogin, openProviderLogin, type ProviderAuthTerminalState } from "@/features/workspace/lib/provider-auth-terminal";
 export type { ProviderAuthTerminalState } from "@/features/workspace/lib/provider-auth-terminal";
 import type { FileNode, FileContentResponse } from "@/features/workspace/types/file-explorer";
@@ -123,6 +124,8 @@ export interface WorkspaceState {
   composerContextReady: boolean;
   contextItemsByKey: Record<string, ContextItem[]>;
   draftTextByKey: Record<string, string>;
+  /** Session-only. A worktree is acquired when this draft is first sent. */
+  chatWorktreeByDraft: Record<string, ChatWorktreeSource>;
   /** A saved empty list overrides directories from the last turn. */
   runDirectoryDrafts: Record<string, string[]>;
   /** The conversation opened from each plugin page, scoped to backend/space/app. */
@@ -192,6 +195,7 @@ const initialState: WorkspaceState = {
   composerContextReady: false,
   contextItemsByKey: {},
   draftTextByKey: {},
+  chatWorktreeByDraft: {},
   runDirectoryDrafts: {},
   mcpAppRunIdByKey: {},
   openIssueTabs: [],
@@ -336,6 +340,10 @@ const workspaceSlice = createSlice({
       if (action.payload.text) state.draftTextByKey[action.payload.key] = action.payload.text;
       else delete state.draftTextByKey[action.payload.key];
     },
+    setChatWorktree: (state, { payload }: PayloadAction<{ key: string; source: ChatWorktreeSource | null }>) => {
+      if (payload.source) state.chatWorktreeByDraft[payload.key] = payload.source;
+      else delete state.chatWorktreeByDraft[payload.key];
+    },
     setRunDirectoryDraft: (state, { payload }: PayloadAction<{ key: string; directories: string[] }>) => {
       state.runDirectoryDrafts[payload.key] = payload.directories;
     },
@@ -372,7 +380,7 @@ const workspaceSlice = createSlice({
       for (const [key, draft] of Object.entries(state.primaryChatDraftByView)) {
         if (draft.id === draftId && isWorkspaceViewKey(key, backendId, workspaceId)) delete state.primaryChatDraftByView[key];
       }
-      for (const drafts of [state.draftTextByKey, state.contextItemsByKey, state.conversationSettingsByKey, state.runDirectoryDrafts]) {
+      for (const drafts of [state.draftTextByKey, state.contextItemsByKey, state.conversationSettingsByKey, state.runDirectoryDrafts, state.chatWorktreeByDraft]) {
         for (const key of Object.keys(drafts)) {
           if (isWorkspaceChatDraftOwnerKey(key, backendId, workspaceId, draftId)) delete drafts[key];
         }
@@ -391,6 +399,9 @@ const workspaceSlice = createSlice({
       }
       for (const key of Object.keys(state.runDirectoryDrafts)) {
         if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.runDirectoryDrafts[key];
+      }
+      for (const key of Object.keys(state.chatWorktreeByDraft)) {
+        if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.chatWorktreeByDraft[key];
       }
       for (const key of Object.keys(state.draftTextByKey)) {
         if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.draftTextByKey[key];
@@ -743,6 +754,7 @@ export const {
   setRunHandoffPending,
   setComposerContextKey,
   setDraftText,
+  setChatWorktree,
   setPrimaryChatDraft,
   setRunDirectoryDraft,
   clearRunDirectoryDraft,

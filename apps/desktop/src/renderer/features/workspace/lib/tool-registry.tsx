@@ -8,6 +8,7 @@ import {
   BrowserCursor,
   Chat,
   Check,
+  Clock,
   Edit,
   EnterPlan,
   ExitPlan,
@@ -122,8 +123,15 @@ export const REGISTER_TOOLS: BuiltinTool[] = [
   },
 ];
 
-/** Reads a chat the user mentioned. Without its own entry it would pass for a file Read. */
+/** Conversation and workspace tools share their labels across MCP and native providers. */
 export const CHAT_TOOLS: BuiltinTool[] = [
+  {
+    displayName: "Wait for workspace setup",
+    groupKey: "waitforworkspacesetup",
+    category: "Workspace",
+    icon: <Clock className="size-4" />,
+    aliases: ["waitforworkspacesetup"],
+  },
   {
     displayName: "Read chat",
     groupKey: "readchat",
@@ -569,6 +577,8 @@ export const PHRASES_BY_GROUP_KEY: Record<string, ToolPhrase> = {
     many: "tried to browse Atlas covers",
     rank: 30,
   },
+  waitforworkspacesetup: { one: "waited for workspace setup", many: "waited for workspace setup", rank: 10 },
+  "waitforworkspacesetup:failed": { one: "tried to check workspace setup", many: "tried to check workspace setup", rank: 10 },
   readchat: { one: "read a chat", many: "read chats", rank: 30 },
   "readchat:failed": { one: "tried to read a chat", many: "tried to read chats", rank: 30 },
 

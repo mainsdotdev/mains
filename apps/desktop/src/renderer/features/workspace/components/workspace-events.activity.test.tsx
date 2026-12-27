@@ -12,7 +12,9 @@ import { resetTransport, setTransport } from "@/lib/transport";
 import { useRunActivityLifecycle } from "../hooks/use-run-activity";
 import { useStreamingEvents } from "../hooks/use-streaming-events";
 import { mergeTranscriptStreams } from "../lib/merge-transcript-streams";
-import type { Run, RunEvent } from "../types";
+import type { Run, RunEvent, Workspace } from "../types";
+import { mapArtifactToEvent } from "../lib/run-event-mappers";
+import type { WorktreeProgress } from "@mains/contracts/workspace-intake";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
 import { PaneFocusContext } from "@/hooks/pane-context";
@@ -66,6 +68,85 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("keeps the first message mounted while a worktree switches from its draft to its run", () => {
+  const preview = { ...prompt, id: "pending-prompt:local", metadata: { ...prompt.metadata, clientPromptId: "local" } };
+  const chat = (tab: string) => <WorkspaceEvents {...props} activeTab={tab} currentEvents={[preview]}
+    isSubmitting={tab !== run.id} runs={tab === run.id ? [run] : []} />;
+  const view = render(chat("new-run"));
+  const message = view.getByText(prompt.content);
+  view.rerender(chat("editor"));
+  expect(view.getByText(prompt.content)).toBe(message);
+  view.rerender(chat(run.id));
+  expect(view.getByText(prompt.content)).toBe(message);
+});
+
+it("keeps live worktree details across the prompt handoff and cancels just the setup attempt", async () => {
+  const store = configureStore({ reducer: { [baseApi.reducerPath]: baseApi.reducer },
+    middleware: (defaults) => defaults({ serializableCheck: false }).concat(baseApi.middleware) });
+  const worktree = { workspaceId: "ws", baseBranch: "main", includeChanges: false };
+  const preview = { ...prompt, id: "pending-prompt:1", worktree };
+  const saved = mapArtifactToEvent({ id: 2, runId: run.id, kind: "log", content: "Worktree created",
+    metadata: { source: "chat_worktree", worktree: { ...worktree, setup: "parallel" } } });
+  let progress: WorktreeProgress = { ...worktree, attemptId: "attempt", stage: "setup",
+    branch: "mains/next", head: "123456789", setup: "parallel" };
+  const invoke = vi.fn(async (channel: string, args?: unknown[]) => {
+    if (channel === CHANNELS.workspace.cancelWorktree) {
+      progress = { ...progress, result: "canceled", stage: "finished" };
+      return ok(true);
+    }
+    if (channel === CHANNELS.workspace.retrySetup) {
+      progress = { ...progress, attemptId: "second", result: "ready", durationMs: 61000 };
+      return ok(null);
+    }
+    return ok({ ...progress, ...((args?.[0] as { details?: boolean })?.details && { output: "Installing packages…" }) });
+  });
+  setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  const chat = (pending: boolean, failed = false) => <Provider store={store}>
+    <WorkspaceEvents {...props} runs={pending ? [] : [run]} activeTab={pending ? "new-run" : run.id}
+      currentWorkspace={{ id: pending ? "source" : "ws", accountId: "me", rootPath: pending ? "/old" : "/new",
+        ...(failed ? { setup: { state: "failed", attemptId: "attempt" } } : {}) } as Workspace}
+      currentEvents={pending ? [preview] : [saved, prompt]} isSubmitting={pending} />
+  </Provider>;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    const view = render(chat(true));
+    expect(view.queryByText(/Don.t use worktree/)).toBeNull();
+    // Even if the first progress read has already reached setup, show the
+    // first spinner briefly while allowing the user to cancel immediately.
+    await advance(100);
+    expect(view.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false);
+    expect(view.getByText("Preparing workspace").getAttribute("aria-current")).toBe("step");
+    expect(view.getByText("Preparing workspace").querySelector(".tool-square")).toBeTruthy();
+    expect(view.queryByText(/Installing packages/)).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "More details" }));
+    await advance(100);
+    expect(view.getByText(/Installing packages/).textContent).not.toContain("/old");
+    view.rerender(chat(false));
+    await advance(200);
+    expect(view.getByText("Preparing workspace").getAttribute("aria-current")).toBe("step");
+    expect(view.getByRole("button", { name: "Less details" })).toBeTruthy();
+    expect(view.getByText(/Installing packages/)).toBeTruthy();
+    await advance(100);
+    expect(view.getByText("Setting up environment").getAttribute("aria-current")).toBe("step");
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+    await advance(100);
+    expect(view.getByRole("button", { name: "Worktree created · Setup canceled" })).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.workspace.cancelWorktree, [{ accountId: "me", workspaceId: "ws", attemptId: "attempt" }]);
+    view.rerender(chat(false, true));
+    fireEvent.click(view.getByRole("button", { name: "Retry setup" }));
+    await advance(100);
+    expect(view.getByRole("button", { name: "Worktree created" })).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.workspace.retrySetup, [{ workspaceId: "ws", attemptId: "attempt" }]);
+    expect(view.queryByRole("button", { name: "Cancel" })).toBeNull();
+  } finally {
+    cleanup();
+    store.dispatch(baseApi.util.resetApiState());
+    resetTransport();
+    vi.useRealTimers();
+  }
+});
 
 it("opens chat find in the focused pane and steps through each word occurrence", async () => {
   const hit = { source: "artifact" as const, id: 5, timestamp: 4000, occurrence: 0 };

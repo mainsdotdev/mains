@@ -9,7 +9,6 @@ import type { AppSettingsPatch } from "./appSettings.dto";
 // ─────────────────────────────────────────────────────────────
 const MUTABLE_FIELDS = new Set<keyof AppSettingsPatch>([
   "activeSpaceId",
-  "enableWorktrees",
   "showToolCalls",
   "preventSleepDuringRuns",
   "notifyOnRunComplete",
@@ -43,13 +42,12 @@ export function sanitizeAppSettingsPatch(
 
 export function validateOnboardingSelection(input: unknown): OnboardingSpaceSelection {
   if (!input || typeof input !== "object") throw new Error("Missing onboarding choices");
-  const { providerSpaces, enableWorktrees, notifyOnRunComplete } =
+  const { providerSpaces, notifyOnRunComplete } =
     input as Partial<OnboardingSpaceSelection>;
   if (
     !providerSpaces ||
     typeof providerSpaces !== "object" ||
     Array.isArray(providerSpaces) ||
-    typeof enableWorktrees !== "boolean" ||
     typeof notifyOnRunComplete !== "boolean"
   ) {
     throw new Error("Invalid onboarding choices");
@@ -60,5 +58,5 @@ export function validateOnboardingSelection(input: unknown): OnboardingSpaceSele
   )) {
     throw new Error("Choose at least one available provider");
   }
-  return { providerSpaces: Object.fromEntries(entries), enableWorktrees, notifyOnRunComplete };
+  return { providerSpaces: Object.fromEntries(entries), notifyOnRunComplete };
 }

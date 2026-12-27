@@ -17,8 +17,11 @@ import { useCallback, useState } from "react";
 import type { BackendDescriptor } from "@mains/contracts/backend";
 import { CHANNELS } from "@mains/contracts/channels";
 import { SIDE_CHAT_CAPABILITY } from "@mains/contracts/runs";
+import { WORKTREE_CANCELED } from "@mains/contracts/workspace-intake";
 import { REALTIME_CONVERSATION_MODE_CAPABILITY } from "@mains/contracts/realtime";
 import type { ConversationSettings } from "@mains/contracts/run-settings";
+import { prepareChatWorktree, type ChatWorktreeTarget } from "../lib/chat-worktree";
+import { onTransportChange } from "@/lib/transport/registry";
 import { appApi, getTransport } from "@/lib/transport";
 import { waitForConversationSettings } from "../lib/conversation-settings-writer";
 import { forkConversation, type ForkTarget } from "../lib/fork-conversation";
@@ -71,7 +74,7 @@ export function useRunOperations({
   // no space, and anything asking "which space is this run from?" got null.
   // Forks inherit it from their source run; continues reuse the row.
   const { activeSpaceId, activeSpace, allSpaces } = useActiveSpace();
-  const voiceMode = activeSpace?.mode;
+  const activeMode = activeSpace?.mode;
   const defaultVoiceMode = allSpaces?.find((space) => space.id === activeSpaceId)?.mode;
 
   /** Wraps async run operations with loading state, account fetch, and error handling */
@@ -82,7 +85,10 @@ export function useRunOperations({
   ): Promise<T> => {
     if (operationIsCurrent && !operationIsCurrent()) return fallback;
     let currentAccountId: string | undefined;
+    let retired = false;
+    const off = onTransportChange(() => { retired = true; });
     const assertCurrent = () => {
+      if (retired) throw new Error("The connected computer changed. Return to the original computer to continue.");
       if (operationIsCurrent && !operationIsCurrent(currentAccountId)) throw new Error("This conversation changed before the operation completed.");
     };
     setIsLoading(true);
@@ -101,22 +107,42 @@ export function useRunOperations({
     } catch (err) {
       if (operationIsCurrent && !operationIsCurrent()) return fallback;
       const message = err instanceof Error ? err.message : errorLabel;
+      if (message === WORKTREE_CANCELED) return fallback;
       setError(message);
       toast.error(message);
       return fallback;
     } finally {
+      off();
       if (!operationIsCurrent || operationIsCurrent()) setIsLoading(false);
     }
   }, [operationIsCurrent]);
 
+  const resolveWorkspace = useCallback(async (
+    selected: string | ChatWorktreeTarget | undefined, accountId: string, assertCurrent: () => void,
+    directories?: string[],
+  ) => {
+    if (typeof selected !== "object") return { workspaceId: selected || undefined, directories, worktree: null };
+    if (activeMode !== "developer" || sideChatParentId) throw new Error("Start a new Code chat to use a worktree.");
+    const worktree = await prepareChatWorktree(dispatch, selected, accountId, assertCurrent);
+    return { workspaceId: worktree.workspaceId, directories: directories?.map(worktree.mapPath), worktree };
+  }, [activeMode, dispatch, sideChatParentId]);
+
+  // A new worktree owns its own run list. Let the destination page load and
+  // select this run rather than briefly inserting it into the source list.
+  const registerCreatedRun = useCallback((runId: string, inWorktree: boolean) => {
+    if (!inWorktree) return registerNewRun(runId);
+    dispatch(workspaceApi.util.invalidateTags(["Runs", "Workspaces"]));
+    return runId;
+  }, [dispatch, registerNewRun]);
+
   const createVoiceConversation = useCallback(async (
-    selectedWorkspace?: string,
+    selectedWorkspace?: string | ChatWorktreeTarget,
     collectionId?: string | null,
     additionalDirectories?: string[],
     conversationSettings?: ConversationSettings,
   ): Promise<string | null> => runOperation(async (accountId, assertCurrent) => {
     const transport = getTransport();
-    if (transport.kind === "ws" && voiceMode && voiceMode !== defaultVoiceMode) {
+    if (transport.kind === "ws" && activeMode && activeMode !== defaultVoiceMode) {
       const reply = await transport.invoke(CHANNELS.backend.describe);
       const descriptor = reply.success ? reply.data as BackendDescriptor | undefined : undefined;
       if (!descriptor?.capabilities?.includes(REALTIME_CONVERSATION_MODE_CAPABILITY)) {
@@ -124,22 +150,26 @@ export function useRunOperations({
       }
       assertCurrent();
     }
+    const { workspaceId, directories, worktree } = await resolveWorkspace(selectedWorkspace, accountId, assertCurrent, additionalDirectories);
+    assertCurrent();
     const result = await appApi.runs.createRealtimeConversation({
       accountId, spaceId: activeSpaceId || undefined,
-      mode: voiceMode,
-      workspaceId: voiceMode === "developer" ? selectedWorkspace || undefined : undefined,
-      collectionId: voiceMode === "developer" ? undefined : collectionId || undefined,
+      mode: activeMode,
+      workspaceId: activeMode === "developer" ? workspaceId : undefined,
+      ...(worktree?.worktreeAttemptId && { worktreeAttemptId: worktree.worktreeAttemptId }),
+      collectionId: activeMode === "developer" ? undefined : collectionId || undefined,
       conversationSettings,
-      ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
+      ...(directories !== undefined ? { additionalDirectories: directories } : {}),
     });
     if (!result.success) throw new Error(result.error || "Failed to create voice conversation");
-    return registerNewRun(result.data.runId);
-  }, null, "Failed to create voice conversation"), [runOperation, registerNewRun, activeSpaceId, voiceMode, defaultVoiceMode]);
+    assertCurrent();
+    return registerCreatedRun(result.data.runId, !!worktree);
+  }, null, "Failed to create voice conversation"), [runOperation, registerCreatedRun, activeSpaceId, activeMode, defaultVoiceMode, resolveWorkspace]);
 
   const executeRun = useCallback(
     async (
       goal: string,
-      selectedWorkspace: string | undefined,
+      selectedWorkspace: string | ChatWorktreeTarget | undefined,
       selectedProvider: string,
       model?: string,
       uploads?: Attachments,
@@ -159,12 +189,12 @@ export function useRunOperations({
         return null;
       }
 
-      const { initialContext, ...contextPayload } = buildRunContextPayload(
-        context,
-        uploads,
-      );
-
       return runOperation(async (accountId, assertCurrent) => {
+        const { workspaceId, directories, worktree } = await resolveWorkspace(selectedWorkspace, accountId, assertCurrent, additionalDirectories);
+        assertCurrent();
+        const { initialContext, ...contextPayload } = buildRunContextPayload(
+          worktree ? context?.map(worktree.mapContext) : context, uploads,
+        );
         // An older server would ignore the parent field and launch a writable Code run.
         if (sideChatParentId && getTransport().kind === "ws") {
           const reply = await getTransport().invoke(CHANNELS.backend.describe);
@@ -177,7 +207,8 @@ export function useRunOperations({
         const result = await appApi.runs.execute({
           accountId,
           ...(sideChatParentId ? { sideChatParentId } : {}),
-          workspaceId: selectedWorkspace || undefined,
+          workspaceId,
+          ...(worktree?.worktreeAttemptId && { worktreeAttemptId: worktree.worktreeAttemptId }),
           collectionId:
             activeSpace?.mode === "developer"
               ? undefined
@@ -191,7 +222,7 @@ export function useRunOperations({
           clientPromptId,
           model: model || undefined,
           conversationSettings,
-          ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
+          ...(directories !== undefined ? { additionalDirectories: directories } : {}),
           initialContext,
           ...contextPayload,
         });
@@ -201,10 +232,10 @@ export function useRunOperations({
         }
 
         assertCurrent();
-        return registerNewRun(result.data.runId);
+        return registerCreatedRun(result.data.runId, !!worktree);
       }, null, "Failed to execute run");
     },
-    [runOperation, registerNewRun, activeSpaceId, activeSpace?.mode, atlasImage, sideChatParentId],
+    [runOperation, registerCreatedRun, resolveWorkspace, activeSpaceId, activeSpace?.mode, atlasImage, sideChatParentId],
   );
 
   const continueRun = useCallback(async (

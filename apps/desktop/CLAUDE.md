@@ -178,7 +178,7 @@ Conventions:
 
 Core tables:
 - `accounts` — User profiles (display name, email, bio, avatar)
-- `appSettings` — App-level config (activeSpaceId, enableWorktrees, seedVersion)
+- `appSettings` — App-level config (activeSpaceId, notifyOnRunComplete, seedVersion)
 - `providers` — Agent runtimes keyed by the canonical IDs from `@mains/contracts/provider-ids`
 - `projects` — Groups workspaces by shared remote origin (rootPath, workspacesPath, defaultBranch, scripts)
 - `workspaces` — Local repos with status tracking (backlog → todo → in_progress → in_review → done → canceled → duplicate)
@@ -205,7 +205,7 @@ Core tables:
 
 **Workspace System** (`../../packages/backend/src/modules/workspace/`)
 - Aggregate module: workspaces and diffs under one 6-file layout and one `workspace:*` channel namespace
-- **Workspace intake**: `workspace:createFromSource` turns a repo into a project + workspace pair. Four acquisitions (`folder`, `clone`, `init`, `worktree`) feed one shared intake tail (git import → `findOrCreateProject` → derive `workspacesPath` → assemble metadata → `createWorkspace`). Never re-inline this at call sites.
+- **Workspace intake**: `workspace:createFromSource` turns a repo into a project + workspace pair. Project creation (`folder`, `clone`, `init`) uses the checkout in place. Only explicit `worktree` and `chat-worktree` requests create an isolated checkout for an existing project. All five paths share workspace registration and initial diff capture. Never re-inline this at call sites.
 - **Workspace git operations**: `workspace:createBranch`, `workspace:renameBranch`, `workspace:switchBranch`, `workspace:discardPaths`, `workspace:listGitStates` (+ the `workspace:gitStateChanged` watcher event). The current branch is read live from git; its only persisted form is `metadata.lastBranch`, a last-known hint that Bridge replicas show for other devices' checkouts and that this device never reads back.
 - **Branch model**: `projects.defaultBranch` = repository integration branch; `workspaces.baseBranch` = that workspace's PR target (repointed at the parent branch by `workspace:createBranch`); the checked-out branch lives only in git.
 - Cross-module writers use the named barrel functions `recordWorkspaceDiff` and `clearWorkspaceDiff`.
@@ -238,7 +238,7 @@ Core tables:
 
 **Projects System** (`../../packages/backend/src/modules/projects/`)
 - Groups workspaces by shared git remote origin
-- Tracks rootPath, workspacesPath (worktree dir), branches, scripts (setup, run, archive)
+- Tracks rootPath, workspacesPath (worktree dir), branches, scripts (setup, run, archive) and the owner-local `waitForSetup` preference. A new Code worktree runs setup alongside the agent by default. Opting into **Wait for setup** requires a successful script before the first send or voice start.
 - `findByRemoteOrigin`, `findOrCreate`, archive, and `listBranchNames`
 
 **Provider Adapters** (`../../packages/backend/src/modules/providers/adapters/`)
@@ -257,7 +257,7 @@ Core tables:
 - `fake.driver.ts` — in-memory driver used by tests
 - `work-run-core.ts` — shared run loop / event plumbing used by every driver
 - `adapter.shared.ts` — common helpers used by every driver
-- `mains-mcp-server.ts`, `mains-tools.core.ts`, `mains-tools.schemas.ts`, `mains-tools.registry.ts` — in-process MCP server and the **mains tools** (including `RegisterDeliverable`, `ReadChat` and `RegisterApp`). Handler logic lives once in core, the Zod schema once in schemas, assembly once in the registry with `providers` and `modes` allowlists (`RegisterDeliverable` is available in Code and Work, and a separate voice scope exposes Codex coordination tools in all modes). Git is not among them: commits and PRs are the user's job through the git-actions panel, or the agent's through the shell. Never hand-write a tool definition inside a driver.
+- `mains-mcp-server.ts`, `mains-tools.core.ts`, `mains-tools.schemas.ts`, `mains-tools.registry.ts` — in-process MCP server and the **mains tools** (including `RegisterDeliverable`, `ReadChat`, `RegisterApp` and the Code-only `WaitForWorkspaceSetup`). Handler logic lives once in core, the Zod schema once in schemas, assembly once in the registry with `providers` and `modes` allowlists (`RegisterDeliverable` is available in Code and Work, and a separate voice scope exposes Codex coordination tools in all modes). Git is not among them: commits and PRs are the user's job through the git-actions panel, or the agent's through the shell. Never hand-write a tool definition inside a driver.
 - **Mode harness** (`src/shared/mode-harness.ts`) — per-mode prompt delta, tool policy, and per-provider config defaults/overrides, resolved once per run in `runs.service` (never inside a driver, never via the cached `AdapterConfig`). Drivers receive the resolved values on the per-run request (`extraInstructions`, `toolPolicy`, `configSnapshot`) and apply them natively: claude appends to the `claude_code` system-prompt preset + allow/disallow lists, codex sends `developerInstructions` + sandbox override (chat = `read-only`) + `personality` (work/chat = `friendly`) + `planMode`/`goalMode` pinned off (plan in work/chat, goal in chat — on create, resume, and fork), cursor prefixes the prompt + agent mode (chat = `ask`). Continue/fork re-derive the harness from the run row's `mode` snapshot.
 - Hook system for pre/post tool execution and subagent coordination; pre-approved tool list (Bash, Read, Glob, Grep, …) with interactive approval for others
 
@@ -395,7 +395,7 @@ Core tables:
 - **Shared input UI**: `src/renderer/components/ui/input/` (`input-form`, `rich-input-form`, `permission-mode-dropdown`, `model-select-dropdown`, `fast-mode-button`, `goal-button`, `dictation-button`, `file-upload-dropdown`, `compact-composer-controls`, `send-button`)
 - **Select**: `components/ui/select.tsx` supports single selection and `multiple` selection with search, removable selections, an optional `onCreateOption` callback and `maxSelected`. Multiple values are typed arrays; existing single-select callers keep the same API.
 - **Routing**: HashRouter — page components in `src/renderer/routes/`
-- **Settings Routing**: `/settings?section={id}` — section ids live in `src/renderer/features/settings/settings-sections.tsx`: `general`, `appearance`, `atlas`, `git`, `connections`, `backends`, `bridge`, `dashboard`, `archive`, `claude`, `codex`, `codex-plugins`, `cursor`, `notifications`, `schedules`, `security`, `projects`
+- **Settings Routing**: `/settings?section={id}` — section ids live in `src/renderer/features/settings/settings-sections.tsx`: `general`, `appearance`, `atlas`, `connections`, `backends`, `bridge`, `dashboard`, `archive`, `claude`, `codex`, `codex-plugins`, `cursor`, `notifications`, `schedules`, `security`, `projects`
 - **Styling**: Tailwind CSS v4 (PostCSS-based)
 - **Colors come from theme tokens, never literals.** App themes (`src/renderer/lib/app-themes.ts`, Settings › Appearance, per provider) re-derive the tokens at runtime, so anything painted outside them ignores the theme:
   - Surfaces, borders, hovers, and text use the neutral scale `primary` / `primary-50` … `primary-950`; links, focus, and selection use `accent`, with `accent-foreground` for text on an accent fill; submit buttons use the fixed `action` color. No hex (`bg-[#…]`, inline `style` colors), no Tailwind palette classes (`blue-500`, `gray-*`), no `bg-white` / `text-white`.

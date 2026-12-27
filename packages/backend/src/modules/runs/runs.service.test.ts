@@ -143,6 +143,7 @@ import { prepareRunAttachments } from "./run-attachment-storage";
 import { createWorkAdapter, emitUserPromptArtifact } from "../providers/adapters";
 import { collectionsService } from "../collections";
 import { workspaceService } from "../workspace";
+import { forgetWorktreeProgress, withWorktreeProgress } from "../workspace/worktree-progress";
 import { spaceService } from "../space";
 import { atlasService } from "../atlas";
 import { gitService } from "../git/git.service";
@@ -371,6 +372,42 @@ describe("runsService", () => {
         await runsService.stopRealtime({ ...h.payload, connectionId: "next-call" });
         h.voice({ type: "closed", reason: "ended" });
       }
+    });
+
+    it.each(["text", "voice"])("records one worktree log only in the originating %s conversation", async (input) => {
+      createProvider(db, { id: "codex" });
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
+      const workspace = createWorkspace(db);
+      const source = { kind: "chat-worktree" as const, workspaceId: "parent", projectId: workspace.projectId,
+        operationId: workspace.id, expectedBranch: "topic", includeChanges: false };
+      const job = await withWorktreeProgress(workspace.accountId, source, async (job) => {
+        job.checkout();
+        job.prepared("new-branch", "abcdef12", workspace.rootPath);
+        return job;
+      });
+      const payload = { accountId: workspace.accountId, spaceId: space.id, workspaceId: workspace.id, worktreeAttemptId: job.attemptId };
+      const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRun } as never);
+      try {
+        const { runId } = input === "voice" ? await runsService.createRealtimeConversation(payload)
+          : await runsService.executeRun({ ...payload, providerId: "codex", goal: "hi" });
+        if (input === "text") await vi.waitFor(() => expect(runSessionRegistry.get(runId)).toBeUndefined());
+        const logs = async () => (await runsRepo.findArtifactsByRun(runId)).filter(item => item.metadata?.source === "chat_worktree");
+        const [log] = await logs();
+        expect(log).toMatchObject({ kind: "log", content: "Worktree created", metadata: { worktree: {
+          branch: "new-branch", head: "abcdef12", baseBranch: "topic", result: "ready", setup: "none",
+        } } });
+        expect(JSON.stringify(log)).not.toContain(workspace.rootPath);
+        const history = await runsService.getHistoryPage({ runId, deferToolOutput: true });
+        expect(history.artifacts).toContainEqual(expect.objectContaining({ id: log.id, kind: "log",
+          metadata: expect.objectContaining({ source: "chat_worktree", worktree: log.metadata?.worktree }) }));
+        job.retry("parallel");
+        job.finish("failed");
+        expect(await logs()).toEqual([expect.objectContaining({ id: log.id, createdAt: log.createdAt,
+          metadata: expect.objectContaining({ worktree: expect.objectContaining({ result: "failed" }) }) })]);
+        const another = await runsService.createRealtimeConversation(payload);
+        expect(await runsRepo.findArtifactsByRun(another.runId)).toHaveLength(0);
+      } finally { forgetWorktreeProgress(workspace.id); }
     });
 
     it("creates a blank conversation with selected settings without writing a prompt or starting work", async () => {
@@ -1604,6 +1641,27 @@ describe("runsService", () => {
       expect(() => statSync(`${request.execution.cwd}/project-resources`)).toThrow();
       rmSync(request.execution.cwd, { recursive: true, force: true });
       rmSync("/tmp/mains-test/userData/collections/collection-project-context", { recursive: true, force: true });
+    });
+
+    it.each(["running", "failed"] as const)("informs the Code agent when workspace setup is %s", async (state) => {
+      createWorkspace(db, { id: "ws-setup", accountId: "default" });
+      createSpace(db, { id: "space-setup", accountId: "default", providerId: "claude_code", mode: "developer" });
+      const workspace = await workspaceService.get("ws-setup");
+      const get = vi.spyOn(workspaceService, "get").mockResolvedValue({ ...workspace!, setup: { state, attemptId: "attempt" } });
+      try {
+        const startRun = mockStartAdapter();
+        await runsService.executeRun({
+          accountId: "default", workspaceId: "ws-setup", spaceId: "space-setup",
+          providerId: "claude_code", goal: "fix the bug",
+        });
+        await flushBackground();
+        const instructions = startRun.mock.calls[0][0].extraInstructions;
+        expect(instructions).toContain("WaitForWorkspaceSetup");
+        expect(instructions).toContain(state === "running" ? "running in parallel" : "setup failed");
+        expect(instructions).not.toContain("attempt");
+      } finally {
+        get.mockRestore();
+      }
     });
 
     it("runs Developer mode with no delta from a valid Developer space", async () => {

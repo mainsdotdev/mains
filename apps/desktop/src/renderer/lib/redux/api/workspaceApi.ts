@@ -5,7 +5,8 @@ import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
 import type { AppDispatch, RootState } from "../index";
 import { forgetDeletedUiContext } from "../ui-state-cleanup";
-import type { WorkspaceIntakePayload, CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
+import type { WorkspaceIntakePayload, CancelWorkspaceClonePayload, RetryWorkspaceSetupPayload, WorkspaceSetupStatus } from "@mains/contracts/workspace-intake";
+import type { WorktreeProgress, WorktreeProgressRequest, CancelWorktreePayload } from "@mains/contracts/workspace-intake";
 
 // ─────────────────────────────────────────────────────────────
 // ── Workspace ──
@@ -32,6 +33,8 @@ export type WorkspaceStatus =
   | "duplicate";
 
 export interface Workspace extends Partial<import("@mains/contracts/bridge").BackendOwnership> {
+  worktreeAttemptId?: string;
+  setup?: WorkspaceSetupStatus;
   id: string;
   accountId: string;
   projectId: string | null;
@@ -240,6 +243,22 @@ export const workspaceApi = baseApi.injectEndpoints({
         } finally { off(); }
       },
       invalidatesTags: ["Workspaces", "WorkspaceGitStates", "Projects"],
+    }),
+
+    worktreeProgress: builder.query<WorktreeProgress | null, WorktreeProgressRequest>({
+      query: (payload) => ({ handler: CHANNELS.workspace.worktreeProgress, args: [payload], timeoutMs: 5000 }),
+      keepUnusedDataFor: 0,
+      providesTags: (_result, _error, { workspaceId }) => [{ type: "Workspaces", id: `worktree:${workspaceId}` }],
+    }),
+
+    cancelWorktree: builder.mutation<boolean, CancelWorktreePayload>({
+      query: (payload) => ({ handler: CHANNELS.workspace.cancelWorktree, args: [payload] }),
+      invalidatesTags: (_result, _error, { workspaceId }) => [{ type: "Workspaces", id: `worktree:${workspaceId}` }],
+    }),
+
+    retryWorkspaceSetup: builder.mutation<void, RetryWorkspaceSetupPayload>({
+      query: (payload) => ({ handler: CHANNELS.workspace.retrySetup, args: [payload] }),
+      invalidatesTags: ["Workspaces"],
     }),
 
     cancelWorkspaceClone: builder.mutation<boolean, CancelWorkspaceClonePayload>({
@@ -452,6 +471,9 @@ export const {
   useCreateWorkspaceMutation,
   useCreateWorkspaceFromSourceMutation,
   useCancelWorkspaceCloneMutation,
+  useRetryWorkspaceSetupMutation,
+  useWorktreeProgressQuery,
+  useCancelWorktreeMutation,
   useUpdateWorkspaceMutation,
   useDeleteWorkspaceMutation,
   useArchiveWorkspaceMutation,

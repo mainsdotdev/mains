@@ -7,7 +7,7 @@ import { eventsValueEqual } from "./run-event-mappers";
 
 export interface EventGroup {
   id: string;
-  type: "tool_calls" | "mcp_app" | "info" | "response" | "prompt_suggestion" | "context_compaction" | "browser_activity";
+  type: "tool_calls" | "mcp_app" | "info" | "response" | "prompt_suggestion" | "context_compaction" | "browser_activity" | "worktree";
   events: RunEvent[];
   startTime: Date;
   endTime: Date;
@@ -140,6 +140,7 @@ function hasComputerUse(events: RunEvent[]): boolean {
 
 export function groupEvents(events: RunEvent[], providerId?: string): EventGroup[] {
   const groups: EventGroup[] = [];
+  let worktreeLog: RunEvent | undefined;
   const compactionGroups = new Map<string, EventGroup>();
   const runtimeStatusGroups = new Map<string, EventGroup>();
   let currentToolGroup: RunEvent[] = [];
@@ -161,6 +162,14 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
   };
 
   for (const event of restoreLegacyImageViews(events)) {
+    if (event.worktree) {
+      if (event.type === "log") {
+        worktreeLog = event;
+        continue;
+      }
+      // The saved log may arrive before the provider echoes the prompt.
+      worktreeLog ??= { id: event.id, type: "log", timestamp: event.timestamp, content: "", worktree: event.worktree };
+    }
     if (event.type === "tool_call") {
       // Task cards represent successful coordinator operations. Keep failures
       // reachable, while normal connected tools retain their usual transcript.
@@ -423,6 +432,13 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
     });
   }
 
+  if (worktreeLog?.worktree) {
+    const firstPrompt = groups.findIndex((group) => group.events[0]?.metadata?.kind === "user-prompt");
+    groups.splice(firstPrompt + 1, 0, {
+      id: `worktree-${worktreeLog.worktree.workspaceId}`, type: "worktree",
+      events: [worktreeLog], startTime: worktreeLog.timestamp, endTime: worktreeLog.timestamp,
+    });
+  }
   return groups;
 }
 

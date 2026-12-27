@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `wait_for_setup` integer DEFAULT false NOT NULL;

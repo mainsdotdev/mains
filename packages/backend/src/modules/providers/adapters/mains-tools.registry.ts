@@ -24,6 +24,7 @@ import type { DynamicToolSpec } from "./codex/codex-app-server-protocol/generate
 import { DEFAULT_MODE_ID, providerSupportsMode, type ModeId } from "@mains/contracts/modes";
 import {
   TOOL_DESCRIPTIONS,
+  handleWaitForWorkspaceSetup,
   handleRegisterDeliverable,
   handleRegisterApp,
   handleStartVoiceTask, handleListVoiceTasks, handleReadVoiceTask, handleWaitVoiceTask,
@@ -35,6 +36,7 @@ import {
   AtlasReadPageSchema, AtlasCreatePageSchema, AtlasUpdatePageSchema, AtlasListCoversSchema,
   ListAssistantRoutinesSchema, ReadAssistantRoutineSchema, CreateAssistantRoutineSchema, UpdateAssistantRoutineSchema, DeleteAssistantRoutineSchema,
   ReadChatSchema,
+  WaitForWorkspaceSetupSchema,
   RegisterDeliverableSchema,
   RegisterAppSchema,
   StartVoiceTaskSchema, ListVoiceTasksSchema, ReadVoiceTaskSchema, WaitVoiceTaskSchema,
@@ -143,6 +145,11 @@ const assistantToolDefs: MainsToolDef[] = [
 
 export const MAINS_TOOLS: MainsToolDef[] = [
   ...assistantToolDefs,
+  defineTool({
+    name: "WaitForWorkspaceSetup", description: TOOL_DESCRIPTIONS.WaitForWorkspaceSetup,
+    schema: WaitForWorkspaceSetupSchema, handler: handleWaitForWorkspaceSetup,
+    providers: EVERY_AGENT, modes: ["developer"],
+  }),
   defineTool({
     name: "RegisterDeliverable", description: TOOL_DESCRIPTIONS.RegisterDeliverable,
     schema: RegisterDeliverableSchema, handler: handleRegisterDeliverable,

@@ -1,12 +1,17 @@
 import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
 import { projectsService } from "./projects.service";
-import type { CreateProjectPayload, UpdateProjectPayload } from "./projects.dto";
+import { validateCreateProject, validateUpdateProject } from "./projects.validation";
 import { CHANNELS } from "@mains/contracts/channels";
 
 // ─────────────────────────────────────────────────────────────
 // Projects IPC Handlers
 // ─────────────────────────────────────────────────────────────
+function projectInput<T>(result: { valid: true; data: T } | { valid: false; error: string }): T {
+  if (!result.valid) throw new Error(result.error);
+  return result.data;
+}
+
 export function registerProjectsIpc(): void {
   // ── lifecycle ──
   ipcMain.handle(
@@ -36,17 +41,17 @@ export function registerProjectsIpc(): void {
 
   ipcMain.handle(
     CHANNELS.projects.findOrCreate,
-    handle((payload: CreateProjectPayload) => projectsService.findOrCreate(payload)),
+    handle((payload: unknown) => projectsService.findOrCreate(projectInput(validateCreateProject(payload)))),
   );
 
   ipcMain.handle(
     CHANNELS.projects.create,
-    handle((payload: CreateProjectPayload) => projectsService.create(payload)),
+    handle((payload: unknown) => projectsService.create(projectInput(validateCreateProject(payload)))),
   );
 
   ipcMain.handle(
     CHANNELS.projects.update,
-    handle((id: string, payload: UpdateProjectPayload) => projectsService.update(id, payload)),
+    handle((id: string, payload: unknown) => projectsService.update(id, projectInput(validateUpdateProject(payload)))),
   );
 
   ipcMain.handle(

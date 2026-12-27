@@ -57,6 +57,7 @@ export function SessionPanel({
   const hasContent = showEnvironment || showServers || showRunResources;
 
   const expanded = isOpen || prEditorOpen;
+  const resize = reducedMotion || prTransitioning ? null : RESIZE;
   const { isVisible, isAnimatedIn } = useOverlayAnimation(expanded && hasContent, {
     exitMs: reducedMotion ? 0 : EXPAND_MS,
     immediate: !!reducedMotion,
@@ -122,7 +123,7 @@ export function SessionPanel({
         style={{
           flexGrow: isAnimatedIn ? 1 : 0,
           opacity: prEditorOpen ? 0 : 1,
-          transition: reducedMotion || prTransitioning ? "none" : `flex-grow ${RESIZE}, opacity 120ms ease-out`,
+          transition: resize ? `flex-grow ${resize}, opacity 120ms ease-out` : "none",
         }}
         role={expanded ? "complementary" : undefined}
         aria-label={expanded ? "Session panel" : undefined}
@@ -131,6 +132,8 @@ export function SessionPanel({
       >
         <SessionPanelTrigger
           open={expanded}
+          inset={isAnimatedIn}
+          resize={resize}
           onOpenChange={setOpen}
           project={showEnvironment ? project : null}
           hasRunningServers={showServers}

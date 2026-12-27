@@ -51,7 +51,7 @@ export const appSettingsRepo = {
     return this.findById(id);
   },
 
-  completeOnboarding(id: string, { providerSpaces, ...preferences }: OnboardingSpaceSelection) {
+  completeOnboarding(id: string, { providerSpaces, notifyOnRunComplete }: OnboardingSpaceSelection) {
     return getDb().transaction((tx) => {
       const accountSpaces = tx.select({
         id: spaces.id,
@@ -95,7 +95,7 @@ export const appSettingsRepo = {
       }
 
       const settings = tx.update(appSettings)
-        .set({ ...preferences, activeSpaceId, updatedAt: sql`(unixepoch())` })
+        .set({ notifyOnRunComplete, activeSpaceId, updatedAt: sql`(unixepoch())` })
         .where(eq(appSettings.id, id)).returning().get();
       if (!settings) throw new Error("Failed to save onboarding choices");
       return { settings, spaceVisibility };

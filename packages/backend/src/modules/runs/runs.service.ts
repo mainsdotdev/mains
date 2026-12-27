@@ -55,7 +55,7 @@ import type { ProviderResponse } from "../providers/providers.dto";
 import { generateChatTitle } from "../providers/text-tasks";
 import { collectionsService } from "../collections";
 import { projectsService } from "../projects";
-import { workspaceService, assertWorkspaceCanExecute } from "../workspace";
+import { workspaceService, assertWorkspaceCanExecute, attachWorktreeLog } from "../workspace";
 import { gitService } from "../git";
 import { spaceService } from "../space";
 import { appSettingsService } from "../appSettings";
@@ -226,6 +226,26 @@ function normalizeAdditionalDirectories(
     resolved.add(realPath);
   }
   return { ...snapshot, additionalDirectories: [...resolved] };
+}
+
+function recordWorktreeLaunch(runId: string, workspace: Awaited<ReturnType<typeof workspaceService.get>>, attemptId?: string) {
+  if (!workspace || !attemptId) return;
+  let artifactId: number | undefined;
+  attachWorktreeLog(workspace, attemptId, (summary) => {
+    try {
+      artifactId = runsRepo.writeWorktreeLog(runId, artifactId, summary);
+      emit(CHANNELS.runs.eventPersisted, { runId, ts: Date.now() });
+    } catch (error) {
+      // A display failure must never reject a created run or a successful setup.
+      console.error("[Worktree] Could not record setup status", error);
+    }
+  });
+}
+
+function workspaceSetupInstructions(workspace: Awaited<ReturnType<typeof workspaceService.get>>): string | null {
+  if (!workspace?.setup) return null;
+  const state = workspace.setup.state === "running" ? "is running in parallel" : "failed";
+  return `Mains workspace setup ${state}. You can inspect and edit source files now. Before running tests, builds, dev servers, package installs or changing dependency manifests and lockfiles, call WaitForWorkspaceSetup. If running, wait again. If failed, tell the user they can use Retry setup in the chat and continue only work independent of setup. Do not start a second setup process.`;
 }
 
 function joinInstructions(...instructions: (string | null)[]): string | null {
@@ -971,6 +991,7 @@ export const runsService = {
       configSnapshot: configSnapshot ?? undefined,
       toolPolicySnapshot: composeToolPolicy(mode, null) ?? undefined,
     });
+    recordWorktreeLaunch(runId, workspace, payload.worktreeAttemptId);
     emit(CHANNELS.runs.updated, { runId, ts: Date.now() });
     return assistant ? { runId, assistantId: assistant.id } : { runId };
   },
@@ -1413,6 +1434,7 @@ export const runsService = {
             composeExtraInstructions(run.mode, space?.systemPrompt),
             assistant ? await assistantsService.runInstructions(assistant.id, run.accountId, run.goal ?? "", configSnapshot?.assistantSkillTool === true, configSnapshot?.assistantSkillCreatorTool === true) : null,
             projectInstructions,
+            workspaceSetupInstructions(workspace),
             resolveAtlasPageContext(
               run.accountId,
               run.mode,
@@ -2713,6 +2735,7 @@ export const runsService = {
         toolPolicySnapshot: toolPolicy ?? undefined,
       });
       await runsRepo.updateRun(runId, { startedAt: new Date() });
+      if (!sideChat && !assistant) recordWorktreeLaunch(runId, workspace, payload.worktreeAttemptId);
       if (assistant) {
         const welcome = assistantsService.welcome(assistant.id, payload.accountId);
         if (welcome?.runId === runId && welcome.question && welcome.answer !== null) {
@@ -2733,6 +2756,7 @@ export const runsService = {
         baseInstructions,
         await buildAssistantInstructions(runId, assistant?.id, payload.accountId, payload.goal, configSnapshot),
         projectInstructions,
+        sideChat ? null : workspaceSetupInstructions(workspace),
         atlasPage?.instructions ?? null,
       );
 
@@ -3161,6 +3185,7 @@ export const runsService = {
             composeExtraInstructions(providerMode, space?.systemPrompt),
             await buildAssistantInstructions(runId, run.assistantId, accountId, message, configSnapshot),
             projectInstructions,
+            sideChat ? null : workspaceSetupInstructions(workspace),
             atlasPage?.instructions ?? null,
             appEdit ? HTML_APP_EDIT_INSTRUCTIONS : null,
           ),
@@ -3671,6 +3696,7 @@ export const runsService = {
             composeExtraInstructions(sourceRun.mode, sourceSpace?.systemPrompt),
             await buildAssistantInstructions(newRunId, sourceRun.assistantId, accountId, message, configSnapshot),
             projectInstructions,
+            workspaceSetupInstructions(workspace),
             atlasPage?.instructions ?? null,
           ),
           toolPolicy,

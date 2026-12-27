@@ -40,11 +40,18 @@ vi.mock("./lazy-workspace-review", () => ({
   LazyWorkspaceReview: ({ workspaceId }: { workspaceId: string }) => <div aria-label="Review contents">{workspaceId}</div>,
 }));
 vi.mock("@/features/atlas/hooks/use-atlas-tabs", () => ({ useAtlasOwnerKey: () => "me" }));
-vi.mock("./editor-content", () => ({
-  EditorContent: () => {
-    const { selectedFile, selectedFileContent } = useAppSelector(state => state.workspace);
-    return <div aria-label="Editor contents">{selectedFileContent?.content ?? selectedFile?.fullPath}</div>;
-  },
+vi.mock("./editor-content", async (importOriginal) => {
+  const { EditorContent } = await importOriginal<typeof import("./editor-content")>();
+  return {
+    EditorContent: () => {
+      const file = useAppSelector(state => state.workspace.selectedFile);
+      return file?.extension === "diff" ? <EditorContent /> : <div aria-label="Editor contents">{file?.fullPath}</div>;
+    },
+  };
+});
+vi.mock("./diff-viewer", () => ({
+  DiffViewer: ({ diffText, diffStyle }: { diffText: string; diffStyle: string }) =>
+    <div aria-label="Editor contents" data-layout={diffStyle}>{diffText}</div>,
 }));
 vi.mock("@/components/layout/split/genie", () => ({ animateGenie: vi.fn() }));
 vi.mock("@/hooks/use-mode-config", () => ({ useModeConfig: () => ({ mode: "developer" }) }));
@@ -148,7 +155,7 @@ it("replaces the workspace editor's file or diff in the same pane across chat sw
 
   fireEvent.click(screen.getByRole("button", { name: "Open diff" }));
   assertTitle("b.ts.diff");
-  expect(within(editor).getByLabelText("Editor contents").textContent).toBe("+new line");
+  expect((await within(editor).findByLabelText("Editor contents")).textContent).toBe("+new line");
   expect(screen.getAllByLabelText("Editor contents")).toHaveLength(1);
   expect(screen.getByText("Conversation")).toBe(chat);
   await act(async () => fireEvent.click(within(editor).getByRole("button", { name: "Close b.ts.diff" })));
@@ -172,6 +179,24 @@ it("replaces the workspace editor's file or diff in the same pane across chat sw
   const restored = await screen.findByLabelText("Editor contents");
   expect(restored.textContent).toBe("/repo/a.ts");
   expect(restored.closest("[data-split-pane]")?.getAttribute("data-split-pane")).toBe("editor:ws");
+});
+
+it("puts the diff layout toggle before Minimize and Close only while viewing a diff", async () => {
+  harness(undefined, true);
+  fireEvent.click(screen.getByRole("button", { name: "Open diff" }));
+  const diff = await screen.findByLabelText("Editor contents");
+  const pane = within(diff.closest<HTMLElement>("[data-split-pane]")!);
+  const minimize = pane.getByRole("button", { name: "Minimize pane" });
+  const actions = within(minimize.closest<HTMLElement>("[data-shell-header-actions]")!);
+  const toggle = pane.getByRole("button", { name: "Switch to split diff" });
+  expect(actions.getAllByRole("button")).toEqual([toggle, minimize, pane.getByRole("button", { name: "Close b.ts.diff" })]);
+  expect(diff.dataset.layout).toBe("unified");
+  fireEvent.click(toggle);
+  expect(diff.dataset.layout).toBe("split");
+  fireEvent.click(actions.getByRole("button", { name: "Switch to unified diff" }));
+  expect(diff.dataset.layout).toBe("unified");
+  fireEvent.click(screen.getByRole("button", { name: "Open A" }));
+  expect(actions.getAllByRole("button")).toEqual([minimize, pane.getByRole("button", { name: "Close a.ts" })]);
 });
 
 it("opens a single Review pane per workspace alongside the current chat and file", async () => {

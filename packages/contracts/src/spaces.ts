@@ -9,6 +9,5 @@ export function isSeededSpaceId(id: string): id is SeededSpaceId {
 
 export interface OnboardingSpaceSelection {
   providerSpaces: Partial<Record<SeededSpaceId, string>>;
-  enableWorktrees: boolean;
   notifyOnRunComplete: boolean;
 }

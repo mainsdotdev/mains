@@ -83,6 +83,9 @@ export interface UpdateWorkspacePayload {
 export type { WorkspaceIntakeSource, WorkspaceIntakePayload } from "@mains/contracts/workspace-intake";
 
 export interface WorkspaceResponse extends BackendOwnership {
+  setup?: import("@mains/contracts/workspace-intake").WorkspaceSetupStatus;
+  /** Returned only by a new chat worktree intake. */
+  worktreeAttemptId?: string;
   id: string;
   accountId: string;
   projectId: string;

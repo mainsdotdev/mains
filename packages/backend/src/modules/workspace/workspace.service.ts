@@ -1,5 +1,5 @@
 import { acceptWorkspaceDiffRead, captureWorkspaceDiff } from "./workspace-diff-lifecycle";
-import { assertCheckoutAvailable, runGitOperation } from "../../runtime/git-operation-lifecycle";
+import { assertCheckoutAvailable, runGitOperation, type GitOperationScope } from "../../runtime/git-operation-lifecycle";
 import { assertRecordAvailable, finishRecordDeletion, recordKey, transitionRecord } from "../../runtime/record-lifecycle";
 import { assertOwnedRecord } from "../bridge";
 import { ACCOUNT_ID } from "../account/account.constants";
@@ -8,14 +8,19 @@ import { execFile } from "child_process";
 import { existsSync, lstatSync, watch, type FSWatcher } from "fs";
 import path from "path";
 import { z } from "zod";
+import type { ChatWorktreeSource, RetryWorkspaceSetupPayload } from "@mains/contracts/workspace-intake";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "../../ipc-kit";
 import { workspaceRepo } from "./workspace.repo";
-import { withWorkspaceIntake, cancelWorkspaceClone } from "./workspace-intake-lifecycle";
+import { getWorktreeJob, type WorktreeJob } from "./worktree-progress";
+import { assertWorkspaceIntakesOpen, withWorkspaceIntake, cancelWorkspaceClone } from "./workspace-intake-lifecycle";
+import {
+  assertRetryableSetup, assertSetupAllowsExecution, changesSetupLocation, clearWorkspaceSetupAttempt, forgetWorkspaceSetup,
+  startWorkspaceSetup, waitForSetupExit, withWorkspaceSetup,
+} from "./workspace-setup";
 import { projectsRepo } from "../projects/projects.repo";
 import { normalizeRemoteOrigin } from "../projects/projects.utils";
 import { gitService, type DiffSnapshot } from "../git";
-import { appSettingsService } from "../appSettings/appSettings.service";
 import type { CreateProjectPayload, ProjectResponse } from "../projects/projects.dto";
 import type {
   ArchivedWorkspaceResponse,
@@ -82,6 +87,11 @@ export function assertWorkspacePathExists(
 /** Execution must not acquire a workspace being retired, even if its directory
  * and a previously read row still exist. */
 export function assertWorkspaceCanExecute(workspace: WorkspaceResponse): void {
+  assertWorkspaceAvailable(workspace);
+  assertSetupAllowsExecution(workspace.id);
+}
+
+function assertWorkspaceAvailable(workspace: WorkspaceResponse): void {
   assertCheckoutAvailable(workspace.rootPath);
   assertRecordAvailable(recordKey("workspace", workspace.id));
   assertRecordAvailable(recordKey("project", workspace.projectId));
@@ -131,6 +141,12 @@ function executeScript(
 
 function emitScriptComplete(event: ScriptCompleteEvent): void {
   emit(CHANNELS.workspace.scriptComplete, event);
+}
+
+function startBackgroundSetup(workspace: WorkspaceResponse, script: string, blocking: boolean, job?: WorktreeJob): void {
+  startWorkspaceSetup(workspace, () => job
+    ? job.setup(script, workspace.rootPath, blocking)
+    : executeScript(script, workspace.rootPath), blocking, job?.attemptId);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -217,22 +233,6 @@ function basename(p: string): string {
   return repoPathApi(p).basename(p) || "Untitled";
 }
 
-/** Honor the global worktree preference (off unless the user turned it on). */
-async function preferWorktrees(): Promise<boolean> {
-  const settings = await appSettingsService.ensureSettings();
-  return settings.enableWorktrees ?? false;
-}
-
-/** Read the `origin` fetch URL of a repo, or null when there's no remote. */
-async function readOriginUrl(rootPath: string): Promise<string | null> {
-  try {
-    const remotes = await gitService.getRemotes(rootPath);
-    return remotes.find((r) => r.name === "origin")?.fetchUrl ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /** A project's worktree dir is the parent of its first worktree. */
 function deriveWorkspacesPath(worktreePath: string): string {
   return repoPathApi(worktreePath).dirname(worktreePath);
@@ -273,6 +273,61 @@ async function findOrCreateProject(
   const release = () => { if (projectIntakes.get(key) === creating) projectIntakes.delete(key); };
   void creating.then(release, release);
   return creating;
+}
+
+/** Pin the selected checkout, including its optional working tree snapshot.
+ * Retain Git object IDs instead of patch contents. A linked workspace may
+ * belong to a different clone than the project's first checkout. */
+async function prepareChatWorktree(
+  source: ChatWorktreeSource, project: ProjectResponse, operation: GitOperationScope & { progress: WorktreeJob },
+) {
+  assertOwnedRecord("workspaces", source.workspaceId);
+  const parent = await workspaceRepo.findById(source.workspaceId);
+  if (!parent || parent.projectId !== project.id || parent.accountId !== project.accountId || parent.isReplica) {
+    throw new Error("Select a local workspace belonging to this project.");
+  }
+  assertWorkspaceCanExecute(parent);
+  const { rootPath } = parent;
+  const prepared = await operation.step("checkout", async () => {
+    if (await workspaceRepo.findById(source.operationId)) {
+      throw new Error("The worktree already exists. Open it from the workspace picker.");
+    }
+    const branch = await gitService.getCurrentBranch(rootPath);
+    if (branch === "HEAD" || branch !== source.expectedBranch) {
+      throw new Error("The checked-out branch changed. Select the source branch again.");
+    }
+    const head = await gitService.getHeadSha(rootPath).catch(() => null);
+    if (!head) throw new Error("Create a commit before starting a new worktree.");
+    if (source.includeChanges && (await gitService.getStatus(rootPath)).conflicted.length) {
+      throw new Error("Resolve merge conflicts before copying changes to a new worktree.");
+    }
+    const tree = source.includeChanges ? await gitService.snapshotWorkingTree(rootPath) : null;
+    assertWorkspaceCanExecute(parent);
+    if (await gitService.getCurrentBranch(rootPath) !== branch || await gitService.getHeadSha(rootPath) !== head) {
+      throw new Error("The source checkout changed while preparing the worktree. Send again to retry.");
+    }
+    operation.progress.checkout();
+    const imported = await gitService.importLocalRepo(rootPath, {
+      projectName: project.name, baseBranch: branch, startCommit: head,
+    });
+    const original = parent.metadata?.worktree;
+    return { imported, head, tree, sourcePath: original?.enabled ? original.sourcePath : rootPath };
+  });
+  const { imported, head, tree } = prepared;
+  const target = imported.worktreePath;
+  operation.progress.prepared(imported.branchName, head, target);
+  await operation.bind(target);
+  assertWorkspacePathExists(target);
+  if (await gitService.getCurrentBranch(target) !== imported.branchName) {
+    throw new Error("The new worktree changed branches. Open it from the workspace picker.");
+  }
+  if (tree) {
+    await operation.step("copy", async () => {
+      const { diffText } = await gitService.diffTrees(target, head, tree);
+      if (diffText) await gitService.applyPatch(target, diffText);
+    });
+  }
+  return prepared;
 }
 
 interface MetadataParts {
@@ -469,7 +524,7 @@ export const workspaceService = {
   // ─────────────────────────────────────────────────────────────
 
   async list(includeArchived = false): Promise<WorkspaceResponse[]> {
-    return workspaceRepo.findAll(includeArchived);
+    return (await workspaceRepo.findAll(includeArchived)).map(withWorkspaceSetup);
   },
 
   /**
@@ -499,11 +554,12 @@ export const workspaceService = {
   },
 
   async get(id: string): Promise<WorkspaceResponse | null> {
-    return workspaceRepo.findById(id);
+    const workspace = await workspaceRepo.findById(id);
+    return workspace && withWorkspaceSetup(workspace);
   },
 
   async listByAccount(accountId: string): Promise<WorkspaceResponse[]> {
-    return workspaceRepo.findByAccountId(accountId);
+    return (await workspaceRepo.findByAccountId(accountId)).map(withWorkspaceSetup);
   },
 
   async reorder(payload: { accountId: string; orderedIds: string[] }): Promise<void> {
@@ -577,11 +633,12 @@ export const workspaceService = {
     accountId: string,
     rootPath: string,
   ): Promise<WorkspaceResponse | null> {
-    return workspaceRepo.findByRootPath(accountId, rootPath);
+    const workspace = await workspaceRepo.findByRootPath(accountId, rootPath);
+    return workspace && withWorkspaceSetup(workspace);
   },
 
   async listByProject(projectId: string): Promise<WorkspaceResponse[]> {
-    return workspaceRepo.findByProjectId(projectId);
+    return (await workspaceRepo.findByProjectId(projectId)).map(withWorkspaceSetup);
   },
 
   async listGitStates(): Promise<WorkspaceGitState[]> {
@@ -618,6 +675,7 @@ export const workspaceService = {
 
   async create(
     payload: CreateWorkspacePayload,
+    setup: "background" | "deferred" = "background",
   ): Promise<WorkspaceResponse> {
     if (!payload.projectId) {
       throw new Error("Workspace requires a Developer Project");
@@ -647,65 +705,58 @@ export const workspaceService = {
     const workspace = await workspaceRepo.findById(id);
     if (!workspace) throw new Error("Failed to retrieve created workspace");
 
-    // Fire-and-forget: run project setupScript in background
-    if (project.setupScript) {
-      const wsId = id;
-      const rootPath = workspace.rootPath;
-      Promise.resolve()
-        .then(() => {
-          console.log(
-            `[WorkspaceService] Running setup script for workspace ${wsId} in ${rootPath}`,
-          );
-          executeScript(project.setupScript!, rootPath)
-            .then(() => {
-              console.log(
-                `[WorkspaceService] Setup script completed for workspace ${wsId}`,
-              );
-              emitScriptComplete({
-                workspaceId: wsId,
-                script: "setup",
-                success: true,
-              });
-            })
-            .catch((err) => {
-              console.error(
-                `[WorkspaceService] Setup script failed for workspace ${wsId}:`,
-                err,
-              );
-              emitScriptComplete({
-                workspaceId: wsId,
-                script: "setup",
-                success: false,
-                error: err?.message,
-              });
-            });
-        })
-        .catch(() => {});
+    if (project.setupScript && setup === "background") {
+      startBackgroundSetup(workspace, project.setupScript, project.waitForSetup);
     }
 
     emit(CHANNELS.workspace.changed, { workspaceId: id });
-    return workspace;
+    return withWorkspaceSetup(workspace);
+  },
+
+  async retrySetup(payload: RetryWorkspaceSetupPayload): Promise<void> {
+    const { workspaceId, attemptId } = z.strictObject({
+      workspaceId: z.string().min(1), attemptId: z.string().uuid(),
+    }).parse(payload);
+    assertOwnedRecord("workspaces", workspaceId);
+    const workspace = await workspaceRepo.findById(workspaceId);
+    if (!workspace) throw new Error("Workspace not found");
+    assertOwnedRecord("projects", workspace.projectId);
+    const project = await projectsRepo.findById(workspace.projectId);
+    if (!project || project.isArchived || project.accountId !== workspace.accountId) throw new Error("Project is unavailable");
+    // The caller supplies neither a command nor a path. Claim the failed
+    // attempt after the last await so two clicks cannot spawn two scripts.
+    assertWorkspaceIntakesOpen();
+    assertWorkspaceAvailable(workspace);
+    assertRetryableSetup(workspace, attemptId);
+    const job = getWorktreeJob(workspaceId, workspace.accountId);
+    job?.retry(!project.setupScript ? "none" : project.waitForSetup ? "wait" : "parallel");
+    if (!project.setupScript) {
+      clearWorkspaceSetupAttempt(workspaceId);
+      emit(CHANNELS.workspace.changed, { workspaceId });
+      return;
+    }
+    startBackgroundSetup(workspace, project.setupScript, project.waitForSetup, job);
+    emit(CHANNELS.workspace.changed, { workspaceId });
   },
 
   /**
-   * Turn a git repo into a project + workspace pair. The four sources
-   * (picked `folder`, `clone` of a URL, fresh `init`, additional `worktree`
-   * for an existing project) each yield a local repo path; the shared tail
-   * imports it (worktree or direct), finds-or-creates the project, and
-   * creates the workspace. The worktree-vs-direct ordering difference lives
-   * here, not at call sites. See CONTEXT.md "Workspace intake".
+   * Import folders, clones and new repositories in place. Only explicit
+   * worktree and chat-worktree requests create a separate checkout.
    */
   async createFromSource(
     payload: WorkspaceIntakePayload,
   ): Promise<WorkspaceResponse> {
-    return withWorkspaceIntake(payload, async ({ accountId, source, acquireClone, prepareRegistration, workspaceId, resumingRegistration }) => {
+    return withWorkspaceIntake(payload, async ({ accountId, source, acquireClone, prepareRegistration, workspaceId, resumingRegistration, chatOperation }) => {
 
-      // Every branch below ends here: write the row, then record the repo's
-      // starting diff before the workspace reaches the renderer, so its first
-      // Changes read already has one. `captureInitialDiff` swallows its own
-      // failures — intake is done once `create` returns.
+      // Register once. Only projects that opt in hold the Git operation through setup.
       const completeIntake = async (input: CreateWorkspacePayload) => {
-        const existing = resumingRegistration ? await workspaceRepo.findById(workspaceId) : null;
+        if (chatOperation) {
+          await chatOperation.step("register", async () => {
+            if (!await workspaceRepo.findById(workspaceId)) await this.create({ ...input, id: workspaceId }, "deferred");
+          });
+        }
+        const existing = resumingRegistration || chatOperation ? await workspaceRepo.findById(workspaceId) : null;
+        if (chatOperation && !existing) throw new Error("The new workspace was removed. Choose a new worktree.");
         if (existing) {
           assertOwnedRecord("workspaces", existing.id);
           if (existing.accountId !== accountId || existing.projectId !== input.projectId || existing.rootPath !== input.rootPath || existing.isArchived) {
@@ -713,8 +764,39 @@ export const workspaceService = {
           }
         }
         const workspace = existing ?? await this.create({ ...input, id: workspaceId });
-        await captureInitialDiff(workspace);
-        return workspace;
+        if (!chatOperation) {
+          await captureInitialDiff(workspace);
+          return withWorkspaceSetup(workspace);
+        }
+        const { progress } = chatOperation;
+        await chatOperation.step("setup", async () => {
+          const project = await projectsRepo.findById(input.projectId);
+          if (!project) throw new Error("Project not found");
+          const { setupScript, waitForSetup } = project;
+          // Let an in-flight Git checkout finish and register it. Cancellation
+          // never deletes a checkout or leaves a half-applied patch.
+          progress.checkpoint();
+          if (setupScript && waitForSetup) {
+            try {
+              await progress.setup(setupScript, workspace.rootPath, true);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              throw new Error(`Worktree setup failed. Send again to retry in the same worktree. ${message}`);
+            }
+            emitScriptComplete({ workspaceId, script: "setup", success: true });
+            await chatOperation.bind(workspace.rootPath);
+            const worktree = input.metadata?.worktree;
+            if (!worktree?.enabled || await gitService.getCurrentBranch(workspace.rootPath) !== worktree.name) {
+              throw new Error("Setup changed the new worktree's branch. Open it from the workspace picker.");
+            }
+          }
+          // Snapshot before a parallel install can start changing the checkout.
+          // Cache the launch in the operation so a lost reply never runs it twice.
+          await captureInitialDiff(workspace);
+          progress.checkpoint();
+          if (setupScript && !waitForSetup) startBackgroundSetup(workspace, setupScript, false, progress);
+        });
+        return { ...withWorkspaceSetup(workspace), worktreeAttemptId: progress.attemptId };
       };
 
       const input = await prepareRegistration(async () => {
@@ -740,30 +822,28 @@ export const workspaceService = {
               originUrl: null,
               worktree: null,
             }),
-          projectId: project.id,
-        };
+            projectId: project.id,
+          };
         }
 
         // ── worktree: an additional worktree workspace for an existing project.
         // The project already exists, so find-or-create is a lookup. ──
-        if (source.kind === "worktree") {
+        if (source.kind === "worktree" || source.kind === "chat-worktree") {
           assertOwnedRecord("projects", source.projectId);
+          assertRecordAvailable(recordKey("project", source.projectId));
           const project = await projectsRepo.findById(source.projectId);
           if (!project) throw new Error("Project not found");
           if (project.accountId !== accountId) throw new Error("Project does not belong to this account");
-          const baseBranch =
-            project.defaultBranch ??
+          const chat = source.kind === "chat-worktree"
+            ? await prepareChatWorktree(source, project, chatOperation!)
+            : null;
+          const baseBranch = chat?.imported.baseBranch ?? project.defaultBranch ??
             (await gitService.getDefaultBranch(project.rootPath));
-          if (!project.defaultBranch) {
+          if (!chat && !project.defaultBranch) {
             await projectsRepo.update(project.id, { defaultBranch: baseBranch });
           }
-
-          const imported = await gitService.importLocalRepo(
-            project.rootPath,
-            {
-              projectName: project.name,
-              baseBranch,
-            },
+          const imported = chat?.imported ?? await gitService.importLocalRepo(
+            project.rootPath, { projectName: project.name, baseBranch },
           );
           if (!project.workspacesPath) {
             await projectsRepo.update(project.id, {
@@ -784,83 +864,25 @@ export const workspaceService = {
               worktree: {
                 name: imported.worktreeName,
                 path: imported.worktreePath,
-                sourcePath: project.rootPath,
+                sourcePath: chat?.sourcePath ?? project.rootPath,
               },
             }),
-          projectId: project.id,
-        };
+            projectId: project.id,
+          };
         }
 
         // ── folder / clone: obtain a local repo path, then import it. ──
-        const sourcePath =
-          source.kind === "clone"
-            ? (await acquireClone())
-                .clonedPath
-            : source.path;
+        const sourcePath = source.kind === "clone" ? (await acquireClone()).clonedPath : source.path;
         // Seed name for a *new* project only. The workspace is named after the
         // project that find-or-create resolves to, so a second checkout of an
         // already-imported repo (a worktree folder, a sibling clone) shows the
         // project's name, not its folder's.
         const name = basename(sourcePath);
 
-        // A picked folder can be anything — reject non-repos before any DB
-        // write, or the worktree path below would leave an orphan project row
-        // (it creates the project before the import can fail).
         if (source.kind === "folder" && !(await gitService.isGitRepo(sourcePath))) {
           throw new Error("Not a git repository");
         }
 
-        if (await preferWorktrees()) {
-          // Worktree lands under worktrees/{projectName}, so the project must
-          // exist before the import — source origin/baseBranch up front.
-          const originUrl = await readOriginUrl(sourcePath);
-          const detectedDefaultBranch =
-            await gitService.getDefaultBranch(sourcePath);
-          const project = await findOrCreateProject({
-            accountId,
-            name,
-            rootPath: sourcePath,
-            remoteOrigin: originUrl ?? undefined,
-            defaultBranch: detectedDefaultBranch,
-          });
-          const baseBranch = project.defaultBranch ?? detectedDefaultBranch;
-          if (!project.defaultBranch) {
-            await projectsRepo.update(project.id, { defaultBranch: baseBranch });
-          }
-          const imported = await gitService.importLocalRepo(
-            sourcePath,
-            {
-              projectName: project.name,
-              baseBranch,
-            },
-          );
-          if (!project.workspacesPath) {
-            await projectsRepo.update(project.id, {
-              workspacesPath: deriveWorkspacesPath(imported.worktreePath),
-            });
-          }
-          return {
-            accountId,
-            name: project.name,
-            rootPath: imported.worktreePath,
-            repoUrl: originUrl ?? undefined,
-            baseBranch,
-            metadata: buildMetadata({
-              tracking: imported.tracking,
-              ahead: imported.ahead,
-              behind: imported.behind,
-              originUrl,
-              worktree: {
-                name: imported.worktreeName,
-                path: imported.worktreePath,
-                sourcePath,
-              },
-            }),
-          projectId: project.id,
-        };
-        }
-
-        // Direct: import in place, then create the project from the result.
         const imported = await gitService.importLocalRepoDirect(sourcePath);
         const project = await findOrCreateProject({
           accountId,
@@ -911,9 +933,18 @@ export const workspaceService = {
         throw new Error("Project does not belong to this account");
       }
     }
-    const updated = await workspaceRepo.update(id, payload);
-    if (!updated) throw new Error("Workspace not found");
-    return updated;
+    const update = async () => {
+      const updated = await workspaceRepo.update(id, payload);
+      if (!updated) throw new Error("Workspace not found");
+      return withWorkspaceSetup(updated);
+    };
+    if (!changesSetupLocation(id, payload)) return update();
+    return transitionRecord(recordKey("workspace", id), Symbol("move"), async () => {
+      await waitForSetupExit(id);
+      const updated = await update();
+      forgetWorkspaceSetup(id);
+      return updated;
+    });
   },
 
   /**
@@ -935,6 +966,7 @@ export const workspaceService = {
       if (!workspace) throw new Error("Workspace not found");
       const { runsService } = await import("../runs");
       await runsService.assertWorkspaceCanRetire(id);
+      await waitForSetupExit(id);
       const worktree = options?.removeWorktree && workspace.metadata?.worktree?.enabled ? workspace.metadata.worktree : null;
       const identify = () => {
         if (!worktree) return null;
@@ -944,6 +976,7 @@ export const workspaceService = {
       const identity = identify();
       try { await workspaceRepo.delete(id); }
       catch (error) { if (await workspaceRepo.findById(id)) throw error; }
+      forgetWorkspaceSetup(id);
       removeGitStateWatcher(id);
       emit(CHANNELS.workspace.changed, { workspaceId: id });
       if (worktree) await finishRecordDeletion(recordKey("workspace", id), async () => {
@@ -976,8 +1009,10 @@ export const workspaceService = {
       if (workspace.isArchived) return workspace;
       const { runsService } = await import("../runs");
       await runsService.assertWorkspaceCanRetire(id);
+      await waitForSetupExit(id);
       const archived = await workspaceRepo.archive(id);
       if (!archived) throw new Error("Failed to archive workspace");
+      forgetWorkspaceSetup(id);
       removeGitStateWatcher(id);
       emit(CHANNELS.workspace.changed, { workspaceId: id });
       // Visibility returns promptly; restore/delete still wait for this script.

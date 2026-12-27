@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeAppSettingsPatch } from "./appSettings.validation";
+import { sanitizeAppSettingsPatch, validateOnboardingSelection } from "./appSettings.validation";
 
 describe("sanitizeAppSettingsPatch", () => {
   it("returns null for non-objects", () => {
@@ -13,7 +13,6 @@ describe("sanitizeAppSettingsPatch", () => {
   it("keeps all mutable fields", () => {
     const patch = {
       activeSpaceId: "s1",
-      enableWorktrees: true,
       showToolCalls: false,
       preventSleepDuringRuns: true,
       notifyOnRunComplete: false,
@@ -38,10 +37,11 @@ describe("sanitizeAppSettingsPatch", () => {
 
   it("strips unknown keys", () => {
     const result = sanitizeAppSettingsPatch({
-      enableWorktrees: false,
+      showToolCalls: false,
       somethingMadeUp: "hi",
+      enableWorktrees: true,
     });
-    expect(result).toEqual({ enableWorktrees: false });
+    expect(result).toEqual({ showToolCalls: false });
   });
 
   it("strips immutable fields (id, accountId, createdAt, updatedAt)", () => {
@@ -50,9 +50,9 @@ describe("sanitizeAppSettingsPatch", () => {
       accountId: "hacked",
       createdAt: 0,
       updatedAt: 0,
-      enableWorktrees: false,
+      showToolCalls: false,
     });
-    expect(result).toEqual({ enableWorktrees: false });
+    expect(result).toEqual({ showToolCalls: false });
   });
 
   it("keeps Appshots runtime settings behind its dedicated IPC", () => {
@@ -72,5 +72,13 @@ describe("sanitizeAppSettingsPatch", () => {
 
   it("returns an empty patch for an empty object", () => {
     expect(sanitizeAppSettingsPatch({})).toEqual({});
+  });
+});
+
+describe("validateOnboardingSelection", () => {
+  it("accepts provider and notification choices and ignores the legacy worktree preference", () => {
+    const choices = { providerSpaces: { codex: "codex" }, notifyOnRunComplete: false };
+    expect(validateOnboardingSelection(choices)).toEqual(choices);
+    expect(validateOnboardingSelection({ ...choices, enableWorktrees: true })).toEqual(choices);
   });
 });

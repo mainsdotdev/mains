@@ -39,7 +39,6 @@ const ALL_ONBOARDING_STEPS = [
   "providers",
   "github-cli",
   "theme",
-  "worktrees",
   "notifications",
   "ready",
 ] as const;
@@ -107,7 +106,6 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
   );
   const [theme, changeTheme] = useState(savedTheme);
   const [palettes, changePalettes] = useState(savedPalettes);
-  const [enableWorktrees, changeWorktrees] = useState(false);
   const [notifications, changeNotifications] = useState<boolean>();
   const osDark = useSyncExternalStore(
     subscribeAppearance,
@@ -136,7 +134,7 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
         selectionReady
       : step === "providers"
         ? selectionReady
-        : step === "worktrees" || step === "notifications"
+        : step === "notifications"
           ? !!settingsQuery.data
           : true);
   const providerError =
@@ -180,7 +178,6 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
     setSaveError(null);
     try {
       const { settings: saved, spaceVisibility } = await completeOnboarding({
-        enableWorktrees,
         notifyOnRunComplete,
         providerSpaces: Object.fromEntries(
           selectedOptions.map((option) => [option.variant, option.space?.id]),
@@ -286,8 +283,6 @@ export function useOnboarding(beforeComplete?: () => Promise<void>) {
       changePalettes((choice) =>
         chooseOnboardingPreset(choice, id, appearance),
       ),
-    enableWorktrees,
-    changeWorktrees,
     notifyOnRunComplete,
     changeNotifications,
   };

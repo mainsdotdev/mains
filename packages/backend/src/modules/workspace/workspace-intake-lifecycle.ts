@@ -5,7 +5,11 @@ import { cloneRepositoryName, WORKSPACE_CLONE_CANCELED, type CancelWorkspaceClon
 import { gitService } from "../git";
 import { getBackendRuntime } from "../../runtime/backend-runtime";
 import { ResourceCleanupError } from "../../runtime/resource-lifecycle";
+import { runGitOperation, type GitOperationScope } from "../../runtime/git-operation-lifecycle";
+import { z } from "zod";
 import type { CreateWorkspacePayload } from "./workspace.dto";
+import { drainWorkspaceSetups } from "./workspace-setup";
+import { withWorktreeProgress, type WorktreeJob } from "./worktree-progress";
 
 type CloneResult = Awaited<ReturnType<typeof gitService.cloneRepo>>;
 type CloneOutcome = { status: "succeeded" } | { status: "canceled" } | { status: "failed"; error: unknown };
@@ -18,6 +22,7 @@ interface Checkpoint {
   registration?: { input: CreateWorkspacePayload; identity: { dev: bigint; ino: bigint } };
 }
 interface IntakeScope extends WorkspaceIntakePayload {
+  chatOperation?: GitOperationScope & { progress: WorktreeJob };
   workspaceId: string;
   resumingRegistration: boolean;
   acquireClone(): Promise<CloneResult>;
@@ -62,6 +67,7 @@ function destination(accountId: string, source: WorkspaceIntakeSource): string {
     case "init": return `path:${normalize(path.join(source.parentPath ?? getBackendRuntime().getPath("desktop"), source.name))}`;
     case "folder": return `folder:${JSON.stringify([accountId, normalize(source.path)])}`;
     case "worktree": return `worktree:${JSON.stringify([accountId, source.projectId])}`;
+    case "chat-worktree": return `chat-worktree:${source.operationId}`;
   }
 }
 
@@ -70,7 +76,27 @@ function destination(accountId: string, source: WorkspaceIntakeSource): string {
  * completion won; abort alone never confirms success. No intake failure removes
  * an acquired checkout, an existing folder or a completed worktree. */
 export async function withWorkspaceIntake<T>(payload: WorkspaceIntakePayload, work: (scope: IntakeScope) => Promise<T>): Promise<T> {
+  if (payload.source.kind === "chat-worktree") {
+    const source = z.strictObject({
+      kind: z.literal("chat-worktree"), projectId: z.string().min(1), workspaceId: z.string().min(1),
+      expectedBranch: z.string().min(1).max(1024), includeChanges: z.boolean(), operationId: z.string().uuid(),
+    }).parse(payload.source);
+    // Hold the checkout through registration and any blocking setup. Repeated
+    // sends join the same operation, including the scheduling of background setup.
+    return runGitOperation({
+      accountId: payload.accountId, source, workspaceId: source.operationId, operationId: source.operationId,
+    }, "chat-worktree", (operation) => withWorktreeProgress(payload.accountId, source,
+      (progress) => runIntake({ accountId: payload.accountId, source }, work, { ...operation, progress })));
+  }
+  return runIntake(payload, work);
+}
+
+export function assertWorkspaceIntakesOpen(): void {
   if (admission !== "open") throw new Error("Workspace intake is shutting down");
+}
+
+async function runIntake<T>(payload: WorkspaceIntakePayload, work: (scope: IntakeScope) => Promise<T>, chatOperation?: IntakeScope["chatOperation"]): Promise<T> {
+  assertWorkspaceIntakesOpen();
   const accountId = payload.accountId, source = { ...payload.source };
   const cloneId = source.kind === "clone" ? source.cloneId : undefined;
   if (cloneId !== undefined && (typeof cloneId !== "string" || !cloneId || cloneId.length > 128)) throw new Error("Invalid clone ID");
@@ -89,7 +115,7 @@ export async function withWorkspaceIntake<T>(payload: WorkspaceIntakePayload, wo
     accountId, source, phase: source.kind === "clone" && !checkpoint ? "acquiring" : "importing", controller: new AbortController(),
     acquired: new Promise<void>((resolve) => { settleAcquired = resolve; }), settleAcquired: () => settleAcquired(),
     finished: new Promise<void>((resolve) => { finish = resolve; }), finish: () => finish(),
-    workspaceId: checkpoint?.workspaceId ?? randomUUID(),
+    workspaceId: source.kind === "chat-worktree" ? source.operationId : checkpoint?.workspaceId ?? randomUUID(),
   };
   owners.add(owner);
   destinations.set(key, owner);
@@ -146,7 +172,7 @@ export async function withWorkspaceIntake<T>(payload: WorkspaceIntakePayload, wo
       if (blocked.get(key) === unfinished) blocked.delete(key);
     }
     if (owner.controller.signal.aborted) throw new Error(WORKSPACE_CLONE_CANCELED);
-    const value = await work({ accountId, source, acquireClone, prepareRegistration, workspaceId: owner.workspaceId, resumingRegistration: !!checkpoint }); owner.phase = "succeeded";
+    const value = await work({ accountId, source, acquireClone, prepareRegistration, workspaceId: owner.workspaceId, resumingRegistration: !!checkpoint, chatOperation }); owner.phase = "succeeded";
     if (cloneId) checkpoints.delete(cloneId);
     return value;
   } catch (error) {
@@ -178,6 +204,7 @@ export function shutdownWorkspaceIntakes(): Promise<void> {
   for (const owner of owners) if (owner.phase === "acquiring" || owner.phase === "canceling") owner.controller.abort();
   const pending = Promise.resolve().then(async () => {
     await Promise.all([...owners].map((owner) => owner.finished));
+    await drainWorkspaceSetups();
     const results = await Promise.allSettled([...blocked].map(async ([key, value]) => {
       await value.error.close(); if (blocked.get(key) === value) blocked.delete(key);
     }));

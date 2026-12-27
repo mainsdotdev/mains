@@ -22,6 +22,7 @@ import {
   GoalSummaryBar,
   TodoSummaryBar,
 } from "@/features/workspace/components";
+import { WorkspaceSetupStatus } from "./workspace-setup-status";
 import { AsyncQuestionDialogProvider, ComposerSlot } from "@/features/workspace/components/tools/async-question-dialog";
 import { parseStructuralPlanSnapshot } from "@/features/workspace/components/todo-summary-bar";
 import {
@@ -888,11 +889,13 @@ function InteractiveWorkspaceProviderPage({
           <div className={`h-full ${CENTERED_COMPOSER_COLUMN}`}>
             <WorkspaceEmptyState />
             <div className="w-full flex flex-col items-center gap-2">
-              {!multipleWorkspaceChats && <div className="mx-auto w-full max-w-210">
+              {!multipleWorkspaceChats && <div className="mx-auto flex w-full max-w-210 flex-wrap items-center gap-1.5">
                 <NewConversationContextSelect
                   workspace={ws.currentWorkspace}
                   project={newChatProject}
                   onChange={ws.handleNewConversationContextChange}
+                  chatWorktree={ws.chatWorktree}
+                  onWorktreeChange={ws.changeChatWorktree}
                   disabled={ws.isLoading}
                 />
               </div>}
@@ -961,6 +964,10 @@ function InteractiveWorkspaceProviderPage({
           then hangs off the right edge while the left keeps its padding. */}
       <div className="content-inset">
       <div className={CONTENT_COLUMN_GUTTER}>
+      {modeConfig.mode === "developer" && !floatingPanel.isExpanded && ws.currentWorkspace?.setup &&
+        !ws.currentEvents.some((event) => event.worktree?.workspaceId === ws.currentWorkspace?.id) && (
+        <WorkspaceSetupStatus key={ws.currentWorkspace.id} workspaceId={ws.currentWorkspace.id} setup={ws.currentWorkspace.setup} />
+      )}
       {/* Renders as a fixed toast-style pill at the top of the viewport (it
           positions itself; mounting here only controls gating). Shown only
           while the active run is running, so it disappears on completion.

@@ -64,6 +64,14 @@ describe("validateCreateProject", () => {
     }
   });
 
+  it("accepts only boolean setup policies on create and update", () => {
+    expect(validateCreateProject({ ...validPayload, waitForSetup: "false" }).valid).toBe(false);
+    expect(validateUpdateProject({ waitForSetup: 1 }).valid).toBe(false);
+    expect(validateUpdateProject({ waitForSetup: false, setupScript: null })).toMatchObject({
+      valid: true, data: { waitForSetup: false, setupScript: null },
+    });
+  });
+
   it("allows optional fields like icon and scripts", () => {
     const result = validateCreateProject({
       ...validPayload,

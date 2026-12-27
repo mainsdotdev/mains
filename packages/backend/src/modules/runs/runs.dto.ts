@@ -367,6 +367,7 @@ export interface StartRunContextItem {
 
 /** Payload for starting a new work run */
 export interface StartRunPayload {
+  worktreeAttemptId?: string;
   sideChatParentId?: string;
   assistantId?: string;
   /** Internal durable assistant dispatch identity; must not already exist. */

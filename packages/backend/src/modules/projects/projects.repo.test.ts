@@ -27,6 +27,18 @@ describe("projectsRepo", () => {
     cleanup();
   });
 
+  it("defaults to parallel setup and persists both directions per project", async () => {
+    createProject(db, { id: "parallel" });
+    await projectsRepo.insert({ id: "wait", accountId: "default", name: "Wait", rootPath: "/wait", waitForSetup: true });
+    expect((await projectsRepo.findById("parallel"))?.waitForSetup).toBe(false);
+    expect((await projectsRepo.findById("wait"))?.waitForSetup).toBe(true);
+    await projectsRepo.update("wait", { waitForSetup: false });
+    await projectsRepo.update("parallel", { waitForSetup: true });
+    await projectsRepo.update("parallel", { name: "Renamed" });
+    expect((await projectsRepo.findById("wait"))?.waitForSetup).toBe(false);
+    expect((await projectsRepo.findById("parallel"))?.waitForSetup).toBe(true);
+  });
+
   describe("findAll", () => {
     it("returns empty array when no projects exist", async () => {
       const result = await projectsRepo.findAll();

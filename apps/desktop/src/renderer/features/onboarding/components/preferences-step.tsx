@@ -6,7 +6,6 @@ import {
   useGetAppSettingsQuery,
   useSetNotifyOnRunCompleteMutation,
   useSetNotifyOnToolApprovalMutation,
-  useSetEnableWorktreesMutation,
   useSetShowMenuBarIconMutation,
 } from "@/lib/redux/api";
 
@@ -62,7 +61,7 @@ function PreferenceRow({
 }
 
 /**
- * Second onboarding step: theme, notification, and git worktree preferences.
+ * Theme and notification preferences.
  * Same settings as the Settings screens — writes go through the shared
  * appSettings mutations, so nothing here is onboarding-specific state.
  */
@@ -71,24 +70,9 @@ export function PreferencesStep() {
   const [setNotifyOnRunComplete] = useSetNotifyOnRunCompleteMutation();
   const [setNotifyOnToolApproval] = useSetNotifyOnToolApprovalMutation();
   const [setShowMenuBarIcon] = useSetShowMenuBarIconMutation();
-  const [setEnableWorktrees, { isLoading: updatingWorktrees }] =
-    useSetEnableWorktreesMutation();
-
   const notifyOnRunComplete = appSettings?.notifyOnRunComplete ?? true;
   const notifyOnToolApproval = appSettings?.notifyOnToolApproval ?? true;
   const showMenuBarIcon = appSettings?.showMenuBarIcon ?? true;
-  const enableWorktrees = appSettings?.enableWorktrees ?? false;
-
-  const handleWorktreeToggle = async (enabled: boolean) => {
-    if (updatingWorktrees) return;
-    try {
-      await setEnableWorktrees(enabled).unwrap();
-    } catch (err: any) {
-      toast.error(
-        extractErrorMessage(err, "Failed to update worktree setting"),
-      );
-    }
-  };
 
   const handleMenuBarIconToggle = async (visible: boolean) => {
     try {
@@ -140,15 +124,6 @@ export function PreferencesStep() {
             />
           </PreferenceCard>
         </div>
-
-        <PreferenceCard label="Git">
-          <PreferenceRow
-            title="Worktrees"
-            description="Work in an isolated copy of your repo, so you can work on multiple tasks at the same time. When disabled, Mains uses the active branch directly."
-            enabled={enableWorktrees}
-            onChange={handleWorktreeToggle}
-          />
-        </PreferenceCard>
       </div>
     </div>
   );

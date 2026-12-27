@@ -36,11 +36,7 @@ describe("appSettingsService", () => {
       expect(result.accountId).toBe("default");
     });
 
-    // Fresh installs start with worktrees off. Nothing writes the column —
-    // neither the seed's insert nor the lazy create above — so the schema
-    // default is the whole mechanism, and this is what would catch it
-    // flipping back.
-    it("creates the row with worktrees off", async () => {
+    it("leaves the legacy worktree flag off for new installations", async () => {
       const result = await appSettingsService.ensureSettings();
       expect(result.enableWorktrees).toBe(false);
     });
@@ -115,7 +111,6 @@ describe("appSettingsService", () => {
 
       await expect(appSettingsService.completeOnboarding({
         providerSpaces: { cursor: "cursor" },
-        enableWorktrees: true,
         notifyOnRunComplete: false,
       })).rejects.toThrow(/CLI/);
 
@@ -138,13 +133,11 @@ describe("appSettingsService", () => {
 
       const result = await appSettingsService.completeOnboarding({
         providerSpaces: { codex: "codex", claude: "claude" },
-        enableWorktrees: true,
         notifyOnRunComplete: false,
       });
 
       expect(result.settings).toMatchObject({
         activeSpaceId: "claude",
-        enableWorktrees: true,
         notifyOnRunComplete: false,
       });
       expect(db.select({ id: spaces.id, isArchived: spaces.isArchived })
@@ -167,7 +160,6 @@ describe("appSettingsService", () => {
 
       await expect(appSettingsService.completeOnboarding({
         providerSpaces: { codex: "codex" },
-        enableWorktrees: true,
         notifyOnRunComplete: false,
       })).rejects.toThrow();
 
@@ -183,9 +175,9 @@ describe("appSettingsService", () => {
   describe("updateSettings", () => {
     it("applies a single-field patch and returns the latest row", async () => {
       const settings = await appSettingsService.updateSettings({
-        enableWorktrees: false,
+        showToolCalls: false,
       });
-      expect(settings.enableWorktrees).toBe(false);
+      expect(settings.showToolCalls).toBe(false);
     });
 
     it("applies a multi-field patch atomically", async () => {
@@ -216,10 +208,10 @@ describe("appSettingsService", () => {
 
     it("strips unknown keys silently", async () => {
       const settings = await appSettingsService.updateSettings({
-        enableWorktrees: false,
+        showToolCalls: false,
         somethingMadeUp: "ignored",
       } as unknown);
-      expect(settings.enableWorktrees).toBe(false);
+      expect(settings.showToolCalls).toBe(false);
       expect(
         (settings as unknown as Record<string, unknown>).somethingMadeUp,
       ).toBeUndefined();
@@ -232,12 +224,12 @@ describe("appSettingsService", () => {
         accountId: "hacked",
         createdAt: 0,
         updatedAt: 0,
-        enableWorktrees: false,
+        showToolCalls: false,
       } as unknown);
       expect(settings.id).toBe("default");
       expect(settings.accountId).toBe("default");
       expect(settings.createdAt).toEqual(before.createdAt);
-      expect(settings.enableWorktrees).toBe(false);
+      expect(settings.showToolCalls).toBe(false);
     });
 
     it("rejects non-object patches", async () => {
@@ -253,7 +245,7 @@ describe("appSettingsService", () => {
       appSettingsRepo.update = async () => null;
       try {
         await expect(
-          appSettingsService.updateSettings({ enableWorktrees: true }),
+          appSettingsService.updateSettings({ showToolCalls: false }),
         ).rejects.toThrow("Failed to update settings");
       } finally {
         appSettingsRepo.update = original;
@@ -267,7 +259,7 @@ describe("appSettingsService", () => {
       };
       try {
         await expect(
-          appSettingsService.updateSettings({ enableWorktrees: true }),
+          appSettingsService.updateSettings({ showToolCalls: false }),
         ).rejects.toThrow("update failed");
       } finally {
         appSettingsRepo.update = original;

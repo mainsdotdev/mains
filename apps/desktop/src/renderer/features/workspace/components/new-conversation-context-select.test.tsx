@@ -2,6 +2,8 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import type { ChatWorktreeSource } from "@mains/contracts/workspace-intake";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Collection, Workspace } from "@/lib/redux/api";
 import { NewConversationContextSelect } from "./new-conversation-context-select";
@@ -10,7 +12,7 @@ import { listenForCommandMenuQuickActions } from "@/features/command-menu/comman
 const data = vi.hoisted(() => ({
   mode: "work",
   collections: [{ id: "trips", name: "Trips", icon: null }, { id: "work", name: "Work", icon: null }, { id: "archived", name: "Archived", isArchived: true }],
-  projects: [{ id: "mains", name: "mains", icon: null }, { id: "other", name: "Other", icon: null }],
+  projects: [{ id: "mains", name: "mains", icon: null, setupScript: "npm ci", waitForSetup: true }, { id: "other", name: "Other", icon: null }],
   workspaces: [
     { id: "ws-1", name: "mains", projectId: "mains" },
     { id: "ws-2", name: "mains", projectId: "mains" },
@@ -52,6 +54,117 @@ function setup(project?: Pick<Collection, "id" | "name" | "icon">, workspace: Pi
 }
 
 describe("new conversation context selector", () => {
+  it.each(["pointer", "keyboard"])("keeps only the active picker open when switching by %s", async (input) => {
+    data.mode = "developer";
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onWorktreeChange = vi.fn();
+    render(<NewConversationContextSelect workspace={data.workspaces[1]} onChange={onChange}
+      onWorktreeChange={onWorktreeChange} />);
+    const workspace = screen.getByRole("button", { name: /^Workspace:/ });
+    const worktree = screen.getByRole("button", { name: /^Run in:/ });
+    const open = async (trigger: HTMLElement) => {
+      if (input === "pointer") return user.click(trigger);
+      trigger.focus();
+      await user.keyboard("{ArrowDown}");
+    };
+
+    await open(workspace);
+    await user.type(screen.getByRole("textbox", { name: "Search workspaces" }), "feature");
+    await open(worktree);
+    expect(screen.queryByRole("menu", { name: "Select workspace" })).toBeNull();
+    expect(workspace.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(screen.getByRole("menuitemradio", { name: /Current workspace/ }));
+
+    await open(workspace);
+    expect(screen.queryByRole("menu", { name: "Run in" })).toBeNull();
+    expect(worktree.getAttribute("aria-expanded")).toBe("false");
+    const search = screen.getByRole("textbox", { name: "Search workspaces" }) as HTMLInputElement;
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(workspace));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onWorktreeChange).not.toHaveBeenCalled();
+  });
+
+  it("highlights the current workspace or a new worktree without a check column", async () => {
+    data.mode = "developer";
+    const change = vi.fn();
+    const choose = vi.fn();
+    const user = userEvent.setup();
+    function Draft() {
+      const [value, setValue] = useState<ChatWorktreeSource>();
+      return <NewConversationContextSelect workspace={data.workspaces[1]} onChange={change}
+        chatWorktree={value} onWorktreeChange={(source) => { choose(source); setValue(source ?? undefined); }} />;
+    }
+    render(<Draft />);
+    const trigger = screen.getByRole("button", { name: "Run in: Current workspace" });
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    const current = screen.getByRole("menuitemradio", { name: /Current workspace/, checked: true });
+    expect(current.classList.contains("bg-primary-200/40")).toBe(true);
+    for (const option of screen.getAllByRole("menuitemradio")) {
+      expect(option.querySelectorAll("svg")).toHaveLength(1);
+    }
+    const include = () => screen.getByRole("menuitemcheckbox", { name: "Include changes" });
+    expect(include().getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("menuitemradio", { name: /New worktree.*feature\/new/ }));
+    const source = choose.mock.calls[0][0];
+    expect(source).toEqual({ kind: "chat-worktree", projectId: "mains", workspaceId: "ws-2",
+      expectedBranch: "feature/new", includeChanges: false, operationId: expect.any(String) });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
+    await user.click(trigger);
+    const worktree = screen.getByRole("menuitemradio", { name: /New worktree/, checked: true });
+    expect(worktree.classList.contains("dark:bg-primary/5")).toBe(true);
+    expect(worktree.querySelectorAll("svg")).toHaveLength(1);
+    expect(include().getAttribute("aria-checked")).toBe("false");
+    await user.click(include());
+    expect(choose.mock.calls[1][0]).toEqual({ ...source, operationId: expect.not.stringMatching(source.operationId), includeChanges: true });
+    expect(include().getAttribute("aria-checked")).toBe("true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("title")).toBe("Includes uncommitted changes");
+    expect(trigger.textContent).toBe("New worktree");
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(document.activeElement).toBe(include());
+    await user.keyboard(" ");
+    expect(choose.mock.calls[2][0]).toMatchObject({ includeChanges: false, expectedBranch: "feature/new" });
+    expect(include().getAttribute("aria-checked")).toBe("false");
+    expect(trigger.hasAttribute("title")).toBe(false);
+    await user.click(screen.getByRole("menuitemradio", { name: /Current workspace/, checked: false }));
+    expect(choose).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it("disables copying changes until a changed branch is confirmed", async () => {
+    data.mode = "developer";
+    const user = userEvent.setup();
+    const choose = vi.fn();
+    render(<NewConversationContextSelect workspace={data.workspaces[1]} onChange={vi.fn()}
+      chatWorktree={{ kind: "chat-worktree", projectId: "mains", workspaceId: "ws-2",
+        expectedBranch: "old", includeChanges: true, operationId: "draft" }} onWorktreeChange={choose} />);
+    expect(screen.getByRole("status").textContent).toContain("Branch changed");
+    const trigger = screen.getByRole("button", { name: "Run in: New worktree" });
+    expect(trigger.hasAttribute("title")).toBe(false);
+    await user.click(trigger);
+    const toggle = screen.getByRole("menuitemcheckbox", { name: "Include changes", checked: false });
+    expect(toggle.getAttribute("aria-disabled")).toBe("true");
+    await user.click(toggle);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it("explains the wait while the selected project requires setup", () => {
+    data.mode = "developer";
+    render(<NewConversationContextSelect workspace={data.workspaces[1]} onChange={vi.fn()} disabled
+      chatWorktree={{ kind: "chat-worktree", projectId: "mains", workspaceId: "ws-2",
+        expectedBranch: "feature/new", includeChanges: false, operationId: "draft" }} onWorktreeChange={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toContain("waiting for setup");
+  });
+
   it.each(["work", "chat"])("selects projects in %s and always opens above the trigger", async (mode) => {
     data.mode = mode;
     const { user, trigger, onChange } = setup(trips);

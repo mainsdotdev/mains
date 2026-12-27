@@ -31,13 +31,14 @@ export class WsTransport extends WireTransport implements Transport {
     const hasPrMedia = channel === CHANNELS.gitFlow.createPr &&
       Array.isArray((args[0] as { attachmentIds?: unknown } | undefined)?.attachmentIds) &&
       ((args[0] as { attachmentIds: unknown[] }).attachmentIds.length > 0);
-    const isClone = channel === CHANNELS.workspace.createFromSource &&
-      (args[0] as { source?: { kind?: unknown } } | undefined)?.source?.kind === "clone";
+    const intake = channel === CHANNELS.workspace.createFromSource
+      ? (args[0] as { source?: { kind?: unknown } } | undefined)?.source?.kind : undefined;
     const minimumTimeout = hasPrMedia ? PR_MEDIA_CREATE_TIMEOUT_MS
       : channel === CHANNELS.runs.createShare ? CONVERSATION_SHARE_CREATE_TIMEOUT_MS
       : channel === CHANNELS.providers.testCodexConnection ? CODEX_CONNECTION_CHECK_TIMEOUT_MS
       : TEXT_REQUEST_TIMEOUT_MS[channel] ?? 0;
-    const timeoutMs = isClone ? 0 : this.defaultInvokeTimeoutMs > 0
+    // Chat worktrees wait for the project's setup script before launching.
+    const timeoutMs = intake === "clone" || intake === "chat-worktree" ? 0 : this.defaultInvokeTimeoutMs > 0
       ? Math.max(this.defaultInvokeTimeoutMs, minimumTimeout) : this.defaultInvokeTimeoutMs;
     return super.invoke(channel, args, { timeoutMs });
   }

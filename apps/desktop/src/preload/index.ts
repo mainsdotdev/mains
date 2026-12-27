@@ -39,7 +39,8 @@ import type { TextSearchQuery } from "@mains/contracts/text-search";
 import type { ChatMessageSearchPage, ChatMessageSearchQuery } from "@mains/contracts/search";
 import type { GitHubWebhookRequest, GitHubWebhookSettings } from "@mains/contracts/pulse-webhooks";
 import type { ServiceResponse } from "@mains/contracts/service-response";
-import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
+import type { CancelWorkspaceClonePayload, RetryWorkspaceSetupPayload } from "@mains/contracts/workspace-intake";
+import type { WorktreeProgress, WorktreeProgressRequest, CancelWorktreePayload } from "@mains/contracts/workspace-intake";
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
 import type { CreatePrPayload, CreatePrResult, PrAttachmentChunk } from "@mains/contracts/pr-attachments";
 import type { ReviewBranchDiff, ReviewCommitList, ReviewDiff } from "@mains/contracts/review-diff";
@@ -637,6 +638,12 @@ const api = {
       ipcRenderer.invoke(CHANNELS.workspace.create, payload),
     createFromSource: (payload: unknown) =>
       ipcRenderer.invoke(CHANNELS.workspace.createFromSource, payload),
+    retrySetup: (payload: RetryWorkspaceSetupPayload): Promise<ServiceResponse<void>> =>
+      ipcRenderer.invoke(CHANNELS.workspace.retrySetup, payload),
+    worktreeProgress: (payload: WorktreeProgressRequest): Promise<ServiceResponse<WorktreeProgress | null>> =>
+      ipcRenderer.invoke(CHANNELS.workspace.worktreeProgress, payload),
+    cancelWorktree: (payload: CancelWorktreePayload): Promise<ServiceResponse<boolean>> =>
+      ipcRenderer.invoke(CHANNELS.workspace.cancelWorktree, payload),
     cancelClone: (payload: CancelWorkspaceClonePayload): Promise<ServiceResponse<boolean>> =>
       ipcRenderer.invoke(CHANNELS.workspace.cancelClone, payload),
     update: (id: string, payload: unknown) =>
@@ -766,6 +773,7 @@ const api = {
     execute: (payload: {
       sideChatParentId?: string;
       clientPromptId?: string;
+      worktreeAttemptId?: string;
       accountId: string;
       workspaceId?: string;
       collectionId?: string;

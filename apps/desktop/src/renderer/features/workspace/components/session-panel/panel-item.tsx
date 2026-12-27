@@ -62,11 +62,12 @@ export interface PanelItemProps {
  * `PANEL_ROW_X` is exported for the form blocks that sit between rows.
  */
 export const PANEL_ROW_X = "px-2";
+export const PANEL_ROW_LAYOUT = `flex items-center gap-2 rounded-lg ${PANEL_ROW_X}`;
+export const PANEL_ROW_HOVER = "transition-colors hover:bg-primary-50 dark:hover:bg-primary/5";
 const ROW_Y = "py-1.5";
-const ROW_TEXT = "text-left text-s text-primary-700  dark:text-primary-300 rounded-lg";
-const ROW_BASE = `flex w-full items-center rounded-lg gap-2 ${PANEL_ROW_X} ${ROW_Y} ${ROW_TEXT}`;
-const ROW_HOVER =
-  "transition-colors hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-primary/5";
+const ROW_TEXT = "text-left text-s text-primary-700 dark:text-primary-300";
+const ROW_BASE = `w-full ${PANEL_ROW_LAYOUT} ${ROW_Y} ${ROW_TEXT}`;
+const ROW_HOVER = `${PANEL_ROW_HOVER} disabled:cursor-not-allowed disabled:opacity-40`;
 
 export function PanelItem({
   icon,
@@ -141,7 +142,7 @@ export function PanelItem({
       // different clicks. Vertical padding lives on the buttons — putting it
       // here too would make this row taller than every other one.
       <div
-        className={cn("group flex w-full items-center gap-2", PANEL_ROW_X, ROW_TEXT, ROW_HOVER, className)}
+        className={cn("group w-full", PANEL_ROW_LAYOUT, ROW_TEXT, ROW_HOVER, className)}
       >
         {onIconClick ? (
           <Button

@@ -46,11 +46,6 @@ const COPY: Record<Exclude<OnboardingStepId, "welcome">, { title: string; descri
     description:
       "Find your colors. Set the mood. Make this a place you’ll love coming back to.",
   },
-  worktrees: {
-    title: "Stay where\nyou are?",
-    description:
-      "Use your current checkout for new coding sessions, or give each session a separate worktree.",
-  },
   notifications: {
     title: "Know when\nit’s done.",
     description:
@@ -221,28 +216,6 @@ export function OnboardingScreen() {
         />
       );
       break;
-    case "worktrees":
-      panel = (
-        <ChoiceStep
-          name="default-worktrees"
-          label="Use the current checkout by default?"
-          value={!flow.enableWorktrees}
-          onChange={(useCurrentCheckout) =>
-            flow.changeWorktrees(!useCurrentCheckout)
-          }
-          disabled={!flow.settingsReady}
-          yes={{
-            title: "Yes, use my current checkout.",
-            description: "Start new sessions in my existing project folder.",
-          }}
-          no={{
-            title: "No, use separate worktrees.",
-            description: "Give each new session its own working copy.",
-          }}
-          note="Applies to new coding sessions in Git repositories."
-        />
-      );
-      break;
     case "notifications":
       panel = (
         <ChoiceStep
@@ -320,9 +293,7 @@ export function OnboardingScreen() {
               {flow.saveError}
             </p>
           )}
-          {(step === "worktrees" ||
-            step === "notifications" ||
-            flow.isLastStep) &&
+          {(step === "notifications" || flow.isLastStep) &&
             flow.settingsError && (
               <p className="onboarding-error" role="alert">
                 Couldn’t load your preferences.{" "}

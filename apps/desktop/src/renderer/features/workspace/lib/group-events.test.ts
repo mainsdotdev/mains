@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { groupEvents, reconcileEventGroups } from "./group-events";
 import { mapArtifactToEvent } from "./run-event-mappers";
+import { buildTurnRenderRows } from "./transcript-rows";
 import type { RunEvent } from "../types";
 
 function ev(partial: Partial<RunEvent> & { id: string }): RunEvent {
@@ -22,6 +23,22 @@ function baseEvents(): RunEvent[] {
 }
 
 describe("groupEvents", () => {
+  it("keeps one worktree row below the first prompt and outside the agent accordion", () => {
+    const worktree = { workspaceId: "ws", includeChanges: false, baseBranch: "topic" };
+    const [prompt, answer] = baseEvents();
+    const preview = { ...prompt, id: "pending-prompt:1", worktree };
+    const log = mapArtifactToEvent({ id: 42, kind: "log", runId: "run", content: "Worktree created",
+      metadata: { source: "chat_worktree", worktree: { ...worktree, branch: "mains/chat", result: "ready" } } });
+    for (const events of [[preview], [preview, log], [log, preview], [log, prompt, answer]]) {
+      const groups = groupEvents(events);
+      expect(groups[0].events[0].content).toBe("hello");
+      expect(groups.filter(item => item.type === "worktree")).toHaveLength(1);
+      expect(groups[1].id).toBe("worktree-ws");
+      expect(buildTurnRenderRows(groups)[1]).toEqual({ kind: "flat", indices: [1] });
+      if (events.includes(log)) expect(groups[1].events[0].worktree?.result).toBe("ready");
+    }
+  });
+
   const browserCall = ev({ id: "browser", type: "tool_call", content: "mcp__cua_repl__js: {}" });
   const browserComplete = ev({ id: "browser-complete", content: '::browser-complete{title="Paused for a sign-in code"}',
     metadata: { kind: "report", source: "agent_message", messagePhase: "commentary" } });

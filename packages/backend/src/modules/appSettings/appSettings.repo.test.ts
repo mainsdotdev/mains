@@ -70,10 +70,10 @@ describe("appSettingsRepo", () => {
     it("applies a single-field patch", async () => {
       createAppSettings(db, { id: "default" });
       const result = await appSettingsRepo.update("default", {
-        enableWorktrees: false,
+        showToolCalls: false,
       });
       expect(result).not.toBeNull();
-      expect(result!.enableWorktrees).toBe(false);
+      expect(result!.showToolCalls).toBe(false);
     });
 
     it("applies a multi-field patch", async () => {
@@ -111,7 +111,7 @@ describe("appSettingsRepo", () => {
       // unixepoch() has 1-second resolution; wait past that boundary.
       await new Promise((r) => setTimeout(r, 1100));
       const result = await appSettingsRepo.update("default", {
-        enableWorktrees: false,
+        showToolCalls: false,
       });
       expect(result!.updatedAt.getTime()).toBeGreaterThan(
         before.updatedAt.getTime(),

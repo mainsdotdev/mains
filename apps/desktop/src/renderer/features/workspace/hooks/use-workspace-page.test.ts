@@ -6,7 +6,7 @@ import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { Provider, useDispatch, useSelector } from "react-redux";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createContext, createElement, useContext, type ComponentProps, type ReactNode } from "react";
+import { createContext, createElement, useContext, useLayoutEffect, type ComponentProps, type ReactNode } from "react";
 import workspaceReducer, {
   activateWorkspaceView,
   setActiveTab,
@@ -126,7 +126,7 @@ vi.mock("./use-workspace-data", () => ({
   useWorkspaceData: (_provider?: string, _mode?: string, paneWorkspaceId?: string) => ({
     workspaceId: paneWorkspaceId ?? mocks.workspaceId,
     selectedWorkspace: paneWorkspaceId ?? mocks.workspaceId ?? "",
-    currentWorkspace: null,
+    currentWorkspace: mocks.workspaceId ? { id: mocks.workspaceId, projectId: "project", rootPath: "/repo", accountId: "account-1" } : null,
     workspaces: [],
     providers: ["claude_code", "codex", "cursor", "opencode"]
       .filter((id) => id !== mocks.disabledProviderId).map((id) => ({ id })),
@@ -158,10 +158,12 @@ vi.mock("./use-run-operations", () => ({
     error: null,
     createVoiceConversation: async (...args: unknown[]) => {
       const id = await mocks.createVoiceConversation(...args);
+      if (typeof args[0] === "object") return id;
       return id ? registerNewRun(id) : null;
     },
     executeRun: async (...args: unknown[]) => {
       const id = await mocks.executeRun(...args);
+      if (typeof args[1] === "object") return id;
       return id ? registerNewRun(id) : null;
     },
     continueRun: mocks.continueRun,
@@ -234,11 +236,10 @@ beforeEach(() => {
   }));
 });
 
-function workspacePage(
-  providerId = "claude_code",
+function workspaceHarness(
+  providerId: string,
   runDirectoryDrafts: WorkspaceState["runDirectoryDrafts"] = {},
   routedRunId?: string,
-  mirroredSpaceIds?: string[],
 ) {
   const store = configureStore({
     reducer: {
@@ -265,6 +266,16 @@ function workspacePage(
         ? createElement(Routes, null, createElement(Route, { path: "/code/runs/:runId", element: children }))
         : children)),
   );
+  return { store, wrapper };
+}
+
+function workspacePage(
+  providerId = "claude_code",
+  runDirectoryDrafts: WorkspaceState["runDirectoryDrafts"] = {},
+  routedRunId?: string,
+  mirroredSpaceIds?: string[],
+) {
+  const { store, wrapper } = workspaceHarness(providerId, runDirectoryDrafts, routedRunId);
   return { store, wrapper, ...renderHook(() => ({
     ...useWorkspacePage(providerId, !!mirroredSpaceIds, mirroredSpaceIds),
     navigation: useAppNavigation(),
@@ -272,6 +283,148 @@ function workspacePage(
     pathname: useLocation().pathname,
   }), { wrapper }) };
 }
+
+describe("Code worktree drafts", () => {
+  const source = { kind: "chat-worktree" as const, projectId: "project", workspaceId: "ws-1",
+    operationId: "ws-next", expectedBranch: "feature", includeChanges: false };
+
+  it("keeps a failed first send across agent selection, then jumps to the worktree without inserting into the source", async () => {
+    mocks.mode = "developer";
+    mocks.workspaceId = "ws-1";
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
+    const page = workspacePage("codex");
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
+    expect(page.result.current.chatWorktree).toBeUndefined();
+    act(() => {
+      page.result.current.changeChatWorktree!(source);
+      page.result.current.setGoal("Work here");
+    });
+    expect(mocks.executeRun).not.toHaveBeenCalled();
+    act(() => page.result.current.handleDraftSpaceChange("claude-space"));
+    await waitFor(() => expect(page.result.current.contextParts.providerId).toBe("claude_code"));
+    expect(page.result.current.chatWorktree).toEqual(source);
+    await act(async () => { expect(await page.result.current.handleExecute()).toBeNull(); });
+    expect(page.result.current.goal).toBe("Work here");
+    expect(page.result.current.pathname).toBe("/code/ws-1");
+    expect(page.result.current.chatWorktree).toEqual(source);
+    mocks.executeRun.mockResolvedValueOnce("created");
+    await act(async () => { expect(await page.result.current.handleExecute()).toBe("created"); });
+    expect(mocks.executeRun).toHaveBeenCalledTimes(2);
+    for (const args of mocks.executeRun.mock.calls) {
+      expect(args.slice(0, 3)).toEqual(["Work here", { source, accountId: "account-1", rootPath: "/repo" }, "claude_code"]);
+    }
+    expect(page.result.current.pathname).toBe("/code/ws-next");
+    expect(page.store.getState().workspace.pendingRunId).toBe("created");
+    expect(page.result.current.runs).toHaveLength(0);
+    expect(page.result.current.chatWorktree).toBeUndefined();
+    expect(page.result.current.goal).toBe("");
+    expect(page.result.current.currentEvents).toEqual([expect.objectContaining({ content: "Work here" })]);
+    expect(page.result.current.showNewRunTab).toBe(false);
+
+    mocks.workspaceId = source.operationId;
+    const created = { ...run, id: "created", workspaceId: source.operationId, mode: "developer" };
+    mocks.checkCanResume.mockResolvedValue(true);
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [created] });
+    mocks.getById.mockResolvedValue({ success: true, data: created });
+    page.rerender();
+    await waitFor(() => expect(page.result.current.composerRun?.id).toBe(created.id));
+    await waitFor(() => expect(page.result.current.canResume).toBe(true));
+    expect(page.store.getState().workspace.pendingRunId).toBeNull();
+    act(() => page.result.current.setGoal("Follow up"));
+    await act(async () => { await page.result.current.handleExecute(); });
+    expect(mocks.continueRun.mock.calls[0].slice(0, 2)).toEqual([created.id, "Follow up"]);
+    expect(mocks.executeRun).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("keeps the first prompt in every frame of a slow worktree switch (promoted draft=%s)", async (promoted) => {
+    mocks.mode = "developer";
+    mocks.workspaceId = source.workspaceId;
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
+    const { store, wrapper } = workspaceHarness("codex");
+    const frames: string[][] = [];
+    const page = renderHook(() => {
+      const ws = useWorkspacePage("codex");
+      useLayoutEffect(() => {
+        frames.push(ws.showEmptyState || ws.showNewRunTab || ws.isEmptyStatePending
+          ? [] : ws.currentEvents.map((event) => event.content));
+      });
+      return ws;
+    }, { wrapper });
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
+    if (promoted) {
+      const viewKey = workspaceViewKey(page.result.current.contextParts);
+      act(() => store.dispatch(setPrimaryChatDraft({ viewKey, id: "side", spaceId: "codex-space" })));
+    }
+    const created = { ...run, id: "worktree-run", providerId: "codex", workspaceId: source.operationId,
+      mode: "developer", status: "running", goal: "Fix the layout" };
+    let start!: (id: string) => void;
+    mocks.executeRun.mockImplementation(() => new Promise((resolve) => { start = resolve; }));
+    act(() => {
+      page.result.current.changeChatWorktree!(source);
+      page.result.current.setGoal(created.goal);
+    });
+    let sending!: Promise<string | null>;
+    act(() => { sending = page.result.current.handleExecute(); });
+    await waitFor(() => expect(mocks.executeRun).toHaveBeenCalledOnce());
+    const preview = page.result.current.currentEvents[0];
+    expect(preview.worktree).toEqual({ workspaceId: source.operationId, baseBranch: source.expectedBranch, includeChanges: false });
+    const clientPromptId = preview.metadata!.clientPromptId;
+    frames.length = 0;
+    await act(async () => { start(created.id); await sending; });
+    expect(page.result.current.currentEvents).toEqual([preview]);
+
+    let loadRuns!: () => void;
+    mocks.getByWorkspace.mockImplementation(() => new Promise((resolve) => {
+      loadRuns = () => resolve({ success: true, data: [created] });
+    }));
+    mocks.getById.mockResolvedValue({ success: true, data: created });
+    mocks.getArtifacts.mockResolvedValue({ success: true, data: [] });
+    mocks.workspaceId = source.operationId;
+    page.rerender();
+    expect(page.result.current.runsLoaded).toBe(false);
+    expect(page.result.current.isSubmitting).toBe(true);
+    expect(page.result.current.currentEvents).toEqual([preview]);
+    await act(async () => { loadRuns(); });
+    await waitFor(() => expect(page.result.current.activeRunId).toBe(created.id));
+    expect(page.result.current.currentEvents).toEqual([preview]);
+    mocks.getArtifacts.mockResolvedValue({ success: true, data: [
+      { id: 41, runId: created.id, kind: "user-prompt", content: created.goal, metadata: { clientPromptId }, createdAt: new Date() },
+    ] });
+    await act(async () => { await page.result.current.history.loadLatest(); });
+    expect(page.result.current.currentEvents).toEqual([expect.objectContaining({ content: created.goal })]);
+    expect(page.result.current.currentEvents[0].id).not.toBe(preview.id);
+    for (const frame of frames) expect(frame).toEqual([created.goal]);
+    mocks.workspaceId = source.workspaceId;
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [] });
+    page.rerender();
+    await waitFor(() => expect(page.result.current.showNewRunTab).toBe(true));
+    expect(page.result.current.currentEvents).toHaveLength(0);
+  });
+
+  it("does not duplicate a pending send or take over a chat selected during setup", async () => {
+    mocks.mode = "developer";
+    mocks.workspaceId = "ws-1";
+    const existing = { ...run, providerId: "codex", workspaceId: "ws-1", mode: "developer" };
+    mocks.getByWorkspace.mockResolvedValue({ success: true, data: [existing] });
+    mocks.getById.mockResolvedValue({ success: true, data: existing });
+    let finish!: (id: string) => void;
+    mocks.executeRun.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const page = workspacePage("codex");
+    await waitFor(() => expect(page.result.current.composerRun?.id).toBe(existing.id));
+    act(() => page.store.dispatch(openNewRunTab()));
+    act(() => { page.result.current.changeChatWorktree!(source); page.result.current.setGoal("Start"); });
+    let pending!: Promise<string | null>;
+    act(() => { pending = page.result.current.handleExecute(); });
+    await waitFor(() => expect(mocks.executeRun).toHaveBeenCalledOnce());
+    await act(async () => { expect(await page.result.current.handleExecute()).toBeNull(); });
+    act(() => page.result.current.handleSelectRunTab(existing.id));
+    await act(async () => { finish("new-run-id"); await pending; });
+    expect(page.result.current.activeTab).toBe(existing.id);
+    expect(page.result.current.pathname).toBe("/code/ws-1");
+    expect(page.store.getState().workspace.pendingRunId).toBeNull();
+    expect(mocks.executeRun).toHaveBeenCalledOnce();
+  });
+});
 
 it.each(["codex", "claude_code"])("keeps both companion chats in the active layout when %s sends", async (providerId) => {
   mocks.mode = "developer";

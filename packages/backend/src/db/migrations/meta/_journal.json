@@ -449,6 +449,13 @@
       "when": 1798278329440,
       "tag": "0063_run_session_history",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1798355715459,
+      "tag": "0064_project_wait_for_setup",
+      "breakpoints": true
     }
   ]
 }

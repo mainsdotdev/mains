@@ -18,7 +18,7 @@ const invoke = vi.fn(async () => ok(settings));
 beforeEach(() => {
   settings = {
     id: "settings", accountId: "account", activeSpaceId: "before",
-    enableWorktrees: false, showToolCalls: true, preventSleepDuringRuns: false,
+    showToolCalls: true, preventSleepDuringRuns: false,
     notifyOnRunComplete: false, notifyOnToolApproval: false, showMenuBarIcon: false,
     commitInstructions: "", prInstructions: "", createdAt: 0, updatedAt: 0,
   };

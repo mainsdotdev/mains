@@ -1,4 +1,6 @@
-import { lazy, Suspense, useState, type Ref } from "react";
+import { lazy, Suspense, useContext, useState, type Ref } from "react";
+import { createPortal } from "react-dom";
+import { EditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import { Text } from "@/components/ui";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { isPreviewableImagePath } from "../lib/previewable-image";
@@ -19,6 +21,7 @@ interface EditorContentProps {
 }
 
 export function EditorContent({ className = "", saveRef }: EditorContentProps) {
+  const toolbarHost = useContext(EditorToolbarHost);
   const [diffStyle, setDiffStyle] = useState<ReviewDiffStyle>("unified");
   const activeWorkspaceId = useAppSelector((state) => state.workspace.activeWorkspaceId);
   const selectedFile = useAppSelector((state) => state.workspace.selectedFile);
@@ -130,11 +133,12 @@ export function EditorContent({ className = "", saveRef }: EditorContentProps) {
   }
 
   if (isDiff) {
+    const toggle = <DiffLayoutToggle diffStyle={diffStyle} onStyleChange={setDiffStyle} />;
     return (
       <div className={`relative flex flex-col h-full noscrollbar ${className}`}>
-        <div className="flex shrink-0 items-center justify-end px-3 pt-1">
-          <DiffLayoutToggle diffStyle={diffStyle} onStyleChange={setDiffStyle} />
-        </div>
+        {toolbarHost === undefined
+          ? <div className="flex shrink-0 items-center justify-end px-3 pt-1">{toggle}</div>
+          : toolbarHost && createPortal(toggle, toolbarHost)}
         <div className="flex-1 min-h-0 my-2 overflow-hidden noscrollbar">
           <Suspense fallback={null}>
             <DiffViewer

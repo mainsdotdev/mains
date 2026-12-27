@@ -7,7 +7,6 @@ import {
   Connect,
   Cursor,
   OpenCode,
-  FolderGit,
   Keyboard,
   Playbooks,
   Relay,
@@ -21,7 +20,6 @@ import { getProviderVariant } from "@/lib/provider-variants";
 import { Claude, Globe } from "@/components/ui/icons/space";
 import GeneralSettings from "./components/general";
 import AppearanceSettings from "./components/appearance";
-import GitSettings from "./components/git";
 import { PlaceholderSection } from "./components/settings-layout";
 
 const ConnectionsSettings = lazy(
@@ -68,7 +66,6 @@ export type SettingsRouteId =
   | "schedules"
   | "security"
   | "claude"
-  | "git"
   | "projects"
   | "codex"
   | "codex-plugins"
@@ -112,7 +109,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { id: "playbooks", label: "Playbooks", icon: Playbooks, showInNav: true, navGroup: "features", Component: PlaybookSettings },
   { id: "atlas", label: "Atlas", icon: Globe, showInNav: true, navGroup: "features", Component: AtlasSettings },
   { id: "notifications", label: "Notifications", icon: Bell, showInNav: capabilities.nativeNotifications, navGroup: "app", Component: NotificationsSettings },
-  { id: "git", label: "Git", icon: FolderGit, showInNav: true, navGroup: "features", Component: GitSettings },
   { id: "lens", label: "Lens", icon: View, showInNav: capabilities.appshots, navGroup: "features", Component: LensSettings },
   { id: "shortcuts", label: "Keyboard Shortcuts", icon: Keyboard, showInNav: capabilities.windowChrome, navGroup: "app", Component: KeyboardShortcutsSettings },
   // Hidden for now: connections are managed from the /tasks sidebar. The section

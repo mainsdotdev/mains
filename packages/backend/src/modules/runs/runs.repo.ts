@@ -14,6 +14,7 @@ import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
 import { mayReplaceTitle, rememberAutomaticTitle, type AutomaticTitleSource } from "./automatic-titles";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
 import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
+import { WORKTREE_LOG_SOURCE, type WorktreeSummary } from "@mains/contracts/workspace-intake";
 import { forkedChatMentions, forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
@@ -1011,6 +1012,19 @@ export const runsRepo = {
       .from(runArtifacts).where(and(eq(runArtifacts.runId, runId),
         sql`${runArtifacts.kind} IN ('report', 'user-prompt', 'image', 'document', 'file')`))
       .orderBy(asc(runArtifacts.id)).all().map(mapArtifactRowToResponse);
+  },
+
+  // Setup can finish after the agent. Keep the creation row's id and time
+  // unchanged across completion, cancellation and retries.
+  writeWorktreeLog(runId: string, artifactId: number | undefined, worktree: WorktreeSummary): number {
+    const metadata = JSON.stringify({ source: WORKTREE_LOG_SOURCE, worktree });
+    if (artifactId !== undefined) {
+      getDb().update(runArtifacts).set({ metadata })
+        .where(and(eq(runArtifacts.runId, runId), eq(runArtifacts.id, artifactId), eq(runArtifacts.kind, "log"))).run();
+      return artifactId;
+    }
+    return getDb().insert(runArtifacts).values({ runId, kind: "log", content: "Worktree created", metadata })
+      .returning({ id: runArtifacts.id }).get().id;
   },
 
   async insertArtifact(payload: CreateRunArtifactPayload): Promise<number> {

@@ -14,6 +14,7 @@ const ALLOWED_CREATE_FIELDS = new Set([
   "branches",
   "defaultBranch",
   "setupScript",
+  "waitForSetup",
   "runScript",
   "archiveScript",
   "icon",
@@ -29,12 +30,23 @@ const ALLOWED_UPDATE_FIELDS = new Set([
   "remoteOrigin",
   "defaultBranch",
   "setupScript",
+  "waitForSetup",
   "runScript",
   "archiveScript",
   "icon",
   "commitInstructions",
   "prInstructions",
 ]);
+
+function validateProjectSetup(obj: Record<string, unknown>): { valid: false; error: string } | undefined {
+  if (obj.setupScript != null && typeof obj.setupScript !== "string") {
+    return { valid: false, error: "setupScript must be a string when provided" };
+  }
+  if (obj.waitForSetup !== undefined && typeof obj.waitForSetup !== "boolean") {
+    return { valid: false, error: "waitForSetup must be a boolean" };
+  }
+  return undefined;
+}
 
 export function validateCreateProject(
   payload: unknown,
@@ -63,6 +75,9 @@ export function validateCreateProject(
     return { valid: false, error: "remoteOrigin must be a string when provided" };
   }
 
+  const setupError = validateProjectSetup(obj);
+  if (setupError) return setupError;
+
   // Strip unknown fields
   const sanitized: Record<string, unknown> = {};
   for (const key of Object.keys(obj)) {
@@ -82,6 +97,9 @@ export function validateUpdateProject(
   }
 
   const obj = payload as Record<string, unknown>;
+
+  const setupError = validateProjectSetup(obj);
+  if (setupError) return setupError;
 
   // Strip unknown fields
   const sanitized: Record<string, unknown> = {};

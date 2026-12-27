@@ -162,10 +162,7 @@ export const appSettings = sqliteTable("app_settings", {
     onDelete: "set null",
   }),
 
-  // Off for fresh installs: most people start on one repo and one branch, and
-  // the isolated copy only earns its keep once several tasks run at once. The
-  // default is read at insert time only, so installs that already carry a
-  // value — including everyone seeded before this flipped — keep theirs.
+  // Legacy column retained for existing databases. Project intake ignores it.
   enableWorktrees: integer("enable_worktrees", { mode: "boolean" })
     .notNull()
     .default(false),
@@ -385,6 +382,7 @@ export const projects = sqliteTable(
     remoteOrigin: text("remote_origin"), // normalized origin URL — null for local-only projects
     defaultBranch: text("default_branch"),
     setupScript: text("setup_script"),
+    waitForSetup: integer("wait_for_setup", { mode: "boolean" }).notNull().default(false),
     runScript: text("run_script"),
     archiveScript: text("archive_script"),
     icon: text("icon"), // "icon:rocket", "emoji:🚀", or null

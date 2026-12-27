@@ -122,7 +122,7 @@ export function PublishSection({ panel }: { panel: GitActionsPanel }) {
             <Caption tone="faint" className="mb-1 block">
               Repository
             </Caption>
-            <div className="flex items-center gap-1.5 rounded-lg bg-primary-100/40 px-2.5 dark:bg-primary-800/40">
+            <div className="flex items-center gap-1.5 rounded-xl bg-primary-50 px-3 dark:bg-primary-950">
               <Github className="size-3.5 shrink-0 text-primary-500" />
               <Text as="span" size="xs" tone="faint" className="shrink-0">
                 github.com/

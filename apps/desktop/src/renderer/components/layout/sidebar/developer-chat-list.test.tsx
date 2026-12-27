@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BridgeAuthStatus } from "@mains/contracts/bridge-auth";
 import type { ChatSection } from "@mains/contracts/chat-sections";
+import { CHANNELS } from "@mains/contracts/channels";
+import * as nativeImages from "@/lib/native-control-image";
 import * as platform from "@/lib/platform";
 import { setTransport, resetTransport } from "@/lib/transport";
 import type { Project, RecentRun, Workspace } from "@/lib/redux/api";
@@ -78,7 +80,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(searchQuery = "") {
+function setup(searchQuery = "", workspaceStates = gitStates) {
   const store = configureStore({ reducer: { workspace: workspaceReducer, appSettings: appSettingsReducer,
     backends: () => ({ activeBackendId: null }), [baseApi.reducerPath]: baseApi.reducer },
     middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(baseApi.middleware) });
@@ -89,7 +91,7 @@ function setup(searchQuery = "") {
   const onAddProject = vi.fn();
   const view = (workspaces: Workspace[]) => <Provider store={store}><MemoryRouter initialEntries={["/code/local"]}>
     <SidebarContent isLoadingWorkspaces={false} onNewChatInCollection={vi.fn()} onCreateCollection={vi.fn()}
-      workspaces={workspaces} gitStateByWorkspaceId={gitStates} searchQuery={searchQuery}
+      workspaces={workspaces} gitStateByWorkspaceId={workspaceStates} searchQuery={searchQuery}
       onAddProject={onAddProject} pendingClones={[]} onCancelClone={vi.fn()} onRetryClone={vi.fn()} onDismissClone={vi.fn()} />
     <Location />
   </MemoryRouter></Provider>;
@@ -97,7 +99,68 @@ function setup(searchQuery = "") {
   return { store, onAddProject, updateWorkspaces: (workspaces: Workspace[]) => rerender(view(workspaces)) };
 }
 
+function installWorkspaceApps(kind = "ipc") {
+  const invoke = vi.fn().mockResolvedValue({ success: true, data: [
+    { id: "finder", name: "Finder", icon: null },
+    { id: "cursor", name: "Cursor", icon: "mains-appicon://icon/cursor.png" },
+  ] });
+  setTransport({ kind, invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  return invoke;
+}
+
 describe("developer project chat sidebar", () => {
+  it("opens the selected chat's worktree from the first macOS menu without switching chats", async () => {
+    const invoke = installWorkspaceApps();
+    vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
+    vi.spyOn(nativeImages, "nativeAppIconPng").mockResolvedValue("cursor-png");
+    const openInApp = vi.fn();
+    const showDropdown = vi.fn().mockResolvedValue({ success: true, data: 4 });
+    vi.stubGlobal("api", { app: { showDropdown }, shell: { openInApp } });
+    setup();
+    expect(invoke).not.toHaveBeenCalledWith(CHANNELS.shell.getInstalledApps, []);
+    const row = screen.getByRole("button", { name: /^Fix login/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
+
+    await waitFor(() => expect(showDropdown).toHaveBeenCalledOnce());
+    expect(showDropdown.mock.calls[0][0].items).toContainEqual(expect.objectContaining({
+      label: "Open with", submenu: [
+        expect.objectContaining({ label: "Finder", choice: 3 }),
+        expect.objectContaining({ label: "Cursor", iconPng: "cursor-png", choice: 4 }),
+      ],
+    }));
+    expect(openInApp).toHaveBeenCalledExactlyOnceWith("cursor", worktree.rootPath);
+    expect(state.jump).not.toHaveBeenCalled();
+  });
+
+  it("shares app discovery between chats and opens the pinned checkout in Finder", async () => {
+    const invoke = installWorkspaceApps();
+    const openPath = vi.fn();
+    vi.stubGlobal("api", { shell: { openPath } });
+    state.chats[0].pinnedAt = Date.now();
+    setup();
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /^Fix login/ }));
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.shell.getInstalledApps, []);
+    const row = screen.getByRole("button", { name: /^Review changes/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Open with" }), { key: "ArrowRight" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Finder" }));
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(local.rootPath);
+    expect(invoke.mock.calls.filter(([channel]) => channel === CHANNELS.shell.getInstalledApps)).toHaveLength(1);
+    expect(screen.queryByRole("menu", { name: "Chat actions" })).toBeNull();
+  });
+
+  it.each(["missing", "remote"])("skips local apps for a %s workspace", (source) => {
+    const invoke = installWorkspaceApps(source === "remote" ? "ws" : "ipc");
+    const states = new Map(gitStates);
+    if (source === "missing") states.set("tree", { ...gitStates.get("tree")!, pathExists: false });
+    setup("", states);
+    const row = screen.getByRole("button", { name: /^Fix login/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Chat options" }));
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Open with" })).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith(CHANNELS.shell.getInstalledApps, []);
+  });
+
   it("uses macOS menus for project actions, sections and checked sources", async () => {
     vi.spyOn(platform, "useCapabilities").mockReturnValue({ ...platform.capabilities, macWindowChrome: true });
     const showDropdown = vi.fn()

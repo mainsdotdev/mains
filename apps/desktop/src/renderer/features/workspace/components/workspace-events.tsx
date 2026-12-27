@@ -60,6 +60,7 @@ import type { ForkTarget } from "../lib/fork-conversation";
 const EMPTY_TURNS: RunTurn[] = [];
 import { isIssueTab, getIssueEntityId, isNewRunTab } from "../lib/repo-utils";
 import { AsciiLoader } from "./ascii-loader";
+import { WorktreeCard, type WorktreeView } from "./worktree-card";
 import { selectActiveTool } from "../lib/select-active-tool";
 import { selectActiveCompaction } from "../lib/select-active-compaction";
 import { ProviderAuthNotice } from "./provider-auth-notice";
@@ -385,6 +386,21 @@ interface WorkspaceEventsProps {
   history?: TranscriptHistory;
 }
 
+// The transcript list remounts when the first prompt becomes a saved run.
+// Keep this short visual minimum across that boundary, once per new send.
+function usePreparingWorktreeId(first: RunEvent | undefined) {
+  const [intro, setIntro] = useState<{ promptId: string; workspaceId?: string }>();
+  if (first?.worktree && first.id.startsWith("pending-prompt:") && first.id !== intro?.promptId) {
+    setIntro({ promptId: first.id, workspaceId: first.worktree.workspaceId });
+  }
+  useEffect(() => {
+    if (!intro?.workspaceId) return;
+    const timer = setTimeout(() => setIntro({ promptId: intro.promptId }), 500);
+    return () => clearTimeout(timer);
+  }, [intro]);
+  return intro?.workspaceId;
+}
+
 export function WorkspaceEvents({
   hideTurnChanges = false,
   appearance = "default",
@@ -394,6 +410,7 @@ export function WorkspaceEvents({
   runs,
   activeTab,
   currentEvents,
+  currentWorkspace,
   isSubmitting = false,
   eventsEndRef,
   issueTabs,
@@ -425,7 +442,16 @@ export function WorkspaceEvents({
   const transcriptProviderId = activeRun?.providerId ?? descriptor.providerId;
   const sourceRunId = runHandoffSourceId(activeRun?.configSnapshot);
   const [viewCache] = useState(createTranscriptViewCache);
-  const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(activeTab) : null, [isRunTabActive, activeTab, viewCache]);
+  // The first prompt is replaced by persisted history while details may
+  // already be open. Keep the disclosure tied to its checkout across the swap.
+  const [worktreeView, setWorktreeView] = useState<{ workspaceId: string; view: WorktreeView }>();
+  const preparingWorktreeId = usePreparingWorktreeId(currentEvents[0]);
+  const preparingWorktree = isSubmitting && !activeRun && !!currentEvents[0]?.worktree;
+  // A new worktree moves through new-run, editor and the selected run while
+  // displaying the same first message. Keep its list and scroll position mounted.
+  const firstId = currentEvents[0]?.id;
+  const transcriptKey = firstId?.startsWith("pending-prompt:") ? firstId : activeTab;
+  const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(transcriptKey) : null, [isRunTabActive, transcriptKey, viewCache]);
   const { data: providerModels = [], refetch: refetchModels, isFetching: isFetchingModels } = useGetProviderModelsQuery(
     transcriptProviderId,
     { skip: !!replica || !activeRun },
@@ -585,7 +611,7 @@ export function WorkspaceEvents({
   // the transcript renders, so it can address a turn by group index.
   const turnMarkers = useMemo(() => buildTurnMarkers(eventGroups), [eventGroups]);
   const { container: transcriptRef, onScroll: onTranscriptScroll, page: pageHistory, onResize: onTranscriptResize, landOnMessage } = useTranscriptScroll(
-    activeTab, currentEvents, hasRunContent, history, transcriptView,
+    transcriptKey, currentEvents, hasRunContent, history, transcriptView,
   );
   const canSearch = isRunTabActive && !!activeRunId && !!history?.loadAt && (!replica || replica.online === true);
   const search = useChatSearch(canSearch ? activeRunId : null);
@@ -694,6 +720,14 @@ export function WorkspaceEvents({
       if (!group) return null;
       const modelChange = modelChanges.get(index);
       const firstEvent = group.events[0];
+      if (group.type === "worktree" && firstEvent?.worktree) {
+        const summary = firstEvent.worktree;
+        return <WorktreeCard key={group.id} summary={summary} pending={firstEvent.id.startsWith("pending-prompt:")}
+          workspace={currentWorkspace} readOnly={!!replica || !!currentWorkspace?.isReplica || !!activeRun?.isReplica}
+          showPreparing={preparingWorktreeId === summary.workspaceId}
+          view={worktreeView?.workspaceId === summary.workspaceId ? worktreeView.view : "auto"}
+          onViewChange={(view) => setWorktreeView({ workspaceId: summary.workspaceId, view })} />;
+      }
       const searchArtifact = chatSearchArtifactId(firstEvent);
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
@@ -826,6 +860,11 @@ export function WorkspaceEvents({
       providerModels,
       activeCompaction,
       selectedArtifact,
+      currentWorkspace,
+      preparingWorktreeId,
+      worktreeView,
+      setWorktreeView,
+      replica,
     ],
   );
 
@@ -931,7 +970,7 @@ export function WorkspaceEvents({
                   {history.loading ? "Loading earlier messages…" : history.error ? "Retry loading messages" : "Load earlier messages"}
                 </button>
               )}
-              <TranscriptList key={activeTab} rows={transcriptRows} onResize={onTranscriptResize}
+              <TranscriptList key={transcriptKey} rows={transcriptRows} onResize={onTranscriptResize}
                 tail={showSampledFollowUp
                   ? <div ref={attachFollowUp} className="empty:hidden" />
                   : undefined} />
@@ -944,7 +983,7 @@ export function WorkspaceEvents({
                   isRechecking={isFetchingAccountInfo || isFetchingModels}
                 />
               )}
-              {isRunning && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
+              {isRunning && !preparingWorktree && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
                 ? (sleeping || !hasStreamingResponse) && <AssistantTypingIndicator assistant={assistant} queued={activeRun?.status === "queued"} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} sleeping={sleeping} />
                 : !activeCompaction && (sleeping || latestThinking || activeTool || !hasStreamingResponse) &&
                   <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} sleeping={sleeping} />)}

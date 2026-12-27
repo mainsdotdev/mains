@@ -30,6 +30,25 @@ it.each(["persist", "reject", "unmount"])("owns image previews independently of 
   expect(revokeObjectURL.mock.calls.filter(([url]) => url === "blob:submitted-image")).toHaveLength(1);
 });
 
+it("does not show a pending worktree prompt after leaving its source or in another backend", () => {
+  const source = { ownerKey: "draft", viewKey: "local/source", activeRunId: null as string | null,
+    pendingRunId: null as string | null, events: [] as RunEvent[], runs: [], historical: false };
+  const view = renderHook((input) => useSubmittedPrompts(input), { initialProps: source });
+  const target = { ...source, ownerKey: "new-draft", viewKey: "local/worktree", pendingRunId: "run" };
+  act(() => {
+    const id = view.result.current.begin("Work here", [], [], null);
+    view.result.current.accept(id, "run", target.viewKey);
+  });
+  view.rerender(target);
+  expect(view.result.current.hasSubmittedPrompt).toBe(true);
+  view.rerender({ ...source, pendingRunId: "run" });
+  expect(view.result.current.hasSubmittedPrompt).toBe(false);
+  view.rerender({ ...target, activeRunId: "run", viewKey: "remote/worktree" });
+  expect(view.result.current.hasSubmittedPrompt).toBe(false);
+  view.rerender({ ...target, activeRunId: "run", pendingRunId: null });
+  expect(view.result.current.hasSubmittedPrompt).toBe(true);
+});
+
 it("shows a mentioned chat in the message before it is saved", () => {
   const view = renderHook(() => useSubmittedPrompts({ ownerKey: "draft", viewKey: "local/workspace", activeRunId: null, events: [], runs: [], historical: false }));
   const chat = { runId: "login", title: "Fix login", providerId: "codex" };

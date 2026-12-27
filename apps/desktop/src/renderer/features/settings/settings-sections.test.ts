@@ -57,12 +57,13 @@ describe("Settings sections", () => {
       "general", "appearance", "backends", "notifications", "shortcuts",
     ]);
     expect(features.items.map((item) => item.id)).toEqual([
-      "playbooks", "atlas", "git", "lens", "dashboard", "archive",
+      "playbooks", "atlas", "lens", "dashboard", "archive",
     ]);
     expect(getSettingsSection("lens").label).toBe("Lens");
     expect(getSettingsSection("shortcuts").label).toBe("Keyboard Shortcuts");
     expect(getSettingsSection("notifications").label).toBe("Notifications");
     expect(getSettingsSection("backends").label).toBe("Connect");
+    expect(getSettingsRouteId("git")).toBe("general");
     expect(getSettingsRouteId("personalization")).toBe("general");
   });
 

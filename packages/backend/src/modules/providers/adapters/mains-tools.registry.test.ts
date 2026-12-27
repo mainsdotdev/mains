@@ -125,13 +125,19 @@ describe("mains tool registry — mode dimension", () => {
     expect(toCodexDynamicTools("chat").map((tool) => tool.name)).toEqual(["ReadChat", "AtlasReadPage"]);
   });
 
-  it("gives every agent ReadChat in Code", () => {
+  it("gives every agent ReadChat and workspace setup in Code", () => {
     for (const provider of Object.values(PROVIDER_IDS)) {
       const names = provider === PROVIDER_IDS.claude ? toClaudeTools(CTX).map((tool) => tool.name)
         : provider === PROVIDER_IDS.codex ? toCodexDynamicTools().map((tool) => tool.name)
           : toMcpToolDefs("developer", provider).map((tool) => tool.name);
       expect(names).toContain("ReadChat");
+      expect(names).toContain("WaitForWorkspaceSetup");
     }
+  });
+
+  it("does not allow the model to select another workspace for setup", async () => {
+    await expect(dispatchMainsTool("WaitForWorkspaceSetup", { workspaceId: "ws_2" }, CTX)).rejects.toThrow("Invalid arguments");
+    await expect(dispatchMainsTool("WaitForWorkspaceSetup", {}, { ...CTX, workspaceId: null })).rejects.toThrow("Code workspace");
   });
 
   it("every tool's modes list (when present) only names known modes", () => {

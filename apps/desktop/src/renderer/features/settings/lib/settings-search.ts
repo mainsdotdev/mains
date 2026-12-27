@@ -55,11 +55,6 @@ export const SETTINGS_SEARCH = {
     provider: setting("provider", "Provider", "bookmarks"),
     model: setting("model", "Model", "bookmarks"),
   },
-  git: {
-    worktrees: setting("worktrees", "Worktrees", "isolated workspace branch"),
-    commitInstructions: setting("commit-instructions", "Commit Instructions", "prompt message"),
-    prInstructions: setting("pr-instructions", "PR Template Instructions", "pull request prompt"),
-  },
   lens: {
     windowCapture: setting("window-capture", "Window Capture", "screenshot appshot"),
     shortcut: setting("shortcut", "Keyboard Shortcut", "hotkey"),

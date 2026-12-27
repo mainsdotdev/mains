@@ -2,11 +2,16 @@
 
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetTransport } from "@/lib/transport/registry";
+import { toast } from "@/components/ui";
+import { WORKTREE_CANCELED } from "@mains/contracts/workspace-intake";
 
 const mocks = vi.hoisted(() => ({
   mode: "developer" as "developer" | "work" | "chat",
   transport: { kind: "ipc", invoke: vi.fn() },
   dispatch: vi.fn(),
+  createWorktree: vi.fn(),
+  register: vi.fn(),
   execute: vi.fn(),
   fork: vi.fn(),
   continue: vi.fn(),
@@ -42,6 +47,7 @@ vi.mock("@/lib/redux/hooks", () => ({
 vi.mock("@/lib/redux/api", () => ({
   workspaceApi: {
     util: { invalidateTags: vi.fn() },
+    endpoints: { createWorkspaceFromSource: { initiate: mocks.createWorktree } },
   },
 }));
 
@@ -58,6 +64,8 @@ beforeEach(() => {
   mocks.transport = { kind: "ipc", invoke: vi.fn() };
   mocks.mode = "developer";
   mocks.dispatch.mockReset();
+  mocks.createWorktree.mockReset();
+  mocks.register.mockReset().mockImplementation(async (runId: string) => runId);
   mocks.execute.mockReset();
   mocks.fork.mockReset().mockResolvedValue({ success: true, data: { runId: "branch" } });
   mocks.continue.mockReset();
@@ -80,12 +88,85 @@ function renderOperations(sideChatParentId?: string) {
   return renderHook(() =>
     useRunOperations({
       sideChatParentId,
-      registerNewRun: async (runId) => runId,
+      registerNewRun: mocks.register,
       loadRunDetails: vi.fn(),
       onRunUpdated: vi.fn(),
     }),
   );
 }
+
+describe("starting a new Code worktree", () => {
+  const target = {
+    source: { kind: "chat-worktree" as const, workspaceId: "original", projectId: "project",
+      operationId: "next", expectedBranch: "topic", includeChanges: false },
+    rootPath: "/repo", accountId: "account-1",
+  };
+  const checkout = { id: "next", rootPath: "/trees/next", projectId: "project", accountId: "account-1", worktreeAttemptId: "attempt",
+    metadata: { worktree: { enabled: true } } };
+
+  it("waits for setup and launches only in the prepared workspace, moving in-repo context with it", async () => {
+    let ready!: (workspace: typeof checkout) => void;
+    const prepared = new Promise<typeof checkout>((resolve) => { ready = resolve; });
+    mocks.dispatch.mockReturnValue({ unwrap: () => prepared });
+    const { result } = renderOperations();
+    let pending!: Promise<string | null>;
+    await act(async () => {
+      pending = result.current.executeRun("Fix this", target, "codex", "model", undefined, [
+        { kind: "file", type: "file", name: "example", fullPath: "/repo/example" },
+      ], null, ["/repo/sub", "/repo-other/sub"]);
+    });
+    expect(mocks.createWorktree).toHaveBeenCalledWith({ accountId: "account-1", source: target.source }, { track: false });
+    expect(mocks.execute).not.toHaveBeenCalled();
+    await act(async () => { ready(checkout); expect(await pending).toBe("run-1"); });
+    expect(mocks.execute).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: "next", worktreeAttemptId: "attempt", providerId: "codex", model: "model", goal: "Fix this",
+      contextFiles: [{ path: "/trees/next/example", type: "file" }],
+      additionalDirectories: ["/trees/next/sub", "/repo-other/sub"],
+    }));
+    expect(mocks.register).not.toHaveBeenCalled();
+  });
+
+  it("returns to the draft without a failure toast or a run when preparation is canceled", async () => {
+    const { result } = renderOperations();
+    vi.mocked(toast.error).mockClear();
+    mocks.dispatch.mockReturnValueOnce({ unwrap: async () => { throw WORKTREE_CANCELED; } });
+    await act(async () => { expect(await result.current.executeRun("Fix", target, "codex")).toBeNull(); });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to the source on setup failure, stale destination or old server", async () => {
+    const { result } = renderOperations();
+    const send = () => result.current.executeRun("Fix", target, "codex");
+    mocks.dispatch.mockReturnValueOnce({ unwrap: async () => { throw "Setup failed"; } })
+      .mockReturnValueOnce({ unwrap: async () => ({ ...checkout, id: "original" }) });
+    await act(async () => { expect(await send()).toBeNull(); });
+    expect(result.current.error).toBe("Setup failed");
+    await act(async () => { expect(await send()).toBeNull(); });
+    mocks.transport = { kind: "ws", invoke: vi.fn().mockResolvedValue({ success: true, data: { capabilities: [] } }) };
+    await act(async () => { expect(await send()).toBeNull(); });
+    expect(mocks.createWorktree).toHaveBeenCalledTimes(2);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it("uses the same setup gate when the first input is voice", async () => {
+    const { result } = renderOperations();
+    mocks.dispatch.mockReturnValue({ unwrap: async () => checkout });
+    await act(async () => { expect(await result.current.createVoiceConversation(target)).toBe("voice-run"); });
+    expect(mocks.createRealtimeConversation).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "next", worktreeAttemptId: "attempt" }));
+    expect(mocks.register).not.toHaveBeenCalled();
+  });
+
+  it("stops the launch if the connected backend changes during setup", async () => {
+    const { result } = renderOperations();
+    mocks.dispatch.mockReturnValue({ unwrap: async () => { resetTransport(); return checkout; } });
+    await act(async () => { expect(await result.current.executeRun("Fix", target, "codex")).toBeNull(); });
+    expect(result.current.error).toContain("connected computer changed");
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+});
 
 describe("side chat creation", () => {
   it("keeps the workspace and sends the parent id only on a supporting host", async () => {

@@ -17,7 +17,7 @@ const appQuery = vi.hoisted(() => ({ apps: [] as InstalledApp[] }));
 
 // The row only needs these two reads; neither is what the branch editor is
 // about, so they are stubbed rather than backed by a store.
-vi.mock("@/lib/redux/api", () => ({
+vi.mock("@/lib/redux/api/shellApi", () => ({
   useGetInstalledAppsQuery: () => ({ data: appQuery.apps, isLoading: false }),
 }));
 vi.mock("@/lib/redux/api/workspaceApi", () => ({

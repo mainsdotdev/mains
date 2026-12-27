@@ -5,6 +5,7 @@ export type IconPickerMode = "emoji" | "icon";
 export interface FormState {
   defaultBranch: string;
   setupScript: string;
+  waitForSetup: boolean;
   runScript: string;
   archiveScript: string;
   commitInstructions: string;
@@ -20,6 +21,7 @@ export interface FormState {
 
 export type FormAction =
   | { type: "SYNC_PROJECT"; project: any }
+  | { type: "SET_WAIT_FOR_SETUP"; value: boolean }
   | { type: "SET_FIELD"; field: "defaultBranch" | "setupScript" | "runScript" | "archiveScript" | "commitInstructions" | "prInstructions"; value: string }
   | { type: "SET_ICON"; icon: string; iconMode: IconPickerMode }
   | { type: "SET_ICON_COLOR"; iconColor: string }
@@ -77,6 +79,7 @@ function parseProjectIcon(iconStr: string | null | undefined): ParsedProjectIcon
 export const initialFormState: FormState = {
   defaultBranch: "",
   setupScript: "",
+  waitForSetup: false,
   runScript: "",
   archiveScript: "",
   commitInstructions: "",
@@ -104,6 +107,7 @@ export function formReducer(state: FormState, action: FormAction): FormState {
         prevProject: action.project,
         defaultBranch: action.project?.defaultBranch ?? "",
         setupScript: action.project?.setupScript ?? "",
+        waitForSetup: action.project?.waitForSetup ?? false,
         runScript: action.project?.runScript ?? "",
         archiveScript: action.project?.archiveScript ?? "",
         commitInstructions: action.project?.commitInstructions ?? "",
@@ -115,6 +119,8 @@ export function formReducer(state: FormState, action: FormAction): FormState {
         isDirty: false,
       };
     }
+    case "SET_WAIT_FOR_SETUP":
+      return { ...state, waitForSetup: action.value, isDirty: true };
     case "SET_FIELD":
       return { ...state, [action.field]: action.value, isDirty: true };
     case "SET_ICON":

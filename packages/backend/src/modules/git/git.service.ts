@@ -62,6 +62,8 @@ export interface WorktreeImportOptions {
   projectName?: string;
   branchName?: string;
   baseBranch?: string;
+  /** Pin a chat checkout to the source HEAD captured before worktree creation. */
+  startCommit?: string;
 }
 
 export interface DirectImportResult {
@@ -542,15 +544,14 @@ export const gitService = {
     assertRef(baseBranch);
     assertRef(branchName);
 
-    // Prefer the local integration branch, but allow origin/HEAD to resolve to
-    // a remote-only branch in repos that have never checked it out locally.
-    const localBranches = await git.branchLocal();
-    const baseRef = localBranches.all.includes(baseBranch)
-      ? baseBranch
-      : `origin/${baseBranch}`;
-
-    // Create the import branch (staying in the source repo).
-    await git.raw(["branch", branchName, baseRef]);
+    let baseRef = options.startCommit;
+    if (baseRef !== undefined) {
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseRef)) throw new Error("Invalid worktree start commit");
+    } else {
+      // A project's default branch may exist only on origin.
+      const localBranches = await git.branchLocal();
+      baseRef = localBranches.all.includes(baseBranch) ? baseBranch : `origin/${baseBranch}`;
+    }
 
     // Worktree lands under a project subfolder when a projectName is given.
     const parentDir = options.projectName
@@ -560,7 +561,7 @@ export const gitService = {
       fs.mkdirSync(parentDir, { recursive: true });
     }
     const worktreePath = path.join(parentDir, worktreeName);
-    await git.raw(["worktree", "add", worktreePath, branchName]);
+    await git.raw(["worktree", "add", "-b", branchName, worktreePath, baseRef]);
 
     // Tracking info from the worktree context.
     const status: StatusResult = await getGit(worktreePath).status();

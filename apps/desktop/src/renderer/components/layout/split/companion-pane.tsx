@@ -182,6 +182,7 @@ export function CompanionPane({ pane, setLayout, owner, groupId, accountId, succ
   return <CompanionContext.Provider value>
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-2xl bg-primary dark:bg-primary-950">
       <ShellHeader divider actions={<>
+        {pane.kind === "editor" && toolbar.actions}
         {chrome?.minimize}
         {(pane.kind !== "chat" || chrome?.canCloseChat) && <ClosePaneButton title={pane.title} onClose={closeEditor} />}
       </>}>
