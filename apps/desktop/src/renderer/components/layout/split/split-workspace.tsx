@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button, ErrorBoundary, Muted } from "@/components/ui";
 import { Drag, Minus } from "@/components/ui/icons";
-import { PaneFocusContext } from "@/hooks/pane-context";
+import { PaneFocusContext, PaneVisibleContext } from "@/hooks/pane-context";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { LAYOUT_PANEL_ANIM_MS } from "@/lib/layout";
@@ -191,18 +191,20 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
         landing === key && "z-(--z-panel-toggle)")}
       style={active && show ? tracks[position].style : undefined}>
       <PaneChromeContext.Provider value={chrome}>
-        <PaneFocusContext.Provider value={active ? focused === key : show}>
-          {pane.kind === "preview" ? resource :
-            pane.kind === "terminal" ? show && <ErrorBoundary level="route" key={pane.instanceId}>
-              <Suspense fallback={<Muted>Opening terminal…</Muted>}>
-                <WorkspaceTerminal pane={pane} focused={focused === key && !restoring} onAddSelection={controller.addTerminalSelection} />
-              </Suspense>
-            </ErrorBoundary> :
-            <OpenSplitContext.Provider value={controller.open}>
-              {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
-                successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} onChatBusy={controller.setChatBusy} closeWorkspaceChatPane={controller.closeWorkspaceChatPane} />}
-            </OpenSplitContext.Provider>}
-        </PaneFocusContext.Provider>
+        <PaneVisibleContext.Provider value={show}>
+          <PaneFocusContext.Provider value={active ? focused === key : show}>
+            {pane.kind === "preview" ? resource :
+              pane.kind === "terminal" ? show && <ErrorBoundary level="route" key={pane.instanceId}>
+                <Suspense fallback={<Muted>Opening terminal…</Muted>}>
+                  <WorkspaceTerminal pane={pane} focused={focused === key && !restoring} onAddSelection={controller.addTerminalSelection} />
+                </Suspense>
+              </ErrorBoundary> :
+              <OpenSplitContext.Provider value={controller.open}>
+                {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
+                  successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} onChatBusy={controller.setChatBusy} closeWorkspaceChatPane={controller.closeWorkspaceChatPane} />}
+              </OpenSplitContext.Provider>}
+          </PaneFocusContext.Provider>
+        </PaneVisibleContext.Provider>
       </PaneChromeContext.Provider>
     </div>;
   }

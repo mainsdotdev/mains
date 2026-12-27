@@ -4,6 +4,7 @@ import { getTransport } from "@/lib/transport";
 import { isExitPlanApproval, submitPlanDecision } from "../lib/plan-approval";
 import type { ToolApprovalRequest } from "./use-tool-approval";
 import type { useWorkspacePage } from "./use-workspace-page";
+import { useShownRequest } from "./use-waiting-chats";
 
 export function usePlanApproval({ ws, approval, accountId, planExit }: {
   ws: Pick<ReturnType<typeof useWorkspacePage>, "activeRunId" | "composerRun" | "conversationSettings" | "handleSettingsConfigChange">;
@@ -12,6 +13,8 @@ export function usePlanApproval({ ws, approval, accountId, planExit }: {
   planExit?: PlanExitConfig;
 }) {
   const planApproval = isExitPlanApproval(approval) ? approval : undefined;
+  // The transcript's plan card answers this one instead of the dialog.
+  useShownRequest(planApproval?.runId);
   const runId = ws.activeRunId ?? ws.composerRun?.id;
   const transport = getTransport();
   const { conversationSettings: { config }, handleSettingsConfigChange } = ws;

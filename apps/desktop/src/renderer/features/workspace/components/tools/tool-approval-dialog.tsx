@@ -11,6 +11,7 @@ import {
 } from "./elicitation-form";
 import { parseElicitationSchema } from "@mains/backend/shared/mcp-elicitation";
 import type { ToolApprovalRequest } from "../../hooks";
+import { useShownRequest } from "../../hooks/use-waiting-chats";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { ToolInputPreview } from "./tool-input-preview";
 import { resolveTool } from "../../lib/resolve-tool";
@@ -260,6 +261,7 @@ function ParamRow({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 export function ToolApprovalDialog(props: ToolApprovalDialogProps) {
+  useShownRequest(props.request.runId);
   const [revision, advance] = useReducer((value: number) => value + 1, 0);
   useLayoutEffect(() => onTransportChange(advance), []);
   const identity = `${props.request.requestId}:${props.request.approvalToken ?? ""}:${revision}`;

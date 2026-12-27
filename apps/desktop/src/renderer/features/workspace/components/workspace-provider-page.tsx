@@ -54,6 +54,7 @@ import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
 import { useOpenChatMention } from "../hooks/use-open-chat-mention";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
+import { useShownRequest } from "../hooks/use-waiting-chats";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
@@ -525,6 +526,8 @@ function InteractiveWorkspaceProviderPage({
   useVoiceChatPresence(!browserChatOnly && !floatingPanel.isExpanded && !useCenteredPromptLayout
     && !ws.showEmptyState && !ws.isEmptyStatePending
     ? ws.activeRun?.id ?? null : null);
+  // The browser's separate chat window shows the request itself.
+  useShownRequest(floatingPanel.isExpanded && floatingPanel.nativeOverlay && floatingPanel.chatVisible ? currentApproval?.runId : null);
   const browserSelectedRun = reviewActive ? ws.composerRun ?? null : ws.activeRun?.id === ws.activeRunId
     ? ws.activeRun
     : null;

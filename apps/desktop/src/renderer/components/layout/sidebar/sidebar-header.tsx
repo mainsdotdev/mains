@@ -8,6 +8,7 @@ import {
   requestCommandMenu,
   subscribeCommandMenuOpen,
 } from "@/features/command-menu/command-menu-bridge";
+import { useWaitingChatCount } from "@/features/workspace/hooks/use-waiting-chats";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
 
@@ -29,6 +30,8 @@ export function SidebarHeader({
     subscribeCommandMenuOpen,
     getCommandMenuOpen,
   );
+  const waitingCount = useWaitingChatCount();
+  const waiting = waitingCount > 0 && `${waitingCount} ${waitingCount === 1 ? "chat needs" : "chats need"} you`;
   return (
     <div className="flex w-full items-center gap-1">
       <Text as="h2" size="base" weight="medium" className="shrink-0 px-2 font-sf-expanded">
@@ -46,19 +49,20 @@ export function SidebarHeader({
       <Button
         variant="bare"
         onClick={requestCommandMenu}
-        tooltip="Search Mains"
+        tooltip={waiting ? `Search Mains · ${waiting}` : "Search Mains"}
         tooltipShortcut={commandMenuShortcut}
         tooltipPosition="bottom"
-        aria-label="Search Mains"
+        aria-label={waiting ? `Search Mains, ${waiting}` : "Search Mains"}
         aria-haspopup="dialog"
         aria-expanded={commandMenuOpen}
-        className={`flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-accent/40 ${
+        className={`relative flex size-8 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:ring-2 focus-visible:ring-accent/40 ${
           commandMenuOpen
             ? "bg-primary-200/90 text-primary-900 dark:bg-primary-800/80 dark:text-primary-50"
             : "text-primary-600 hover:bg-primary-300/20 dark:text-primary-400 dark:hover:bg-primary/10"
         }`}
       >
         <Search aria-hidden="true" className="size-4" filled={commandMenuOpen} />
+        {waiting && <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-warning" />}
       </Button>
     </div>
   );

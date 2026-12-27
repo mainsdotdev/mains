@@ -68,7 +68,7 @@ Existing GitHub Copilot conversations are available as read-only history.
 - **Spaces** — Keep separate defaults for the agents and modes you use.
 - **Sessions and handoffs** — Resume or fork supported sessions. Each chat remembers its own draft, model, effort, and permission settings. Switch to a compatible agent in an idle chat and continue with a summary of the work so far.
 - **Approvals and steering** — Answer approval requests in a chat, from notifications, from the Mac menu bar, or on a paired iPhone. In Codex, steer an active turn or queue your next message.
-- **Search Mains** (`⌥⌘K`) — Reopen recent chats and favorites, search conversations, or jump to Atlas items, Mates, Playbooks, and commands.
+- **Search Mains** (`⌥⌘K`) — See which chats need you, are running or were used last, reopen favorites, search conversations, or jump to Atlas items, Mates, Playbooks, and commands.
 - **Conversation sharing** — From desktop or iPhone, create a read-only link to a chat and choose which files to include. Links expire after 30 days and can be turned off sooner. [Conversation sharing guide](apps/shares/README.md)
 
 ### Save and repeat work

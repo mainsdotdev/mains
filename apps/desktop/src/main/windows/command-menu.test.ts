@@ -70,6 +70,7 @@ describe("native search panel IPC", () => {
         ],
       },
       { id: "settings:atlas", title: "Atlas", symbol: "gearshape", iconPng: "invalid-image" },
+      { id: "result:run:1", title: "Chat", symbol: "bubble", meta: "Approval needed", status: "waiting" },
     ];
     await handler()(sender, { kind: "open", session: 1, snapshot: { ...snapshot, rows } });
     const [, payload] = mock.show.mock.calls[0];
@@ -82,6 +83,7 @@ describe("native search panel IPC", () => {
         ],
       },
       { id: "settings:atlas", title: "Atlas", symbol: "gearshape", actions: [] },
+      { id: "result:run:1", title: "Chat", symbol: "bubble", meta: "Approval needed", status: "waiting", actions: [] },
     ]);
   });
 

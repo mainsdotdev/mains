@@ -289,6 +289,16 @@ export const runsApi = baseApi.injectEndpoints({
       providesTags: ["Runs", "RunsRecent", "Collections"],
     }),
 
+    /** Runs named by an event, for callers whose bounded lists left them out. */
+    getRunsByIds: builder.query<Run[], string[]>({
+      async queryFn(ids, _api, _extra, baseQuery) {
+        const replies = await Promise.all(ids.map((id) =>
+          baseQuery({ handler: CHANNELS.runs.getById, args: [id], timeoutMs: 10_000 })));
+        return { data: replies.flatMap(({ data }) => data ? [data as Run] : []) };
+      },
+      providesTags: ["Runs"],
+    }),
+
     /** Chats offered in the composer's `@` menu. */
     listMentionableChats: builder.query<MentionableChat[], MentionableChatsQuery>({
       query: (input) => ({
@@ -622,6 +632,7 @@ export const {
   useListRecentRunsQuery,
   useListMentionableChatsQuery,
   useGetRunByIdQuery,
+  useGetRunsByIdsQuery,
   useLazyGetRunByIdQuery,
   useListRunOutputFilesQuery,
   useGetRunsByAccountQuery,

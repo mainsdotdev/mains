@@ -3,7 +3,7 @@
  * survived structured clone over IPC, a unix timestamp (seconds from SQLite,
  * milliseconds from JS), or an ISO string.
  */
-function toDate(date: string | number | Date): Date {
+export function toDate(date: string | number | Date): Date {
   if (date instanceof Date) return date;
   if (typeof date === "number") {
     return new Date(date < 1e12 ? date * 1000 : date);

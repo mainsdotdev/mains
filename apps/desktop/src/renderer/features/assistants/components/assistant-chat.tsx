@@ -14,6 +14,7 @@ import { useSentPrompts } from "@/features/workspace/hooks/use-sent-prompts";
 import { useStreamingEvents } from "@/features/workspace/hooks/use-streaming-events";
 import { useVoiceChatPresence } from "@/features/workspace/hooks/use-voice-chat-presence";
 import { useToolApproval } from "@/features/workspace/hooks/use-tool-approval";
+import { useShownRequest } from "@/features/workspace/hooks/use-waiting-chats";
 import { ComposerOwnerContext } from "@/hooks/pane-context";
 import { useComposerContext } from "@/features/workspace/hooks/use-composer-context";
 import { PluginLogoProvider } from "@/features/workspace/hooks/use-plugin-logos";
@@ -150,6 +151,8 @@ export function AssistantChat({ assistant, welcome, animateWelcome, welcomeName,
   };
   const { pendingApprovals, respond } = useToolApproval(run && belongs && !archived ? [run] : []);
   const approval = pendingApprovals.find(item => item.runId === chatRunId);
+  // The browser's separate chat window shows the request itself.
+  useShownRequest(expanded && chatVisible && browser.nativeOverlay && !inBrowserWindow ? approval?.runId : null);
   const bound = useRef(true);
   const eventsEndRef = useRef<HTMLDivElement>(null!);
   const [followUpAnchor, setFollowUpAnchor] = useState<FollowUpAnchor | null>(null);

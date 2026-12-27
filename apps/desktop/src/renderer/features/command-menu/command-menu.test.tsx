@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Provider } from "react-redux";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GlobalSearchResult } from "@mains/contracts/search";
 import appSettings, { setSidebarCollapsed } from "@/lib/redux/slices/appSettingsSlice";
 import commandMenuPins from "@/lib/redux/slices/commandMenuPinsSlice";
@@ -15,11 +15,13 @@ import type { IconComponent } from "@/lib/icon-registry";
 import { ClosedProjectFolder } from "@/components/layout/sidebar/project-icon";
 import { TerminalActionsContext } from "@/components/layout/split/terminal-actions";
 import { SETTINGS_NAV_GROUPS } from "@/features/settings/settings-sections";
+import { resetTransport, setTransport } from "@/lib/transport";
 import type { NativeCommandMenuEvent, NativeCommandMenuRequest } from "../../../shared/native-command-menu";
 import { setCommandMenuOpen } from "./command-menu-bridge";
 import { CommandMenu } from "./command-menu";
 
-const { hits, draft, loadAtlas, pageAddition, recentRuns, projects, collections, activeSpace } = vi.hoisted(() => {
+const { hits, draft, loadAtlas, pageAddition, recentRuns, live, projects, collections, activeSpace } = vi.hoisted(() => {
+  const hoursAgo = (hours: number) => Date.now() - hours * 3_600_000;
   const base = { title: "Weekly review", subtitle: null, snippet: null, updatedAt: 0 };
   return {
     hits: [
@@ -42,13 +44,14 @@ const { hits, draft, loadAtlas, pageAddition, recentRuns, projects, collections,
       { id: "home", name: "Home", rootPath: "/sample/home", icon: null },
     ],
     collections: [{ id: "collection-1", name: "Release plans" }],
+    live: { requests: [] as unknown[], active: [] as unknown[] },
     recentRuns: [
-      { id: "run-1", title: "Repository chat", workspaceId: "workspace-1", mode: "developer", providerId: "codex", previousProviderIds: ["claude_code"] },
-      { id: "run-2", title: "Collection chat", collectionId: "collection-1", mode: "work", providerId: "claude_code" },
-      { id: "run-3", title: "Archived workspace chat", workspaceId: "archive-1", mode: "developer", providerId: "cursor" },
-      { id: "run-4", title: "Standalone chat", mode: "chat", providerId: "opencode" },
-      { id: "run-5", title: "Fifth chat", mode: "developer", providerId: "antigravity" },
-      { id: "run-6", title: "Sixth chat", mode: "developer", providerId: "copilot_cli" },
+      { id: "run-1", title: "Repository chat", updatedAt: hoursAgo(1), workspaceId: "workspace-1", mode: "developer", providerId: "codex", previousProviderIds: ["claude_code"] },
+      { id: "run-2", title: "Collection chat", updatedAt: hoursAgo(2), collectionId: "collection-1", mode: "work", providerId: "claude_code" },
+      { id: "run-3", title: "Archived workspace chat", updatedAt: hoursAgo(3), workspaceId: "archive-1", mode: "developer", providerId: "cursor" },
+      { id: "run-4", title: "Standalone chat", updatedAt: hoursAgo(4), mode: "chat", providerId: "opencode" },
+      { id: "run-5", title: "Fifth chat", updatedAt: hoursAgo(5), mode: "developer", providerId: "antigravity" },
+      { id: "run-6", title: "Sixth chat", updatedAt: hoursAgo(6), mode: "developer", providerId: "copilot_cli" },
     ],
   };
 });
@@ -56,7 +59,9 @@ const { hits, draft, loadAtlas, pageAddition, recentRuns, projects, collections,
 vi.mock("@/lib/redux/api", () => ({
   useGetAccountQuery: () => ({ currentData: { id: "account-1" } }),
   useGetRunArtifactsQuery: () => ({}),
-  useGetRunsQuery: () => ({ currentData: recentRuns }),
+  useGetRunsQuery: (_limit: number, { skip }: { skip: boolean }) => ({ currentData: skip ? undefined : recentRuns, refetch: vi.fn() }),
+  useListActiveRunsQuery: (_input: unknown, { skip }: { skip: boolean }) => ({ currentData: skip ? undefined : live.active, refetch: vi.fn() }),
+  useGetRunsByIdsQuery: () => ({}),
   useListWorkspacesQuery: () => ({ currentData: [{ id: "workspace-1", name: "Main repository" }] }),
   useListArchivedWorkspacesQuery: () => ({ currentData: [{ id: "archive-1", name: "Previous repository" }] }),
   useListCollectionsQuery: (_input: unknown, { skip }: { skip: boolean }) => ({
@@ -64,6 +69,9 @@ vi.mock("@/lib/redux/api", () => ({
   }),
   useListProjectsQuery: () => ({ currentData: projects }),
   useGlobalSearchQuery: (_input: unknown, { skip }: { skip: boolean }) => ({ currentData: skip ? [] : hits }),
+}));
+vi.mock("@/features/workspace/hooks/use-tool-approval", () => ({
+  useToolApproval: () => ({ pendingApprovals: live.requests }),
 }));
 vi.mock("@/lib/platform", async (load) => ({
   ...await load<typeof import("@/lib/platform")>(), isElectron: true,
@@ -92,9 +100,17 @@ const brandColors = {
   "--color-codex": "#0169CC",
   "--color-gemini": "#4285F4",
 };
+beforeEach(() => setTransport({
+  kind: "test", status: () => "connected", onStatusChange: () => () => {},
+  invoke: async () => ({ success: true, data: [] }), subscribe: () => () => {},
+}));
 afterEach(() => {
   setCommandMenuOpen(false);
+  cleanup();
+  resetTransport();
   activeSpace.mode = "developer";
+  live.requests = [];
+  live.active = [];
   vi.unstubAllGlobals();
   for (const token of Object.keys(brandColors)) document.documentElement.style.removeProperty(token);
   if (scrollIntoView) HTMLElement.prototype.scrollIntoView = scrollIntoView;
@@ -114,12 +130,13 @@ it("publishes five recent chats with context names and colored provider badges t
   await waitFor(() => {
     const request = present.mock.lastCall?.[0];
     const rows = request && request.kind !== "close" ? request.snapshot.rows : [];
-    const recent = rows.filter((row) => "meta" in row && row.meta === "Recent");
+    expect(rows[0]).toEqual({ heading: "Activity" });
+    const recent = rows.slice(1, rows.findIndex((row, index) => index > 0 && "heading" in row));
     expect(recent.map((row) => "id" in row && row.id)).toEqual([
       "result:run:run-1", "result:run:run-2", "result:run:run-3", "result:run:run-4", "result:run:run-5",
     ]);
     expect(recent).toMatchObject([
-      { subtitle: "Main repository", iconLabel: "Codex", badgePng: expect.stringContaining('style="color:#0169CC"') },
+      { subtitle: "Main repository", iconLabel: "Codex", meta: "1h", badgePng: expect.stringContaining('style="color:#0169CC"') },
       { subtitle: "Release plans", iconLabel: "Claude", badgePng: expect.stringContaining('style="color:#D97757"') },
       { subtitle: "Previous repository", iconLabel: "Cursor" },
       { subtitle: null, iconLabel: "OpenCode" },
@@ -135,6 +152,26 @@ it("publishes five recent chats with context names and colored provider badges t
     });
     expect(recent[0]).toMatchObject({ badgePng: expect.stringContaining('fill-opacity="0.16"') });
   });
+});
+
+it("opens with a waiting chat already first, ahead of running and recent ones", async () => {
+  const waiting = { ...recentRuns[5], id: "waiting", title: "Old chat", status: "running", updatedAt: 1 };
+  live.requests = [{ requestId: "request-1", runId: "waiting", kind: "tool_approval", toolName: "Bash", timestamp: 1 }];
+  live.active = [waiting, { ...recentRuns[3], status: "running" }];
+  const present = vi.fn(async (_request: NativeCommandMenuRequest) => ({ success: true, data: true }));
+  vi.stubGlobal("api", { app: { commandMenu: { present, onEvent: () => () => {} } } });
+  const store = configureStore({ reducer: { workspace: workspaceReducer, backends: () => ({ activeBackendId: null }) } });
+  render(<Provider store={store}><MemoryRouter><CommandMenu /></MemoryRouter></Provider>);
+  act(() => setCommandMenuOpen(true));
+
+  await waitFor(() => expect(present).toHaveBeenCalled());
+  const first = present.mock.calls.map(([request]) => request).find((request) => request.kind === "open");
+  expect(first?.kind === "open" && first.snapshot.rows.slice(0, 4)).toMatchObject([
+    { heading: "Activity" },
+    { id: "result:run:waiting", meta: "Approval needed", status: "waiting" },
+    { id: "result:run:run-4", meta: "Running", status: "running" },
+    { id: "result:run:run-1", meta: "1h" },
+  ]);
 });
 
 it("shows the recent chat context and provider in the web dialog", async () => {
