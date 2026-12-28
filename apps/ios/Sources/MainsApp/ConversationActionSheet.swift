@@ -157,7 +157,7 @@ private struct ConversationShareSheet: View {
                         Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                     } else {
                         Button("Include files", systemImage: "paperclip") { choosingFiles = true }
-                            .labelStyle(.iconOnly)
+                            .labelStyle(ConversationShareIconLabelStyle())
                             .buttonBorderShape(.circle)
                             .buttonStyle(.glass)
                             .frame(width: 44, height: 44)
@@ -187,7 +187,7 @@ private struct ConversationShareSheet: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .multilineTextAlignment(.center)
                     Button("Close", systemImage: "xmark") { dismiss() }
-                        .labelStyle(.iconOnly)
+                        .labelStyle(ConversationShareIconLabelStyle())
                         .buttonBorderShape(.circle)
                         .buttonStyle(.glass)
                         .frame(width: 44, height: 44)
@@ -353,6 +353,13 @@ private extension ConversationShare.PreviewTheme {
     }
 }
 
+/// Gives the share sheet's round glass buttons one size, whatever the symbol's own shape.
+private struct ConversationShareIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration).labelStyle(.iconOnly).frame(minWidth: 24, minHeight: 24)
+    }
+}
+
 private struct ConversationShareCardPreview: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
@@ -379,7 +386,7 @@ private struct ConversationShareCardPreview: View {
                     Spacer()
                     Button("Next background", systemImage: "chevron.right") { onStep(1) }
                 }
-                .labelStyle(.iconOnly)
+                .labelStyle(ConversationShareIconLabelStyle())
                 .font(.system(size: 17, weight: .semibold))
                 .buttonBorderShape(.circle)
                 .buttonStyle(.glass)

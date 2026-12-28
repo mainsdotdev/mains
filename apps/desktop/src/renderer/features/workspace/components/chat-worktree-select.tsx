@@ -1,6 +1,6 @@
 import type { ChatWorktreeSource } from "@mains/contracts/workspace-intake";
 import { Button, DropdownMenu, DropdownMenuItem, Text, type DropdownMenuProps } from "@/components/ui";
-import { ArrowUp, Diff, ProjectFolderOpen, Worktree } from "@/components/ui/icons";
+import { ArrowUp, CurrentCheckout, Diff, Worktree } from "@/components/ui/icons";
 
 interface ChatWorktreeSelectProps {
   position: DropdownMenuProps["position"] | null;
@@ -22,7 +22,7 @@ export function ChatWorktreeSelect({
   const changed = !!value && value.expectedBranch !== branch;
   const worktreeSelected = !!value && !changed;
   const includesChanges = worktreeSelected && value.includeChanges;
-  const Icon = value ? Worktree : ProjectFolderOpen;
+  const Icon = value ? Worktree : CurrentCheckout;
   const progressLabel = waitForSetup ? "Preparing worktree and waiting for setup…" : "Preparing worktree…";
   const label = value ? "New worktree" : "Current workspace";
   const selectWorktree = (includeChanges: boolean) => {
@@ -65,7 +65,7 @@ export function ChatWorktreeSelect({
         initialFocus="selected" minWidth={232} className="w-72 max-w-[calc(100vw-1rem)]">
         <DropdownMenuItem selected={!value} indicator="none" className="px-2.5 py-1.5 gap-2"
           onClick={() => { onClose(); onChange(null); }}>
-          <ProjectFolderOpen aria-hidden="true" className="size-4 shrink-0" />
+          <CurrentCheckout aria-hidden="true" className="size-4 shrink-0" />
           <span className="min-w-0 text-left">Current workspace
             <Text as="span" tone="muted" size="xs" className="block">Use this checkout</Text>
           </span>
