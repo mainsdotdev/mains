@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Button, DropdownWrapper, Text, Tooltip } from "@/components/ui";
 import { useClickOutside } from "@/hooks/use-click-outside";
 import { useOverlayLifecycle } from "@/hooks/use-overlay-lifecycle";
@@ -11,6 +11,7 @@ import type {
 interface ContextUsageRingProps {
   usage: ContextUsageSnapshot | null;
   compactContext?: { disabled: boolean; onSelect: () => Promise<void> };
+  detailsFooter?: ReactNode;
 }
 
 type Tone = "normal" | "warn" | "critical";
@@ -193,7 +194,7 @@ function LegendRow({ row }: { row: ContextBreakdownRow }) {
  * Turns amber near the auto-compact threshold and red once the window is nearly
  * full.
  */
-export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProps) {
+export function ContextUsageRing({ usage, compactContext, detailsFooter }: ContextUsageRingProps) {
   const panelId = useId();
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -320,6 +321,7 @@ export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProp
           )}
         </Text>
       )}
+      {detailsFooter && <div className="border-t border-primary-950/10 pt-2 dark:border-primary-100/10">{detailsFooter}</div>}
     </Text>
   );
 
@@ -354,7 +356,8 @@ export function ContextUsageRing({ usage, compactContext }: ContextUsageRingProp
   const ringStyle = { width: size, height: size };
 
   if (!compactContext) return (
-    <Tooltip position="top-left" content={details} className="p-2.5 rounded-xl">
+    <Tooltip position="top-left" content={details} interactive={!!detailsFooter} constrainToViewport={!!detailsFooter}
+      className={`p-2.5 rounded-xl${detailsFooter ? " max-h-[calc(100vh-1rem)] overflow-y-auto" : ""}`}>
       <div className={ringClassName} style={ringStyle} role="meter" tabIndex={0}
         aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
         {ring}

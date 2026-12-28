@@ -8,6 +8,7 @@ import {
   type TooltipPosition,
 } from "@/components/ui";
 import { useGetProviderRateLimitsQuery } from "@/lib/redux/api/providersApi";
+import { buildAntigravityUsageRows } from "../lib/antigravity-usage";
 import { buildClaudeUsageRows } from "../lib/claude-usage";
 import { buildCodexUsageRows } from "../lib/codex-usage";
 import {
@@ -16,39 +17,39 @@ import {
   type ProviderUsageRow,
 } from "./provider-settings-shared";
 
-function ProviderUsageContent({
+export function ProviderUsageContent({
   providerId,
   name,
 }: {
   providerId: ProviderId;
-  name: string;
+  name?: string;
 }) {
-  // Mounted by Tooltip only after its hover delay. The shared query cache also
-  // avoids refetching when moving between spaces backed by the same provider.
+  // Mounted only when a tooltip opens. Antigravity's backend cache is retired
+  // by /usage, so reopening always checks that cache for a fresh snapshot.
   const { data, isLoading, isError } = useGetProviderRateLimitsQuery(
     providerId,
     {
-      refetchOnMountOrArgChange: 30,
+      refetchOnMountOrArgChange: providerId === PROVIDER_IDS.antigravity ? true : 30,
       pollingInterval: 60000,
       skipPollingIfUnfocused: true,
     },
   );
   const rows: ProviderUsageRow[] =
-    providerId === PROVIDER_IDS.codex
-      ? buildCodexUsageRows(data)
-      : providerId === PROVIDER_IDS.claude
-        ? buildClaudeUsageRows(data)
-        : [data?.primary, data?.secondary].flatMap((window) =>
-            window ? [{ ...window, label: window.label ?? "Usage limit" }] : [],
-          );
+    providerId === PROVIDER_IDS.antigravity
+      ? buildAntigravityUsageRows(data)
+      : providerId === PROVIDER_IDS.codex
+        ? buildCodexUsageRows(data)
+        : providerId === PROVIDER_IDS.claude
+          ? buildClaudeUsageRows(data)
+          : [data?.primary, data?.secondary].flatMap((window) =>
+              window ? [{ ...window, label: window.label ?? "Usage limit" }] : [],
+            );
   const validRows = rows.filter((row) => row.usedPercent === null || Number.isFinite(row.usedPercent));
 
   return (
-    <div className="w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3">
+    <div className={name ? "w-64 max-w-[calc(100vw-3rem)] space-y-3 whitespace-normal p-3" : "space-y-2 whitespace-normal"}>
       <div className="flex items-center justify-between gap-3">
-        <Text as="span" size="xs" weight="medium">
-          {name}
-        </Text>
+        {name && <Text as="span" size="xs" weight="medium">{name}</Text>}
         <Text as="span" size="xxs" tone="subtle">
           Usage limits
         </Text>

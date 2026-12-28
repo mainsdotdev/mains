@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
+import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import AntigravitySettings from "./antigravity";
 
 const { mocks, useAccount } = vi.hoisted(() => {
   const mocks = {
     info: undefined as AccountInfo | undefined,
+    usage: null as RateLimitInfo | null,
     spaces: [] as { id: string; isArchived: boolean }[],
     installed: true,
     detectRefetch: vi.fn(),
@@ -27,6 +29,7 @@ const provider = { id: "antigravity", config: { effortLevel: "high", mode: "auto
 vi.mock("@/lib/redux/api/providersApi", () => ({
   useGetProviderAccountInfoQuery: useAccount,
   useGetProviderModelsQuery: () => ({ currentData: [], refetch: vi.fn() }),
+  useGetProviderRateLimitsQuery: () => ({ currentData: mocks.usage, isLoading: false, isError: false }),
 }));
 vi.mock("@/lib/transport", () => ({ appEvents: { providers: { onModelsUpdated: () => () => undefined } } }));
 vi.mock("@/lib/redux/api", () => ({
@@ -44,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   mocks.installed = true;
+  mocks.usage = null;
   mocks.spaces = [
     { id: "antigravity", isArchived: false },
     { id: "claude", isArchived: false },
@@ -136,4 +140,16 @@ it("shows the configured sign-in command and lets the user recheck", () => {
   expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
   expect(mocks.refetch).toHaveBeenCalledOnce();
+});
+
+it("shows remaining quota by model group and distinguishes an exhausted window", () => {
+  mocks.usage = { rateLimitsByLimitId: {
+    weekly: { limitName: "Gemini Models", primary: { label: "Weekly limit", usedPercent: 25 } },
+    daily: { limitName: "Gemini Models", primary: { label: "Daily limit", usedPercent: 100 } },
+  } };
+  showSettings();
+
+  expect(screen.getByText("Gemini Models")).toBeTruthy();
+  expect(screen.getByText("75% left")).toBeTruthy();
+  expect(screen.getByText("Limit reached")).toBeTruthy();
 });

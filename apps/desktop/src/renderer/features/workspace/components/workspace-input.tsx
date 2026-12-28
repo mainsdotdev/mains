@@ -77,6 +77,7 @@ import { InputToolbar } from "./input-toolbar";
 import { useHandoffPicker, type HandoffTargets } from "./handoff-model-select";
 import type { ComposerHandoff } from "../lib/run-handoff";
 import { ContextUsageRing } from "./context-usage-meter";
+import { ProviderUsageContent } from "@/features/settings/components/provider-usage-tooltip";
 import {
   ProviderAuthNotice,
   ProviderCliUpdateNotice,
@@ -1304,7 +1305,8 @@ export function WorkspaceInput({
       >
         {layout !== "floating" && contextUsage && (
           <div className="absolute left-full bottom-2.5 ml-3 z-10">
-            <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext} />
+            <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext}
+              detailsFooter={activeRun?.providerId === "antigravity" ? <ProviderUsageContent providerId="antigravity" /> : undefined} />
           </div>
         )}
         {sendTarget && (

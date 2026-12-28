@@ -1,14 +1,16 @@
 import { Button, CopyButton, Text } from "@/components/ui";
-import { useGetProviderAccountInfoQuery } from "@/lib/redux/api/providersApi";
+import { useGetProviderAccountInfoQuery, useGetProviderRateLimitsQuery } from "@/lib/redux/api/providersApi";
 import { getProviderVariant } from "@/lib/provider-variants";
 import type { AntigravityAdapterConfig } from "../../../../shared/adapter.types";
 import {
   ProviderAccountSection,
   ProviderCliSection,
   ProviderSettingsLayout,
+  ProviderUsageSection,
   useProviderSettings,
 } from "./provider-settings-shared";
 import { SettingsRow } from "./settings-layout";
+import { buildAntigravityUsageRows } from "../lib/antigravity-usage";
 
 const { providerId, label, authLoginCommand } = getProviderVariant("antigravity");
 
@@ -20,6 +22,12 @@ export default function AntigravitySettings() {
   const signedIn = account.currentData?.account?.type === "antigravity";
   const accountUnavailable = account.isError || !!cli?.outdated;
   const loginCommand = cli?.authLoginCommand ?? authLoginCommand;
+  const usage = useGetProviderRateLimitsQuery(providerId, {
+    skip: !signedIn || accountUnavailable,
+    pollingInterval: 60_000,
+    skipPollingIfUnfocused: true,
+    refetchOnMountOrArgChange: 30,
+  });
 
   return (
     <ProviderSettingsLayout
@@ -60,6 +68,14 @@ export default function AntigravitySettings() {
           </SettingsRow>
         )}
       </ProviderCliSection>
+      {signedIn && !accountUnavailable && (
+        <ProviderUsageSection
+          isLoading={usage.isLoading}
+          rows={buildAntigravityUsageRows(usage.currentData)}
+          readout="percentLeft"
+          notice={usage.isError ? "Couldn’t refresh Antigravity quota." : undefined}
+        />
+      )}
     </ProviderSettingsLayout>
   );
 }

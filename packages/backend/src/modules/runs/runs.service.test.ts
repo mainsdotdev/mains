@@ -4914,6 +4914,25 @@ describe("runsService", () => {
       expect(adapter.generateText).not.toHaveBeenCalled();
     });
 
+    it("keeps an idle Antigravity fork and its first continuation in the source checkout", async () => {
+      const workspace = createWorkspace(db);
+      const source = createRun(db, { id: "agy-source", providerId: "antigravity", mode: "developer",
+        workspaceId: workspace.id, status: "succeeded", sessionId: "agy-session" });
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "agy-fork" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      setupForkAdapter({ forkIdleSession, continueRun });
+      const execution = { workspaceId: workspace.id, cwd: workspace.rootPath };
+
+      const { runId } = await runsService.forkRun({ sourceRunId: source.id, accountId: source.accountId });
+      expect(forkIdleSession).toHaveBeenCalledWith(expect.objectContaining({ execution, sourceRunId: source.id }));
+      expect(await runsRepo.findRunById(runId)).toMatchObject({ workspaceId: workspace.id, sessionId: "agy-fork", goal: null });
+      expect(continueRun).not.toHaveBeenCalled();
+
+      await runsService.continueRun({ runId, accountId: source.accountId, message: "Try another approach" });
+      await flushBackground();
+      expect(continueRun).toHaveBeenCalledWith(expect.objectContaining({ runId, execution }), expect.any(Function));
+    });
+
     it("keeps the chats mentioned in the copied messages, and only those, readable in the fork", async () => {
       const source = sourceWithReplies();
       for (const id of ["early", "late"]) {

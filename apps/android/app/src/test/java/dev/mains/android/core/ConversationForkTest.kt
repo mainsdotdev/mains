@@ -63,6 +63,7 @@ class ConversationForkTest {
     assertNull(latest.resolve("claude_code", host))
     assertEquals(ForkAnchor.Whole, latest.resolve("claude_code", legacy))
     assertEquals(ForkAnchor.Whole, latest.resolve("cursor", host))
+    assertEquals(ForkAnchor.Whole, latest.resolve("antigravity", host))
     assertNull(targets.getValue("artifact:1").resolve("claude_code", legacy))
     assertNull(latest.resolve("codex", host.copy(idleFork = false)))
     assertNull(ReplyFork(latest = true).resolve("codex", host))
@@ -83,12 +84,14 @@ class ConversationForkTest {
   @Test fun inactiveLocalSourcesWithResolvedDeliveryAreRequired() {
     val state = ChatState(link = Link.ONLINE, directory = host, selectedId = chat.id)
     assertTrue(state.canFork)
+    val antigravity = chat.copy(provider = "antigravity")
+    assertTrue(state.copy(directory = host.copy(chats = listOf(antigravity))).canFork)
     assertFalse(state.copy(link = Link.OFFLINE).canFork)
     assertFalse(state.copy(unknownSettings = setOf(chat.id)).canFork)
     assertFalse(state.copy(approvals = ApprovalState(unconfirmed = setOf(chat.id))).canFork)
     assertFalse(state.copy(notice = Notice.UNKNOWN).canFork)
     for (source in listOf(chat.copy(status = "running"), chat.copy(status = "queued"), chat.copy(readOnly = true),
-        chat.copy(forkUnavailable = true), chat.copy(provider = "pi"), chat.copy(provider = "antigravity"))) {
+        chat.copy(forkUnavailable = true), chat.copy(provider = "pi"), antigravity.copy(forkUnavailable = true))) {
       assertFalse(state.copy(directory = host.copy(chats = listOf(source))).canFork)
     }
     val entry = QueueEntry(chat, "queued", emptyList(), host.settings(chat))

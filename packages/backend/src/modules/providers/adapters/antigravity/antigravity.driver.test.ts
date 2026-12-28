@@ -78,6 +78,9 @@ class FakeAgy extends EventEmitter {
   sessionId = "native-session";
   prompt?: Rpc;
   deletesSessions = true;
+  supportsFork = false;
+  forkSessionId: string | undefined = "native-fork";
+  commands?: unknown[];
   private model = "hydrogen";
   private mode = "default";
 
@@ -135,12 +138,23 @@ class FakeAgy extends EventEmitter {
         this.send({ id: request.id, result: {
           protocolVersion: 2,
           agentInfo: { name: "antigravity-acp", version: "1.5.22" },
-          agentCapabilities: { sessionCapabilities: { resume: {}, ...(this.deletesSessions ? { delete: {} } : {}) }, promptCapabilities: { image: this.acceptsImages } },
+          agentCapabilities: { sessionCapabilities: {
+            resume: {}, ...(this.deletesSessions ? { delete: {} } : {}), ...(this.supportsFork ? { fork: {}, close: {} } : {}),
+          }, promptCapabilities: { image: this.acceptsImages } },
         } });
         break;
       case "session/new":
       case "session/resume":
+        if (typeof request.params?.sessionId === "string") this.sessionId = request.params.sessionId;
+        if (this.commands) this.send({ method: "session/update", params: {
+          sessionId: this.sessionId,
+          update: { sessionUpdate: "available_commands_update", availableCommands: this.commands },
+        } });
         this.send({ id: request.id, result: { sessionId: this.sessionId, configOptions: configOptions(this.model, this.mode, this.permissionModes) } });
+        break;
+      case "session/fork":
+        if (this.forkSessionId) this.sessionId = this.forkSessionId;
+        this.send({ id: request.id, result: { sessionId: this.forkSessionId, configOptions: configOptions(this.model, this.mode, this.permissionModes) } });
         break;
       case "session/set_config_option":
         if (request.params?.configId === "model") this.model = String(request.params.value);
@@ -221,6 +235,176 @@ describe("Antigravity ACP Code provider", () => {
       expect(mocks.execFile.mock.calls.map(([binary, args]) => [binary, args])).toEqual(
         [["/test/agy", ["conversations", "clean", "--yes", "native-session"]]]);
     } finally { await driver.shutdown?.(); }
+  });
+
+  describe("native slash commands and quota", () => {
+    const execution = { workspaceId: "workspace-1", cwd: "/test/checkout" };
+
+    function advertise(commands: unknown[]) {
+      mocks.spawn.mockImplementationOnce(() => {
+        const child = Object.assign(new FakeAgy(permissionModes, acceptsImages, manualPrompts), { commands });
+        children.push(child);
+        queueMicrotask(() => child.emit("spawn"));
+        return child;
+      });
+    }
+
+    it("discovers early ACP command snapshots per workspace without sending a prompt", async () => {
+      advertise([{ name: "usage", description: "Usage" }, { name: "usage" }, { name: "compact", input: { hint: "[message]" } }]);
+      advertise([{ name: "custom" }]);
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        const expected = [{ name: "usage", description: "Usage", userFacing: true }, { name: "compact", argumentHint: "[message]", userFacing: true }];
+        await expect(driver.listCommands!(execution.cwd)).resolves.toEqual(expected);
+        await expect(driver.listCommands!(execution.cwd)).resolves.toEqual(expected);
+        await expect(driver.listCommands!("/test/other")).resolves.toEqual([{ name: "custom", userFacing: true }]);
+        expect(children).toHaveLength(2);
+        expect(children[0]?.requests.map(({ method }) => method)).toEqual(["initialize", "session/new", "session/delete"]);
+        expect(children[1]?.requests[1]?.params).toMatchObject({ cwd: "/test/other", mcpServers: [] });
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("sends bare /usage in the saved session and projects the returned context usage", async () => {
+      manualPrompts = true;
+      advertise([{ name: "usage" }]);
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        const session = await driver.resumeSession!({ runId: "run", accountId: "account", execution,
+          message: "/usage ", extraInstructions: "Standing instructions", model: "carbon" });
+        const events: WorkRunEvent[] = [];
+        const done = driver.executePrompt(session.session, session.prompt, (event) => { events.push(event); }, new AbortController().signal);
+        const child = children[0]!;
+        await vi.waitFor(() => expect(child.prompt?.params).toEqual({
+          sessionId: "native-session", prompt: [{ type: "text", text: "/usage" }],
+        }));
+        expect(child.requests.some(({ method }) => method === "session/set_config_option")).toBe(false);
+        child.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+          sessionId: "native-session", update: { sessionUpdate: "usage_update", used: 25, size: 100 },
+        } }) + "\n");
+        child.chunk("### Quota\n25% left");
+        child.finishPrompt(child.prompt!);
+        await expect(done).resolves.toMatchObject({ status: "succeeded" });
+        expect(events).toContainEqual({ type: "context_usage", totalTokens: 25, maxTokens: 100, percentage: 25 });
+        expect(events).toContainEqual(expect.objectContaining({ type: "artifact", kind: "report", content: "### Quota\n25% left" }));
+        await driver.cleanup!(session.session);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("does not send /usage as a model prompt on a CLI that does not advertise it", async () => {
+      advertise([{ name: "compact" }]);
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        await expect(driver.createSession({ runId: "run", accountId: "account", execution, goal: "/usage" }))
+          .rejects.toThrow("does not offer /usage over ACP");
+        expect(children[0]?.requests.map(({ method }) => method)).toEqual(["initialize", "session/new", "session/delete"]);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("keeps the selected slash command first and attaches instructions separately", async () => {
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        const session = await driver.createSession({ runId: "run", accountId: "account", execution,
+          goal: "/plan Update the tests", extraInstructions: "Use the project test runner." });
+        await driver.executePrompt(session.session, session.prompt, () => {}, new AbortController().signal);
+        expect(children[0]?.prompt?.params?.prompt).toEqual([
+          { type: "text", text: "/plan Update the tests" },
+          { type: "text", text: expect.stringContaining("Use the project test runner."), annotations: { audience: ["assistant"] } },
+        ]);
+        await driver.cleanup!(session.session);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("reads account quota from the CLI without creating an ACP session", async () => {
+      const stdout = JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets: [
+        { id: "gemini-weekly", name: "Weekly Limit Remaining", remaining_fraction: 0.75, reset_time: "2027-01-02T09:52:49Z" },
+        { id: "gemini-daily", name: "Daily", remaining_fraction: 0 },
+        { id: "unknown", remaining_fraction: null },
+      ] }] } } });
+      mocks.execFile.mockImplementationOnce((_binary, _args, _options, callback) => callback(null, stdout, ""));
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        await expect(driver.getRateLimits!()).resolves.toEqual({ limitId: "antigravity", rateLimitsByLimitId: {
+          "gemini-weekly": { limitId: "gemini-weekly", limitName: "Gemini Models", primary: {
+            label: "Weekly Limit Remaining", usedPercent: 25, resetsAt: Date.parse("2027-01-02T09:52:49Z") / 1000,
+          } },
+          "gemini-daily": { limitId: "gemini-daily", limitName: "Gemini Models", primary: { label: "Daily", usedPercent: 100 } },
+        } });
+        expect(mocks.execFile).toHaveBeenCalledExactlyOnceWith("/test/agy", ["usage", "--json"], expect.any(Object), expect.any(Function));
+        expect(mocks.spawn).not.toHaveBeenCalled();
+      } finally { await driver.shutdown?.(); }
+    });
+  });
+
+  describe("native forks", () => {
+    const execution = { workspaceId: "workspace-1", cwd: "/test/checkout" };
+    const request = { runId: "fork", sourceRunId: "source", accountId: "account", execution };
+
+    function forkCli(forkSessionId: string | undefined) {
+      mocks.spawn.mockImplementationOnce(() => {
+        const child = Object.assign(new FakeAgy(permissionModes, acceptsImages, manualPrompts), { supportsFork: true, forkSessionId });
+        children.push(child);
+        queueMicrotask(() => child.emit("spawn"));
+        return child;
+      });
+    }
+
+    it("creates an idle fork in the same checkout and resumes it with its own Mains tools", async () => {
+      forkCli("native-fork");
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        await expect(driver.forkIdleSession!(request)).resolves.toEqual({ sessionId: "native-fork" });
+        expect(mocks.run).toHaveBeenCalledWith("source");
+        expect(children[0]?.requests).toMatchObject([
+          { method: "initialize" },
+          { method: "session/fork", params: { sessionId: "native-session", cwd: execution.cwd, mcpServers: [] } },
+          { method: "session/close", params: { sessionId: "native-fork" } },
+        ]);
+        expect(children[0]?.exitCode).toBe(0);
+
+        mocks.run.mockResolvedValueOnce({ sessionId: "native-fork" });
+        const resumed = await driver.resumeSession!({ ...request, message: "Try a different approach" });
+        expect(resumed.sessionId).toBe("native-fork");
+        expect(children[1]?.requests).toContainEqual(expect.objectContaining({
+          method: "session/resume", params: { sessionId: "native-fork", cwd: execution.cwd, mcpServers: [expect.objectContaining({ name: "mains" })] },
+        }));
+        await driver.cleanup!(resumed.session);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("sends an explicit first message to the new fork, never the source", async () => {
+      forkCli("native-fork");
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        const session = await driver.forkSession!({ ...request, message: "Fix it", model: "carbon" });
+        await expect(driver.executePrompt(session.session, session.prompt, () => {}, new AbortController().signal))
+          .resolves.toMatchObject({ status: "succeeded" });
+        expect(children[0]?.prompt?.params?.sessionId).toBe("native-fork");
+        expect(children[0]?.requests).toContainEqual(expect.objectContaining({
+          method: "session/set_config_option", params: { sessionId: "native-fork", configId: "model", value: "carbon" },
+        }));
+        await driver.cleanup!(session.session);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it.each([undefined, "native-session"])("rejects a fork with no independent native session (%s)", async (id) => {
+      forkCli(id);
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        await expect(driver.forkIdleSession!(request)).rejects.toThrow("did not return a new forked session");
+        expect(children[0]?.requests.map((rpc) => rpc.method)).toEqual(["initialize", "session/fork"]);
+      } finally { await driver.shutdown?.(); }
+    });
+
+    it("requires fork capability without blocking ordinary chat on older CLIs", async () => {
+      const driver = createAntigravityDriver({ binary: "/test/agy" });
+      try {
+        await expect(driver.forkIdleSession!(request)).rejects.toThrow("1.5.23 or later");
+        expect(children[0]?.requests.map((rpc) => rpc.method)).toEqual(["initialize"]);
+        const session = await driver.resumeSession!({ ...request, message: "Continue" });
+        expect(session.sessionId).toBe("native-session");
+        await driver.cleanup!(session.session);
+      } finally { await driver.shutdown?.(); }
+    });
   });
 
   it("adopts the name Antigravity gives a chat", async () => {

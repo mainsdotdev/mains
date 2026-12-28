@@ -33,7 +33,7 @@ internal data class Chat(
   val updated: Long = 0, val forkUnavailable: Boolean = false,
   val handoffUnavailable: Boolean = false, val previousProviders: List<String> = emptyList(),
 ) {
-  val canFork get() = !readOnly && !active && !forkUnavailable && provider in setOf("codex", "claude_code", "cursor", "opencode")
+  val canFork get() = !readOnly && !active && !forkUnavailable && provider in setOf("codex", "claude_code", "cursor", "opencode", "antigravity")
   val supportsQueue get() = provider in setOf("codex", "claude_code", "antigravity")
   val canSteer get() = supportsQueue && !readOnly && status == "running"
   val active get() = status == "running" || status == "queued"
