@@ -32,6 +32,7 @@ const spaces: Space[] = [
   },
   { id: "codex-space", name: "Codex", providerId: "codex", icon: "icon:codex" },
   { id: "cursor-space", name: "Cursor", providerId: "cursor", icon: "icon:cursor" },
+  { id: "opencode-space", name: "OpenCode", providerId: "opencode", icon: "icon:opencode" },
   {
     id: "copilot-space",
     name: "Copilot",
@@ -249,6 +250,25 @@ describe("space usage hover cards", () => {
     expect(card.getByText(`${(57.5).toLocaleString()}% left`)).toBeTruthy();
     expect(card.getByText(/^Resets /)).toBeTruthy();
     expect(card.getByRole("progressbar", { name: "Weekly usage limit" }).getAttribute("aria-valuenow")).toBe("57.5");
+  });
+
+  it("shows all of the OpenCode Go quota windows on the OpenCode card", async () => {
+    const resetsAt = 1900000000;
+    mocks.invoke.mockResolvedValue({ success: true, data: {
+      limitId: "opencode-go", rateLimitsByLimitId: {
+        rolling: { primary: { label: "5 hour usage limit", usedPercent: 30, resetsAt } },
+        weekly: { primary: { label: "Weekly usage limit", usedPercent: 100, resetsAt } },
+        monthly: { primary: { label: "Monthly usage limit", usedPercent: 50, resetsAt } },
+      },
+    } });
+    renderSelector();
+    await hover("OpenCode");
+
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.providers.getRateLimits, ["opencode"]);
+    const card = within(screen.getByRole("tooltip"));
+    expect(card.getByText("Go usage limits")).toBeTruthy();
+    expect(card.getAllByRole("progressbar").map((bar) => bar.getAttribute("aria-valuenow"))).toEqual(["70", "0", "50"]);
+    expect(card.getAllByText(/^Resets /)).toHaveLength(3);
   });
 
   it("polls only summaries on hover and renders finite and unlimited Codex spending", async () => {

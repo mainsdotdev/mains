@@ -50,7 +50,7 @@ export function ProviderUsageContent({
       <div className="flex items-center justify-between gap-3">
         {name && <Text as="span" size="xs" weight="medium">{name}</Text>}
         <Text as="span" size="xxs" tone="subtle">
-          Usage limits
+          {providerId === PROVIDER_IDS.opencode ? "Go usage limits" : "Usage limits"}
         </Text>
       </div>
       {validRows.length > 0 ? (

@@ -201,7 +201,69 @@ describe("OpenCode driver", () => {
     restoreRuntime();
     fs.rmSync(directory, { recursive: true, force: true });
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  function exportGoAccounts(accounts: unknown[]) {
+    mocks.spawn.mockImplementationOnce(() => {
+      const child = new AcpFixture(nativeSessions);
+      queueMicrotask(() => {
+        child.stdout.end(JSON.stringify(accounts));
+        child.exitCode = 0;
+        child.emit("close", 0);
+      });
+      return child;
+    });
+  }
+
+  it("reads all three quota windows with the active Go key and shares the result", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", "fixture-env-key");
+    exportGoAccounts([
+      { integrationID: "opencode-go", active: false, value: { type: "key", key: "fixture-inactive-key" } },
+      { integrationID: "opencode-go", active: true, value: { type: "key", key: "fixture-go-key" } },
+    ]);
+    const resetsAt = "2027-01-04T00:00:00.000Z";
+    const fetchQuota = vi.fn().mockResolvedValue(Response.json({ usage: {
+      rolling: { status: "ok", percent: 30, resetsAt },
+      weekly: { status: "rate-limited", percent: 100, resetsAt },
+      monthly: { status: "ok", percent: 50, resetsAt },
+    } }));
+    vi.stubGlobal("fetch", fetchQuota);
+    const adapter = createWorkRunAdapter(driver);
+    const [usage, shared] = await Promise.all([adapter.getRateLimits!(), adapter.getRateLimits!()]);
+
+    expect(usage).toEqual({ limitId: "opencode-go", rateLimitsByLimitId: {
+      rolling: { limitId: "rolling", primary: { label: "5 hour usage limit", usedPercent: 30, resetsAt: Date.parse(resetsAt) / 1000 } },
+      weekly: { limitId: "weekly", primary: { label: "Weekly usage limit", usedPercent: 100, resetsAt: Date.parse(resetsAt) / 1000 } },
+      monthly: { limitId: "monthly", primary: { label: "Monthly usage limit", usedPercent: 50, resetsAt: Date.parse(resetsAt) / 1000 } },
+    } });
+    expect(shared).toEqual(usage);
+    expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("/fixture/opencode", ["auth", "export", "opencode-go"], expect.any(Object));
+    expect(fetchQuota).toHaveBeenCalledExactlyOnceWith("https://opencode.ai/inference/go/v1/usage", expect.objectContaining({
+      headers: { Authorization: "Bearer fixture-go-key", Accept: "application/json" }, redirect: "error",
+    }));
+  });
+
+  it("skips the quota endpoint when only an inactive Go account is saved", async () => {
+    vi.stubEnv("OPENCODE_API_KEY", undefined);
+    exportGoAccounts([{ integrationID: "opencode-go", active: false, value: { type: "key", key: "fixture-old-key" } }]);
+    const fetchQuota = vi.fn();
+    vi.stubGlobal("fetch", fetchQuota);
+    await expect(driver.getRateLimits!()).resolves.toBeNull();
+    expect(fetchQuota).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])("reports no Go quota when the environment key receives HTTP %s", async (status) => {
+    vi.stubEnv("OPENCODE_API_KEY", "fixture-env-key");
+    exportGoAccounts([]);
+    const fetchQuota = vi.fn().mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal("fetch", fetchQuota);
+    await expect(driver.getRateLimits!()).resolves.toBeNull();
+    expect(fetchQuota).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: "Bearer fixture-env-key" }),
+    }));
   });
 
   function request(runId: string): WorkRunRequest {

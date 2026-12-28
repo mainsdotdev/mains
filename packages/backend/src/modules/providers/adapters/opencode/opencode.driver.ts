@@ -7,6 +7,7 @@ import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { CHANNELS } from "@mains/contracts/channels";
 import { emit } from "../../../../ipc-kit";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
+import { createAsyncResourceLifecycle } from "../../../../runtime/async-resource-lifecycle";
 import { saveNativeTitle } from "../../../runs/native-title";
 import { runsRepo } from "../../../runs/runs.repo";
 import { requestToolApproval } from "../../../runs/user-input-broker";
@@ -20,6 +21,7 @@ import type {
   ModelInfo,
   OpenCodeAdapterConfig,
   ProviderDriver,
+  RateLimitInfo,
   WorkRunContinueRequest,
   WorkRunEventHandler,
   WorkRunForkRequest,
@@ -37,6 +39,7 @@ import { PROVIDER_IDLE_MS } from "../provider-idle";
 import { buildAcpPrompt } from "../acp/acp-prompt";
 import { generateAcpText, selectAcpTextModel } from "../acp/acp-text-generation";
 import { OpenCodeAcpServer } from "./opencode-acp";
+import { activeOpenCodeGoKey, OPENCODE_GO_ID, readOpenCodeGoUsage } from "./opencode-go-usage";
 import { ACP_FORM_CLIENT_CAPABILITIES, respondToAcpForm } from "../acp/acp-elicitation";
 import {
   MINIMUM_OPENCODE_VERSION,
@@ -110,6 +113,23 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
   let effortProbe: Promise<void> | null = null;
   const effortCache = new Map<string, string[]>();
   const EFFORT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const quota = createAsyncResourceLifecycle<RateLimitInfo | null>({
+    ttlMs: 90_000,
+    retryMs: 1_000,
+    load: (_key, context) => lifecycle.control(async (scope) => {
+      const signal = AbortSignal.any([context.signal, scope.signal]);
+      let savedKey: string | undefined;
+      if (findBinary()) {
+        const auth = await runBinary(["auth", "export", OPENCODE_GO_ID], 8_000, signal);
+        signal.throwIfAborted();
+        if (auth.code === 0) savedKey = activeOpenCodeGoKey(auth.stdout);
+      }
+      const key = savedKey || process.env.OPENCODE_API_KEY?.trim();
+      if (!key) return null;
+      try { return await readOpenCodeGoUsage(key, signal); }
+      catch { throw signal.aborted ? signal.reason : new Error("Could not read OpenCode Go quota."); }
+    }),
+  });
 
   function rememberCommands(cwd: string, update: Record<string, unknown>): void {
     if (update.sessionUpdate !== "available_commands_update") return;
@@ -117,8 +137,10 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     if (commands.length > 0) commandsByCwd.set(cwd, commands);
   }
 
-  async function runBinary(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string; code: number | null }> {
+  async function runBinary(args: string[], timeoutMs: number, signal?: AbortSignal): Promise<{ stdout: string; stderr: string; code: number | null }> {
     return lifecycle.control(async (scope) => {
+      const lifetime = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
+      lifetime.throwIfAborted();
       const binaryPath = requireBinary();
       const child = spawn(binaryPath, args, {
         env: { ...process.env, HOME: os.homedir(), PATH: providerProcessPath(binaryPath) }, stdio: ["ignore", "pipe", "pipe"],
@@ -147,8 +169,8 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
         let stdout = "", stderr = "";
         const interrupt = () => { void stop().catch(reject); };
         const timer = setTimeout(interrupt, timeoutMs);
-        scope.signal.addEventListener("abort", interrupt, { once: true });
-        scope.defer(() => { clearTimeout(timer); scope.signal.removeEventListener("abort", interrupt); return stop(); });
+        lifetime.addEventListener("abort", interrupt, { once: true });
+        scope.defer(() => { clearTimeout(timer); lifetime.removeEventListener("abort", interrupt); return stop(); });
         child.stdout?.on("data", (chunk: Buffer) => { if (!ended) stdout += chunk.toString(); });
         child.stderr?.on("data", (chunk: Buffer) => { if (!ended) stderr += chunk.toString(); });
         child.once("close", (code) => {
@@ -162,9 +184,12 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
     });
   }
 
+  function findBinary(): string | null {
+    return config.binary?.trim() || findOpenCodeBinaryPath();
+  }
+
   function requireBinary(): string {
-    const configured = config.binary?.trim();
-    const binary = configured || findOpenCodeBinaryPath();
+    const binary = findBinary();
     if (!binary) throw new Error("OpenCode CLI was not found. Install OpenCode 2 and restart Mains.");
     return binary;
   }
@@ -770,9 +795,11 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
       catalogGeneration += 1;
       commandsByCwd.clear();
       versionText = "";
+      quota.invalidate();
     },
 
     async shutdown(): Promise<void> {
+      quota.dispose();
       await lifecycle.shutdown();
       sessions.clear();
     },
@@ -795,6 +822,10 @@ export function createOpenCodeDriver(initial: OpenCodeAdapterConfig = {}): Provi
       if (cached) return cached;
       const probed = await catalog(cwd);
       return probed.commands;
+    },
+
+    async getRateLimits(): Promise<RateLimitInfo | null> {
+      return (await quota.read()).value;
     },
 
     async getAccountInfo(): Promise<AccountInfo> {

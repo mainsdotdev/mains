@@ -2,12 +2,14 @@ import {
   ProviderAccountSection,
   ProviderCliSection,
   ProviderSettingsLayout,
+  ProviderUsageSection,
+  buildProviderUsageRows,
   useProviderSettings,
 } from "./provider-settings-shared";
 import type { OpenCodeAdapterConfig } from "../../../../shared/adapter.types";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { getProviderVariant } from "@/lib/provider-variants";
-import { useGetProviderAccountInfoQuery } from "@/lib/redux/api/providersApi";
+import { useGetProviderAccountInfoQuery, useGetProviderRateLimitsQuery } from "@/lib/redux/api/providersApi";
 
 export default function OpenCodeSettings() {
   const { provider, isLoading, error } =
@@ -16,6 +18,12 @@ export default function OpenCodeSettings() {
     useGetProviderAccountInfoQuery(PROVIDER_IDS.opencode);
   const cli = accountInfo?.cli;
   const account = accountInfo?.account;
+  const usage = useGetProviderRateLimitsQuery(PROVIDER_IDS.opencode, {
+    skip: !provider?.isEnabled || isLoadingAccount,
+    refetchOnMountOrArgChange: 30,
+    pollingInterval: 60_000,
+    skipPollingIfUnfocused: true,
+  });
 
   return (
     <ProviderSettingsLayout
@@ -44,6 +52,16 @@ export default function OpenCodeSettings() {
         shortName={getProviderVariant("opencode").label}
         cli={cli}
       />
+      {provider?.isEnabled && !isLoadingAccount && (
+        <ProviderUsageSection
+          title="OpenCode Go usage"
+          emptyMessage={usage.isError ? "No usage data available" : "Connect an API key with an active OpenCode Go subscription to see usage."}
+          isLoading={usage.isLoading}
+          rows={buildProviderUsageRows(usage.currentData)}
+          readout="percentLeft"
+          notice={usage.isError ? "Couldn’t load OpenCode Go usage limits." : undefined}
+        />
+      )}
     </ProviderSettingsLayout>
   );
 }

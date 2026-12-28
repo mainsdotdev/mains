@@ -345,10 +345,13 @@ export interface ProviderUsageRow {
 }
 
 export function buildProviderUsageRows(usage: RateLimitInfo | null | undefined): ProviderUsageRow[] {
-  return [usage?.primary, usage?.secondary].flatMap((window) =>
-    window && Number.isFinite(window.usedPercent)
-      ? [{ ...window, label: window.label ?? "Usage limit", percentDigits: 1 as const }]
-      : [],
+  const buckets = Object.values(usage?.rateLimitsByLimitId ?? {});
+  return (buckets.length ? buckets : [usage]).flatMap((bucket) =>
+    [bucket?.primary, bucket?.secondary].flatMap((window) =>
+      window && Number.isFinite(window.usedPercent)
+        ? [{ ...window, label: window.label ?? "Usage limit", percentDigits: 1 as const }]
+        : [],
+    ),
   );
 }
 
@@ -432,6 +435,8 @@ function UsageRateLimitRow({
 
 /** Usage / rate-limit section shared by provider settings. */
 export function ProviderUsageSection({
+  title = "Usage",
+  emptyMessage = "No usage data available",
   isLoading,
   rows,
   readout,
@@ -439,6 +444,8 @@ export function ProviderUsageSection({
   summary,
   summaryAction,
 }: {
+  title?: string;
+  emptyMessage?: string;
   isLoading: boolean;
   rows: ProviderUsageRow[];
   readout: UsageReadout;
@@ -459,7 +466,7 @@ export function ProviderUsageSection({
   }, []);
 
   return (
-    <SettingsSection title="Usage">
+    <SettingsSection title={title}>
       {isLoading ? (
         <div className="divide-y divide-primary-200/50 dark:divide-primary-800/20">
           {[0, 1].map((i) => (
@@ -527,7 +534,7 @@ export function ProviderUsageSection({
           ) : !summary ? (
             <div className="px-4 py-3">
               <Text as="span" tone="subtle">
-                No usage data available
+                {emptyMessage}
               </Text>
             </div>
           ) : null}
