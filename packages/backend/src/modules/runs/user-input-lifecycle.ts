@@ -35,7 +35,7 @@ export function createApprovalLifecycle(callbacks: {
   let open = true;
   const effective = (response: ToolApprovalResponse, restricted: boolean): ToolApprovalResponse => ({
     requestId: response.requestId, approved: response.approved,
-    ...(response.answer !== undefined && !(restricted && response.answer === "acceptForSession") ? { answer: response.answer } : {}),
+    ...(response.answer !== undefined && !(restricted && response.approved && response.answer === "acceptForSession") ? { answer: response.answer } : {}),
   });
   function publish(entry: Entry): void {
     const request = entry.request;

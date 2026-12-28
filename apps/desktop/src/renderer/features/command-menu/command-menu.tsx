@@ -49,7 +49,6 @@ import { renderMenuPng } from "@/lib/menu-png";
 import {
   useGetAccountQuery,
   useGetRunArtifactsQuery,
-  useGetRunsQuery,
   useGlobalSearchQuery,
   useListArchivedWorkspacesQuery,
   useListCollectionsQuery,
@@ -81,6 +80,7 @@ import {
   SETTINGS_MAIN_NAV_ITEMS,
   SETTINGS_PROVIDER_NAV_ITEMS,
 } from "@/features/settings/settings-sections";
+import { useChatActivity } from "./use-chat-activity";
 import { useCommandNavigation } from "./use-command-navigation";
 import {
   OPEN_COMMAND_MENU_EVENT,
@@ -92,7 +92,7 @@ import {
 import { MODE_ICONS } from "@/lib/mode-icons";
 import { useKeyboardShortcut, useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { useNativeCommandMenu, type CommandMenuQuery } from "./use-native-command-menu";
-import type { NativeCommandMenuItemAction, NativeCommandMenuRow, NativeCommandMenuSnapshot, NativeCommandMenuTone } from "../../../shared/native-command-menu";
+import type { NativeCommandMenuItemAction, NativeCommandMenuRow, NativeCommandMenuSnapshot, NativeCommandMenuStatus, NativeCommandMenuTone } from "../../../shared/native-command-menu";
 import { resolvePinnedRecord, searchRecordPin } from "./command-menu-pins";
 import { atlasDraftAddition, readAtlasSearchResult } from "./command-menu-atlas";
 import { getRuntimeOS } from "../../../shared/runtime-platform";
@@ -124,7 +124,6 @@ const AtlasImagePreview = lazy(() => import("@/features/atlas/components/atlas-i
   .then(({ AtlasImagePreview }) => ({ default: AtlasImagePreview })));
 
 const NO_PINS: CommandMenuPin[] = [];
-const RECENT_CHAT_LIMIT = 5;
 const FAVORITES_HEADING = "Favorites";
 const FilledStar: IconComponent = (props) => <Star {...props} filled />;
 const ACTION_KEY = getRuntimeOS() === "darwin" ? "Command+K" : "Control+K";
@@ -262,6 +261,7 @@ interface MenuItemModel {
   provider?: ProviderVariantDescriptor;
   projectIcon?: string;
   meta?: string;
+  status?: NativeCommandMenuStatus;
   shortcut?: string;
   pin?: CommandMenuPin;
   path?: string | null;
@@ -279,6 +279,12 @@ const ICON_TONE_CLASSES: Record<IconTone, string> = {
   blue: "bg-sky-600 text-primary-50 dark:bg-sky-700",
   purple: "bg-rose-600 text-primary-50 dark:bg-rose-500",
   amber: "bg-amber-600 text-primary-50 dark:bg-amber-500",
+};
+
+const STATUS_CLASSES: Record<NativeCommandMenuStatus, string> = {
+  waiting: "text-amber-600 dark:text-amber-400",
+  running: "text-sky-600 dark:text-sky-400",
+  failed: "text-danger",
 };
 
 interface PendingDocument {
@@ -400,8 +406,16 @@ function MenuRow({ item, onPick }: { item: MenuItemModel; onPick?: (id: string) 
         )}
       </span>
       {item.meta && (
-        <span className="max-w-28 shrink-0 truncate text-xxs text-primary-400 dark:text-primary-500">
-          {item.meta}
+        <span className={`flex max-w-32 shrink-0 items-center gap-1.5 text-xxs ${
+          item.status ? STATUS_CLASSES[item.status] : "text-primary-400 dark:text-primary-500"
+        }`}>
+          {(item.status === "waiting" || item.status === "running") && (
+            <span
+              aria-hidden="true"
+              className={`size-1.5 shrink-0 rounded-full border border-current ${item.status === "waiting" ? "bg-current" : ""}`}
+            />
+          )}
+          <span className="truncate">{item.meta}</span>
         </span>
       )}
       {item.shortcut && (
@@ -473,7 +487,7 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { activeSpace, spaces } = useActiveSpace();
   const mode = activeSpace?.mode ?? "developer";
-  const { newChat, openRun, openWorkspace, switchMode } =
+  const { newChat, openRun, jumpToRun, openWorkspace, switchMode } =
     useCommandNavigation();
   const sessionRunId = useAppSelector((state) =>
     selectSessionRunId(state.workspace),
@@ -497,10 +511,10 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
     const transport = getTransport();
     return () => !!owner && scope.current === owner && getTransport() === transport;
   }, []);
-  const { currentData: recentRuns = [] } = useGetRunsQuery(10, { skip: !open });
+  const activity = useChatActivity(open);
   const { currentData: workspaces } = useListWorkspacesQuery(undefined, { skip: !open });
   const { currentData: archivedWorkspaces } = useListArchivedWorkspacesQuery(undefined, {
-    skip: !open || !workspaces || !recentRuns.some((run) =>
+    skip: !open || !workspaces || !activity.some(({ run }) =>
       run.workspaceId && !workspaces.some((workspace) => workspace.id === run.workspaceId)),
   });
   const { currentData: projects } = useListProjectsQuery(undefined, {
@@ -508,7 +522,7 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
   });
   const { currentData: collections } = useListCollectionsQuery(
     { accountId: accountId ?? "", includeArchived: true },
-    { skip: !open || !accountId || (mode === "developer" && !recentRuns.some((run) => run.collectionId)) },
+    { skip: !open || !accountId || (mode === "developer" && !activity.some(({ run }) => run.collectionId)) },
   );
   const { data: runArtifacts = [] } = useGetRunArtifactsQuery(
     sessionRunId ?? "",
@@ -905,9 +919,9 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
   }, [searchItem, searchResults, shouldSearchRecords]);
 
   const pinIndex = useMemo(() => new Set(pins.map(pin => pin.id)), [pins]);
-  const recentItems = useMemo<MenuItemModel[]>(() => {
-    return recentRuns
-      .flatMap<MenuItemModel>((run) => {
+  const activityItems = useMemo<MenuItemModel[]>(() => {
+    return activity
+      .flatMap<MenuItemModel>(({ run, status, label }) => {
         const provider = getProviderVariantById(run.providerId);
         if (!provider) return [];
         const workspace = workspaces?.find(({ id }) => id === run.workspaceId)
@@ -930,11 +944,15 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
             path: null,
           }),
           provider,
-          meta: "Recent",
+          meta: label,
+          status,
+          onSelect: () => {
+            close();
+            return jumpToRun(run);
+          },
         }];
-      })
-      .slice(0, RECENT_CHAT_LIMIT);
-  }, [archivedWorkspaces, collections, recentRuns, searchItem, workspaces]);
+      });
+  }, [activity, archivedWorkspaces, close, collections, jumpToRun, searchItem, workspaces]);
 
   const openPinned = useCallback(async (pin: Exclude<CommandMenuPin, { kind: "command" }>) => {
     if (!accountId) return;
@@ -991,7 +1009,7 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
   const groups = useMemo(() => {
     const leading: [string, MenuItemModel[]][] = showingSearch
       ? recordGroups
-      : [[FAVORITES_HEADING, pinnedItems], ["Recent Chats", recentItems]];
+      : [["Activity", activityItems], [FAVORITES_HEADING, pinnedItems]];
     const groups: [string, MenuItemModel[]][] = [
       ...leading,
       ["Quick Actions", showingSearch ? filteredQuickActions : quickActions],
@@ -1004,7 +1022,7 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
       .map(([heading, items]): [string, MenuItemModel[]] => [heading, items
         .filter(item => showingSearch || heading === FAVORITES_HEADING || !pinIndex.has(item.id))])
       .filter(([, items]) => items.length);
-  }, [showingSearch, recordGroups, recentItems, pinnedItems, pinIndex, filteredQuickActions, quickActions, filteredSettings, settingsItems,
+  }, [showingSearch, recordGroups, activityItems, pinnedItems, pinIndex, filteredQuickActions, quickActions, filteredSettings, settingsItems,
     filteredProjectSettings, projectSettingsItems, filteredSuggestions, suggestions, filteredCommands, commands]);
   const searchError = shouldSearchRecords && isSearchError;
   const copyText = useCallback((text: string, message: string) => {
@@ -1056,10 +1074,10 @@ export function CommandMenu({ onToggleSidebar }: { onToggleSidebar?: () => void 
       for (const [heading, items] of groups) {
         rows.push({ heading });
         for (const item of items) {
-          const { id, title, subtitle, detail, meta, shortcut, icon, iconTone, provider, projectIcon, onSelect } = item;
+          const { id, title, subtitle, detail, meta, status, shortcut, icon, iconTone, provider, projectIcon, onSelect } = item;
           const choices = actionsFor(item);
           rows.push({
-            id, title, subtitle, detail, meta, shortcut, symbol: nativeSymbols.get(icon) ?? "gearshape", tone: iconTone,
+            id, title, subtitle, detail, meta, status, shortcut, symbol: nativeSymbols.get(icon) ?? "gearshape", tone: iconTone,
             iconPng: icon === Chat ? nativeImages?.chatIcon : nativeImages?.icons.get(id),
             badgePng: projectIcon ? projectBadges?.get(projectIcon) : provider && nativeImages?.providerBadges.get(provider.providerId),
             iconLabel: provider?.label,

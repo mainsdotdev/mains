@@ -33,7 +33,7 @@ import {
   createRunTurn,
 } from "../../../test/factories";
 import { eq } from "drizzle-orm";
-import { assistants, collections, providers } from "../../db/schema";
+import { assistants, collections, providers, runArtifacts } from "../../db/schema";
 import type { DatabaseInstance } from "../../db/types";
 import type Database from "better-sqlite3";
 import type { RealtimeWorkHandlers, WorkRunAdapter, WorkRunRealtimeRequest } from "../../../shared/adapter.types";
@@ -51,6 +51,14 @@ let cleanup: () => void;
 vi.mock("../../db/client", () => ({
   getDb: () => db,
 }));
+
+// Only the wait for a provider's own title is controlled; every other timer is real.
+const { titleWait } = vi.hoisted(() => ({ titleWait: vi.fn<() => Promise<void>>() }));
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:timers/promises")>();
+  return { ...actual, setTimeout: ((ms: number, ...rest: [unknown?, object?]) =>
+    ms === 20_000 ? titleWait() : actual.setTimeout(ms, ...rest)) as typeof actual.setTimeout };
+});
 
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();
@@ -124,6 +132,7 @@ vi.mock("../workspace", async () => {
   };
 });
 
+import { claimRunResponse } from "./run-lifecycle";
 import { runsService } from "./runs.service";
 import { runsRepo } from "./runs.repo";
 import { insertRunInputArtifact } from "./run-input-artifact";
@@ -134,6 +143,7 @@ import { prepareRunAttachments } from "./run-attachment-storage";
 import { createWorkAdapter, emitUserPromptArtifact } from "../providers/adapters";
 import { collectionsService } from "../collections";
 import { workspaceService } from "../workspace";
+import { forgetWorktreeProgress, withWorktreeProgress } from "../workspace/worktree-progress";
 import { spaceService } from "../space";
 import { atlasService } from "../atlas";
 import { gitService } from "../git/git.service";
@@ -211,10 +221,10 @@ describe("runsService", () => {
         work = handlers;
       });
       const stopRealtime = vi.fn(async () => { publish({ ...payload, type: "closed", reason: "ended" }); });
-      const generateTitle = vi.fn().mockResolvedValue("Spoken Request");
-      vi.mocked(createWorkAdapter).mockReturnValue({ startRealtime, stopRealtime, generateTitle } as never);
+      const generateText = vi.fn().mockResolvedValue("Spoken Request");
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRealtime, stopRealtime, generateText } as never);
       const voice = (event: RunRealtimeUpdate) => publish({ runId: run.id, connectionId: payload.connectionId, ...event });
-      return { run, payload, startRealtime, stopRealtime, generateTitle, voice, work: () => work };
+      return { run, payload, startRealtime, stopRealtime, generateText, voice, work: () => work };
     }
 
     it("closes a disconnected phone's call and keeps signaling scoped to that socket", async () => {
@@ -364,6 +374,42 @@ describe("runsService", () => {
       }
     });
 
+    it.each(["text", "voice"])("records one worktree log only in the originating %s conversation", async (input) => {
+      createProvider(db, { id: "codex" });
+      const space = createSpace(db, { providerId: "codex", mode: "developer" });
+      const workspace = createWorkspace(db);
+      const source = { kind: "chat-worktree" as const, workspaceId: "parent", projectId: workspace.projectId,
+        operationId: workspace.id, expectedBranch: "topic", includeChanges: false };
+      const job = await withWorktreeProgress(workspace.accountId, source, async (job) => {
+        job.checkout();
+        job.prepared("new-branch", "abcdef12", workspace.rootPath);
+        return job;
+      });
+      const payload = { accountId: workspace.accountId, spaceId: space.id, workspaceId: workspace.id, worktreeAttemptId: job.attemptId };
+      const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRun } as never);
+      try {
+        const { runId } = input === "voice" ? await runsService.createRealtimeConversation(payload)
+          : await runsService.executeRun({ ...payload, providerId: "codex", goal: "hi" });
+        if (input === "text") await vi.waitFor(() => expect(runSessionRegistry.get(runId)).toBeUndefined());
+        const logs = async () => (await runsRepo.findArtifactsByRun(runId)).filter(item => item.metadata?.source === "chat_worktree");
+        const [log] = await logs();
+        expect(log).toMatchObject({ kind: "log", content: "Worktree created", metadata: { worktree: {
+          branch: "new-branch", head: "abcdef12", baseBranch: "topic", result: "ready", setup: "none",
+        } } });
+        expect(JSON.stringify(log)).not.toContain(workspace.rootPath);
+        const history = await runsService.getHistoryPage({ runId, deferToolOutput: true });
+        expect(history.artifacts).toContainEqual(expect.objectContaining({ id: log.id, kind: "log",
+          metadata: expect.objectContaining({ source: "chat_worktree", worktree: log.metadata?.worktree }) }));
+        job.retry("parallel");
+        job.finish("failed");
+        expect(await logs()).toEqual([expect.objectContaining({ id: log.id, createdAt: log.createdAt,
+          metadata: expect.objectContaining({ worktree: expect.objectContaining({ result: "failed" }) }) })]);
+        const another = await runsService.createRealtimeConversation(payload);
+        expect(await runsRepo.findArtifactsByRun(another.runId)).toHaveLength(0);
+      } finally { forgetWorktreeProgress(workspace.id); }
+    });
+
     it("creates a blank conversation with selected settings without writing a prompt or starting work", async () => {
       createProvider(db, { id: "codex" });
       const space = createSpace(db, { providerId: "codex", mode: "developer" });
@@ -401,7 +447,7 @@ describe("runsService", () => {
           expect(artifacts).toHaveLength(2);
           expect(artifacts[0]).toMatchObject({ kind: "user-prompt", content: "My first spoken request", metadata: { voice: true } });
         });
-        expect(h.generateTitle).toHaveBeenCalledExactlyOnceWith("My first spoken request", undefined, expect.any(AbortSignal));
+        expect(h.generateText).toHaveBeenCalledExactlyOnceWith("User message: My first spoken request", expect.objectContaining({ signal: expect.any(AbortSignal) }));
         expect(send.mock.calls.filter(([channel]) => channel === CHANNELS.runs.updated)).toHaveLength(2);
         expect(await runsRepo.findTurnsByRun(h.run.id)).toHaveLength(0);
       } finally {
@@ -414,11 +460,11 @@ describe("runsService", () => {
       const h = voiceFixture(true);
       let resolveTitle!: (value: string) => void;
       const title = new Promise<string>((resolve) => { resolveTitle = resolve; });
-      h.generateTitle.mockReturnValueOnce(title);
+      h.generateText.mockReturnValueOnce(title);
       try {
         await runsService.startRealtime(h.payload);
         h.voice({ type: "transcript", itemId: "first", role: "user", text: "My first spoken request", final: true });
-        await vi.waitFor(() => expect(h.generateTitle).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(h.generateText).toHaveBeenCalledOnce());
         await runsService.updateRun(h.run.id, { title: "My Voice Chat" });
         resolveTitle("Spoken Request");
         await title;
@@ -472,7 +518,7 @@ describe("runsService", () => {
         expect(turns[1].metadata).not.toHaveProperty("providerRootTurnId");
         expect(turns.every((turn) => turn.endedAt !== null)).toBe(true);
         expect((await runsService.getRunById(h.run.id))?.goal).toBe("Existing conversation");
-        expect(h.generateTitle).not.toHaveBeenCalled();
+        expect(h.generateText).not.toHaveBeenCalled();
       } finally {
         await runSessionRegistry.get(h.run.id)?.finalize({ status: "canceled" });
         await runsService.stopRealtime(h.payload);
@@ -1198,6 +1244,97 @@ describe("runsService", () => {
   // stamps it on the run row, and hands the resolved instruction delta
   // to the adapter; continueRun re-applies the stored snapshot.
   // ─────────────────────────────────────────────────────────────
+  describe("side chats", () => {
+    function setup(providerId: "codex" | "claude_code" = "codex") {
+      if (providerId !== "claude_code") createProvider(db, { id: providerId });
+      const workspace = createWorkspace(db);
+      const space = createSpace(db, { mode: "developer", providerId });
+      const parent = createRun(db, { id: "main-chat", workspaceId: workspace.id, mode: "developer",
+        title: "Main chat", status: "running", providerId, spaceId: space.id });
+      const startRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      vi.mocked(createWorkAdapter).mockReturnValue({ startRun, continueRun } as never);
+      const input = { accountId: "default", workspaceId: workspace.id, providerId, spaceId: space.id,
+        goal: "What does that mean?", mode: "developer" as const, sideChatParentId: parent.id };
+      return { startRun, continueRun, workspace, input, parent };
+    }
+
+    it.each(["codex", "claude_code"] as const)("uses the read-only harness on %s on send and resume without claiming the parent", async provider => {
+      const { startRun, continueRun, workspace, input, parent } = setup(provider);
+      const config = provider === "codex" ? { sandboxMode: "danger-full-access", permissionProfile: ":danger-full-access",
+        planMode: true, goalMode: true } : { permissionMode: "bypassPermissions" };
+      const conversationSettings = { model: "model", config };
+      const { runId } = await runsService.executeRun({ ...input, conversationSettings });
+      await flushBackground();
+      expect(runId).not.toBe(parent.id);
+      expect(await runsService.getRunById(parent.id)).toMatchObject({ status: "running" });
+      expect(await runsService.getRunById(runId)).toMatchObject({ workspaceId: workspace.id,
+        mode: "developer", sideChatParentId: parent.id });
+      expect(startRun.mock.calls[0][0].context[0].content).toContain("Main chat");
+      expect((await runsService.readMentionedChat(runId, { chatId: parent.id })).chat.running).toBe(true);
+      await runsService.continueRun({ accountId: "default", runId, message: "And why?", conversationSettings });
+      await flushBackground();
+      for (const request of [startRun.mock.calls[0][0], continueRun.mock.calls[0][0]]) {
+        expect(request).toMatchObject({ mode: "chat", mateMcpServers: [], mateApprovalMode: "never",
+          execution: { cwd: workspace.rootPath }, toolPolicy: { disallowedTools: expect.arrayContaining(["Write", "Edit", "Bash"]) } });
+        const policy = provider === "codex" ? { sandboxMode: "read-only", permissionProfile: "", planMode: false, goalMode: false }
+          : { permissionMode: "default" };
+        expect(request.configSnapshot).toMatchObject({ ...policy, conversationSettings: { config: policy } });
+      }
+      expect(gitService.captureDiffSnapshot).not.toHaveBeenCalled();
+    });
+
+    it("shows a side chat only under its parent and retires both histories together", async () => {
+      const { input, parent, workspace } = setup();
+      const { runId } = await runsService.executeRun(input);
+      await flushBackground();
+      const query = { accountId: "default", mode: "developer" as const };
+      const children = () => runsService.listRecentRuns({ ...query, sideChatParentId: parent.id });
+      expect((await children()).map(chat => chat.id)).toEqual([runId]);
+      expect((await runsService.listRecentRuns(query)).map(chat => chat.id)).toEqual([parent.id]);
+      expect((await runsRepo.findRunsByWorkspace(workspace.id)).map(chat => chat.id)).toEqual([parent.id]);
+      expect(runsRepo.listCodeProjectChats("default", [workspace.id], null).chats.map(chat => chat.id)).toEqual([parent.id]);
+      await runsRepo.updateRun(parent.id, { status: "succeeded" });
+      await runsService.archiveRun(parent.id);
+      expect(await children()).toHaveLength(0);
+      expect((await runsRepo.findRunById(runId))?.isArchived).toBe(true);
+      expect((await runsRepo.findArchivedRuns()).map(chat => chat.id)).toEqual([parent.id]);
+      await runsService.unarchiveRun(parent.id);
+      expect((await children()).map(chat => chat.id)).toEqual([runId]);
+      await runsService.deleteRun(parent.id);
+      expect(await runsRepo.findRunById(runId)).toBeNull();
+    });
+
+    it("keeps both chats intact while a side response is starting", async () => {
+      const { input, parent } = setup();
+      const { runId } = await runsService.executeRun(input);
+      await flushBackground();
+      await runsRepo.updateRun(parent.id, { status: "succeeded" });
+      const release = claimRunResponse(runId);
+      try {
+        await expect(runsService.archiveRun(parent.id)).rejects.toThrow("Stop active responses");
+        await expect(runsService.deleteRun(parent.id)).rejects.toThrow("Stop active responses");
+        expect((await runsRepo.findRunById(parent.id))?.isArchived).toBe(false);
+        expect((await runsRepo.findRunById(runId))?.sideChatParentId).toBe(parent.id);
+      } finally { release(); }
+    });
+
+    it("rejects mismatched sources, nested side chats, and unsupported providers", async () => {
+      const { input, parent, startRun } = setup();
+      for (const override of [{ accountId: "foreign" }, { workspaceId: "other" }, { sideChatParentId: "missing" },
+        { providerId: "pi" }, { assistantId: "mate" }]) {
+        await expect(runsService.executeRun({ ...input, ...override })).rejects.toThrow();
+      }
+      expect(startRun).not.toHaveBeenCalled();
+      const { runId } = await runsService.executeRun(input);
+      await flushBackground();
+      await expect(runsService.executeRun({ ...input, sideChatParentId: runId })).rejects.toThrow();
+      await runsRepo.archiveRun(parent.id);
+      await expect(runsService.executeRun(input)).rejects.toThrow();
+      expect(startRun).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("executeRun mode snapshot", () => {
     beforeEach(() => {
       vi.mocked(gitService.getHeadSha).mockClear();
@@ -1504,6 +1641,27 @@ describe("runsService", () => {
       expect(() => statSync(`${request.execution.cwd}/project-resources`)).toThrow();
       rmSync(request.execution.cwd, { recursive: true, force: true });
       rmSync("/tmp/mains-test/userData/collections/collection-project-context", { recursive: true, force: true });
+    });
+
+    it.each(["running", "failed"] as const)("informs the Code agent when workspace setup is %s", async (state) => {
+      createWorkspace(db, { id: "ws-setup", accountId: "default" });
+      createSpace(db, { id: "space-setup", accountId: "default", providerId: "claude_code", mode: "developer" });
+      const workspace = await workspaceService.get("ws-setup");
+      const get = vi.spyOn(workspaceService, "get").mockResolvedValue({ ...workspace!, setup: { state, attemptId: "attempt" } });
+      try {
+        const startRun = mockStartAdapter();
+        await runsService.executeRun({
+          accountId: "default", workspaceId: "ws-setup", spaceId: "space-setup",
+          providerId: "claude_code", goal: "fix the bug",
+        });
+        await flushBackground();
+        const instructions = startRun.mock.calls[0][0].extraInstructions;
+        expect(instructions).toContain("WaitForWorkspaceSetup");
+        expect(instructions).toContain(state === "running" ? "running in parallel" : "setup failed");
+        expect(instructions).not.toContain("attempt");
+      } finally {
+        get.mockRestore();
+      }
     });
 
     it("runs Developer mode with no delta from a valid Developer space", async () => {
@@ -3569,7 +3727,7 @@ describe("runsService", () => {
           summary: "Done",
           stopReason: "end_turn",
         }),
-        generateTitle: vi.fn().mockResolvedValue("Generated Title"),
+        generateText: vi.fn().mockResolvedValue("Generated Title"),
         abortRun: vi.fn(),
         canResumeSession: vi.fn().mockResolvedValue(true),
         continueRun: vi.fn(),
@@ -3753,17 +3911,17 @@ describe("runsService", () => {
       await runsService.executeRun(basePayload());
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("Fix the bug", undefined, expect.any(AbortSignal));
+      expect(mockAdapter.generateText).toHaveBeenCalledWith("User message: Fix the bug", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     it("retires a pending title even after the turn finishes and ignores its reply after restart", async () => {
       createWorkspace(db, { id: "ws1" });
       let finish!: (title: string) => void;
       const lateTitle = new Promise<string>((resolve) => { finish = resolve; });
-      const adapter = setupMockAdapter({ generateTitle: vi.fn(() => lateTitle) });
+      const adapter = setupMockAdapter({ generateText: vi.fn(() => lateTitle) });
       const { runId } = await runsService.executeRun(basePayload());
       await runSessionRegistry.whenIdle(runId);
-      const signal = adapter.generateTitle.mock.calls[0][2] as AbortSignal;
+      const signal = (adapter.generateText.mock.calls as unknown as Array<[string, { signal: AbortSignal }]>)[0][1].signal;
       try {
         await runSessionRegistry.shutdownAll();
         expect(signal.aborted).toBe(true);
@@ -3776,13 +3934,88 @@ describe("runsService", () => {
       const next = setupMockAdapter();
       const result = await runsService.executeRun(basePayload());
       await runSessionRegistry.whenIdle(result.runId);
-      expect(next.generateTitle).toHaveBeenCalledOnce();
+      expect(next.generateText).toHaveBeenCalledOnce();
       expect((await runsRepo.findRunById(result.runId))?.title).toBe("Generated Title");
     });
 
-    it("uses fallback title when generateTitle is not present", async () => {
+    describe("automatic titles", () => {
+      const nativeTitle = (runId: string, title: string) => runsRepo.updateRun(runId, { title }, { automaticTitle: "native" });
+      const titleOf = async (runId: string) => (await runsRepo.findRunById(runId))?.title;
+      beforeEach(() => { createWorkspace(db, { id: "ws1" }); });
+
+      it("uses the title model saved for the chat's provider and keeps it over the provider's own name", async () => {
+        db.update(providers).set({ config: JSON.stringify({ textGeneration: { model: "title-model", effort: "low" } }) })
+          .where(eq(providers.id, "claude_code")).run();
+        const adapter = setupMockAdapter({ nativeTitles: true });
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(async () => expect(await titleOf(runId)).toBe("Generated Title"));
+        expect(adapter.generateText).toHaveBeenCalledExactlyOnceWith("User message: Fix the bug",
+          expect.objectContaining({ model: "title-model", effort: "low" }));
+        await nativeTitle(runId, "Native Name");
+        expect(await titleOf(runId)).toBe("Generated Title");
+      });
+
+      it("lets the provider's own name replace an automatic title but never a typed one", async () => {
+        setupMockAdapter();
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(async () => expect(await titleOf(runId)).toBe("Generated Title"));
+        await nativeTitle(runId, "Native Name");
+        expect(await titleOf(runId)).toBe("Native Name");
+        await runsService.updateRun(runId, { title: "My name" });
+        await nativeTitle(runId, "Later Native Name");
+        expect(await titleOf(runId)).toBe("My name");
+      });
+
+      it("names a chat that starts with only a file after that file, and one with nothing to name not at all", async () => {
+        const adapter = setupMockAdapter();
+        await runsService.executeRun({ ...basePayload(), goal: "", attachments: [
+          { type: "document", name: "Invoice March.txt", mimeType: "text/plain", data: Buffer.from("x").toString("base64") }] as never });
+        await flushBackground();
+        expect(adapter.generateText).toHaveBeenCalledExactlyOnceWith(
+          expect.stringContaining("[file: Invoice March.txt]"), expect.anything());
+        const failing = setupMockAdapter({ generateText: vi.fn().mockRejectedValue(new Error("offline")) });
+        const { runId } = await runsService.executeRun({ ...basePayload(), goal: "", initialContext: [{ kind: "file", ref: "docs/Plan.md" }] });
+        await flushBackground();
+        expect(await titleOf(runId)).toBe("Plan.md");
+        failing.generateText.mockClear();
+        await runsService.executeRun({ ...basePayload(), goal: "" });
+        await flushBackground();
+        expect(failing.generateText).not.toHaveBeenCalled();
+      });
+
+      it("keeps a title typed while generation is running", async () => {
+        let finish!: (title: string) => void;
+        const adapter = setupMockAdapter({ generateText: vi.fn(() => new Promise<string>((resolve) => { finish = resolve; })) });
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(() => expect(adapter.generateText).toHaveBeenCalledOnce());
+        await runsService.updateRun(runId, { title: "My name" });
+        finish("Generated Title");
+        await flushBackground();
+        expect(await titleOf(runId)).toBe("My name");
+      });
+
+      it.each([
+        { native: "Native Name", expected: "Native Name", generated: 0 },
+        { native: null, expected: "Generated Title", generated: 1 },
+      ])("waits for a provider that names its own chats: $native", async ({ native, expected, generated }) => {
+        let elapse!: () => void;
+        titleWait.mockImplementationOnce(() => new Promise<void>((resolve) => { elapse = resolve; }));
+        const adapter = setupMockAdapter({ nativeTitles: true });
+        const { runId } = await runsService.executeRun(basePayload());
+        await vi.waitFor(() => expect(elapse).toBeTypeOf("function"));
+        expect(await titleOf(runId)).toBe("Fix the bug");
+        expect(adapter.generateText).not.toHaveBeenCalled();
+        if (native) await nativeTitle(runId, native);
+        elapse();
+        await flushBackground();
+        expect(await titleOf(runId)).toBe(expected);
+        expect(adapter.generateText).toHaveBeenCalledTimes(generated);
+      });
+    });
+
+    it("uses fallback title when the provider cannot generate text", async () => {
       createWorkspace(db, { id: "ws1" });
-      setupMockAdapter({ generateTitle: undefined });
+      setupMockAdapter({ generateText: undefined });
 
       const result = await runsService.executeRun(basePayload());
       await flushBackground();
@@ -4025,6 +4258,29 @@ describe("runsService", () => {
       } finally { runSessionRegistry.unregister("steer-run"); }
     });
 
+    it("saves a mentioned chat before the agent receives the message, so ReadChat can open it", async () => {
+      createRun(db, { id: "steer-run", providerId: "claude_code", accountId: "default", status: "running" });
+      createRun(db, { id: "mentioned", title: "Fix login", status: "succeeded" });
+      createRunArtifact(db, { runId: "mentioned", kind: "report", content: "Renewed the token", metadata: JSON.stringify({ source: "assistant.message" }) });
+      runSessionRegistry.register("steer-run", { runId: "steer-run", phase: "active", project: vi.fn(), abort: vi.fn(), finalize: vi.fn(), updateBaseRef: vi.fn() });
+      const read = vi.fn();
+      const steerRun = vi.fn(async (request) => {
+        read(await runsService.readMentionedChat("steer-run", { chatId: "mentioned" }));
+        return { turnId: "native-turn", request };
+      });
+      vi.mocked(createWorkAdapter).mockReturnValue({ steerRun } as any);
+      try {
+        await runsService.steerRun({ runId: "steer-run", accountId: "default", clientUserMessageId: "input", message: "See @chat-mentioned",
+          additionalContext: [
+            { kind: "note", metadata: { source: "chat_mention", runId: "mentioned", title: "Old title", providerId: "claude_code" } },
+            { kind: "note", content: "Another note" },
+          ] });
+        expect(read).toHaveBeenCalledWith(expect.objectContaining({ messages: [{ role: "agent", text: "Renewed the token" }] }));
+        expect(steerRun.mock.calls[0][0].context[0]).toMatchObject({ ref: "Fix login", content: expect.stringContaining("Renewed the token") });
+        expect((await runsRepo.findContextByRun("steer-run")).map((row) => row.ref)).toEqual(["Fix login"]);
+      } finally { runSessionRegistry.unregister("steer-run"); }
+    });
+
     it("recovers an accepted native message once across concurrent delivery checks", async () => {
       createProvider(db, { id: "codex" });
       createRun(db, { id: "uncertain-run", providerId: "codex", accountId: "default", status: "succeeded" });
@@ -4217,7 +4473,7 @@ describe("runsService", () => {
           stopReason: "end_turn",
         }),
         canResumeSession: vi.fn().mockResolvedValue(true),
-        generateTitle: vi.fn().mockResolvedValue("Title"),
+        generateText: vi.fn().mockResolvedValue("Title"),
         abortRun: vi.fn(),
         deleteSession: vi.fn(),
         ...overrides,
@@ -4587,7 +4843,7 @@ describe("runsService", () => {
         sessionId: "branch", messageId: "answer-1", text: "Reply 1",
       });
       expect(adapter.forkRun).not.toHaveBeenCalled();
-      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(adapter.generateText).not.toHaveBeenCalled();
       expect((await runsRepo.findRunById(source.id))?.sessionId).toBe("session");
       expect(runsRepo.findHistoryPage({ runId: source.id }).artifacts).toHaveLength(4);
     });
@@ -4622,7 +4878,7 @@ describe("runsService", () => {
       expect(forkIdleSession).toHaveBeenCalledWith(expect.objectContaining({ sourceRunId: "source", lastTurnId: "turn-1", model: "model-1" }));
       expect(forkIdleSession.mock.calls[0][0]).not.toHaveProperty("message");
       expect(adapter.forkRun).not.toHaveBeenCalled();
-      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(adapter.generateText).not.toHaveBeenCalled();
       expect(continueRun).not.toHaveBeenCalled();
       expect(runSessionRegistry.get(runId)).toBeUndefined();
       expect(await runsRepo.findRunById(runId)).toMatchObject({ status: "succeeded", sessionId: "branch-thread",
@@ -4655,7 +4911,45 @@ describe("runsService", () => {
       expect((await runsRepo.findRunById(result.runId))?.goal).toBeNull();
       expect(forkIdleSession).toHaveBeenCalledOnce();
       expect(adapter.forkRun).not.toHaveBeenCalled();
-      expect(adapter.generateTitle).not.toHaveBeenCalled();
+      expect(adapter.generateText).not.toHaveBeenCalled();
+    });
+
+    it("keeps an idle Antigravity fork and its first continuation in the source checkout", async () => {
+      const workspace = createWorkspace(db);
+      const source = createRun(db, { id: "agy-source", providerId: "antigravity", mode: "developer",
+        workspaceId: workspace.id, status: "succeeded", sessionId: "agy-session" });
+      const forkIdleSession = vi.fn().mockResolvedValue({ sessionId: "agy-fork" });
+      const continueRun = vi.fn().mockResolvedValue({ status: "succeeded" });
+      setupForkAdapter({ forkIdleSession, continueRun });
+      const execution = { workspaceId: workspace.id, cwd: workspace.rootPath };
+
+      const { runId } = await runsService.forkRun({ sourceRunId: source.id, accountId: source.accountId });
+      expect(forkIdleSession).toHaveBeenCalledWith(expect.objectContaining({ execution, sourceRunId: source.id }));
+      expect(await runsRepo.findRunById(runId)).toMatchObject({ workspaceId: workspace.id, sessionId: "agy-fork", goal: null });
+      expect(continueRun).not.toHaveBeenCalled();
+
+      await runsService.continueRun({ runId, accountId: source.accountId, message: "Try another approach" });
+      await flushBackground();
+      expect(continueRun).toHaveBeenCalledWith(expect.objectContaining({ runId, execution }), expect.any(Function));
+    });
+
+    it("keeps the chats mentioned in the copied messages, and only those, readable in the fork", async () => {
+      const source = sourceWithReplies();
+      for (const id of ["early", "late"]) {
+        createRun(db, { id, title: `Chat ${id}` });
+        createRunArtifact(db, { runId: id, kind: "report", content: `Reply in ${id}`, metadata: JSON.stringify({ source: "assistant.message" }) });
+      }
+      const mentioned = { runId: "early", title: "Chat early", providerId: "claude_code" };
+      for (const [content, chatMentions] of [["Question 1", [mentioned]], ["Question 2", [{ ...mentioned, runId: "late" }]]] as const) {
+        const prompt = db.select().from(runArtifacts).where(eq(runArtifacts.content, content)).get()!;
+        db.update(runArtifacts).set({ metadata: JSON.stringify({ ...JSON.parse(prompt.metadata!), chatMentions }) })
+          .where(eq(runArtifacts.id, prompt.id)).run();
+      }
+      setupForkAdapter({ forkIdleSession: vi.fn().mockResolvedValue({ sessionId: "branch" }) });
+      const { runId } = await runsService.forkRun({ ...source, lastTurnId: "turn-1" });
+      expect(runsRepo.findHistoryPage({ runId }).artifacts[0].metadata).toMatchObject({ chatMentions: [mentioned] });
+      await expect(runsService.readMentionedChat(runId, { chatId: "early" })).resolves.toMatchObject({ messages: [{ text: "Reply in early" }] });
+      await expect(runsService.readMentionedChat(runId, { chatId: "late" })).rejects.toThrow("only read chats the user mentioned");
     });
 
     it("can branch an inherited reply after deleting the original and never copies later attachments", async () => {
@@ -4745,7 +5039,7 @@ describe("runsService", () => {
           stopReason: "end_turn",
         }),
         canResumeSession: vi.fn().mockResolvedValue(true),
-        generateTitle: vi.fn().mockResolvedValue("Forked Title"),
+        generateText: vi.fn().mockResolvedValue("Forked Title"),
         abortRun: vi.fn(),
         deleteSession: vi.fn(),
         ...overrides,
@@ -4990,7 +5284,7 @@ describe("runsService", () => {
       });
       await flushBackground();
 
-      expect(mockAdapter.generateTitle).toHaveBeenCalledWith("forked goal", undefined, expect.any(AbortSignal));
+      expect(mockAdapter.generateText).toHaveBeenCalledWith("User message: forked goal", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     it("background .then() sets canceled status when adapter returns canceled", async () => {

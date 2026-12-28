@@ -30,6 +30,7 @@ import {
 import { useBridgeStatus } from "@/features/bridge/hooks/use-bridge";
 import { bridgeBackend } from "@/features/bridge/lib/backends";
 import { useRecentChats } from "./use-recent-chats";
+import { useWorkspaceOpenWith } from "./use-workspace-open-with";
 import { groupDeveloperChats, matchesDeveloperWorkspace } from "./developer-chat-groups";
 import { DeveloperChatSection } from "./developer-chat-section";
 import { ChatSectionNameDialog } from "@/features/workspace/components/chat-section-name-dialog";
@@ -64,6 +65,7 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
   const routeWorkspaceId = useMatch(`${WORKSPACE_BASE_PATH}/:workspaceId`)?.params.workspaceId;
   const jumpToRun = useJumpToRun();
   const newChat = useNewWorkspaceChat();
+  const openWithFor = useWorkspaceOpenWith();
   const { activeSpace } = useActiveSpace();
   const { data: projects = [], isLoading: isLoadingProjects, error: projectsError, refetch: refetchProjects } = useListProjectsQuery();
   const { data: account } = useGetAccountQuery();
@@ -147,17 +149,20 @@ export function DeveloperChatList({ workspaces, gitStateByWorkspaceId, searchQue
 
   const renderChat = (run: RecentRun, inProject = false) => {
     const workspace = run.workspaceId ? workspaceMap.get(run.workspaceId) : undefined;
-    const branch = workspace?.isReplica ? workspace.metadata?.lastBranch ?? null
-      : gitStateByWorkspaceId.get(run.workspaceId ?? "")?.branch ?? null;
+    const owned = workspace && ownedWorkspaceIds.has(workspace.id) && !run.isReplica;
+    const gitState = workspace && gitStateByWorkspaceId.get(workspace.id);
+    const branch = workspace?.isReplica ? workspace.metadata?.lastBranch ?? null : gitState?.branch ?? null;
     return <ChatItem key={run.id} run={run} inProject={inProject} variant={getProviderVariantById(run.providerId)?.variant ?? "null"}
       workspaceContext={workspace ? { branch,
-        isWorktree: workspace.metadata?.worktree?.enabled === true } : undefined}
+        isWorktree: workspace.metadata?.worktree?.enabled === true,
+        openWith: owned && gitState?.pathExists !== false ? openWithFor(workspace.rootPath) : undefined,
+      } : undefined}
       device={run.isReplica ? bridgeBackend(bridgeStatus, run.ownerBackendId) : undefined}
       isActive={location.pathname.startsWith("/code") && activeTab === run.id}
       onSelect={() => void jumpToRun(run)} onRename={(title) => void renameChat(run, title)}
       onArchive={() => void archiveChat(run)} onDelete={() => setDeleteTarget(run)}
       isPinned={run.pinnedAt != null} onTogglePin={() => void toggleChatPin(run)}
-      sectionActions={sections && workspace && ownedWorkspaceIds.has(workspace.id) && !run.isReplica ? {
+      sectionActions={sections && owned ? {
         sections,
         onCreate: () => openSectionAction({ kind: "create", runId: run.id }),
         onMove: (sectionId) => moveChatToSection(run.id, sectionId),

@@ -156,6 +156,7 @@ export const MODE_HARNESSES: Record<ModeId, ModeHarnessDescriptor> = {
         "WebSearch",
         "ToolSearch",
         "mcp__mains__AtlasReadPage",
+        "mcp__mains__ReadChat",
       ],
       disallowedTools: ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "Task"],
     },

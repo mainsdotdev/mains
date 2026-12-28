@@ -5,21 +5,26 @@ import os from "node:os";
 import path from "node:path";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { RUN_INPUT_ERRORS } from "@mains/contracts/run-input";
+import { ANTIGRAVITY_ARTIFACT_DIRECTORY } from "@mains/contracts/runs";
 import { ANTIGRAVITY_PERMISSION_MODE_IDS, DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
 import type {
   AccountInfo,
   AcquiredSession,
   AntigravityAdapterConfig,
   CliUpdateResult,
+  CommandInfo,
   DriverOutcome,
   ModelInfo,
   ProviderDriver,
+  RateLimitInfo,
   WorkRunContinueRequest,
   WorkRunEvent,
+  WorkRunForkRequest,
   WorkRunRequest,
   WorkRunSteerRequest,
 } from "../../../../../shared/adapter.types";
 import { createAsyncResourceLifecycle } from "../../../../runtime/async-resource-lifecycle";
+import { saveNativeTitle } from "../../../runs/native-title";
 import { runsRepo } from "../../../runs/runs.repo";
 import { requestToolApproval } from "../../../runs/user-input-broker";
 import {
@@ -27,7 +32,7 @@ import {
   providerLoginCommand,
   providerProcessPath,
 } from "../../providers.utils";
-import { adoptConfig, emitUserPromptArtifact } from "../adapter.shared";
+import { adoptConfig, createLogger, emitUserPromptArtifact } from "../adapter.shared";
 import { ACP_FORM_CLIENT_CAPABILITIES, respondToAcpForm } from "../acp/acp-elicitation";
 import {
   acpChoices,
@@ -45,18 +50,26 @@ import {
 import { AcpCanceledError, createAcpLifecycle, type AcpRuntimeScope } from "../acp/acp-lifecycle";
 import { buildAcpPrompt, splitAcpImageAttachments, type AcpImageBlock } from "../acp/acp-prompt";
 import { AcpStdioServer } from "../acp/acp-stdio";
+import { generateAcpText, selectAcpTextModel } from "../acp/acp-text-generation";
 import { createInputReceipt } from "../input-receipt-lifecycle";
 import { MainsMcpStdioServer } from "../mains-mcp-server";
+import { observeAntigravityCommands } from "./antigravity-commands";
+import { parseAntigravityUsage } from "./antigravity-usage";
 
 const MINIMUM_VERSION = "1.5.1";
+const MINIMUM_FORK_VERSION = "1.5.23";
 const LABEL = "Antigravity";
+const log = createLogger("[AntigravityDriver]");
+const CONVERSATION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const AUTH_REQUIRED = /authentication required|auth_required|not authenticated|unauthorized/i;
+const SLASH_COMMAND = /^\/[\w.:-]+(?=\s|$)/u;
+const USAGE_COMMAND = "/usage";
 
 interface AcpInitialization {
   protocolVersion?: number;
   agentInfo?: { version?: string };
   agentCapabilities?: {
-    sessionCapabilities?: { delete?: unknown; close?: unknown };
+    sessionCapabilities?: { delete?: unknown; close?: unknown; fork?: unknown };
     promptCapabilities?: { image?: boolean };
   };
 }
@@ -70,6 +83,9 @@ interface AcpSessionSetup extends AcpSessionOptions {
   sessionId?: string;
 }
 
+type SessionSource = { method: "session/resume" | "session/fork"; sessionId: string };
+type AntigravityRunRequest = WorkRunRequest | WorkRunContinueRequest | WorkRunForkRequest;
+
 interface AntigravitySession {
   runId: string;
   sessionId: string;
@@ -78,6 +94,7 @@ interface AntigravitySession {
   autoUnavailable: boolean;
   acceptsImages: boolean;
   images: AcpImageBlock[];
+  promptContext?: string;
   initialInput?: {
     id: string;
     onAccepted: WorkRunContinueRequest["onInputAccepted"];
@@ -99,6 +116,17 @@ function isOutdated(version: string | undefined): boolean {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function assertSupported(init: AcpInitialization): void {
+  if (isOutdated(init.agentInfo?.version)) {
+    throw new Error(`Antigravity requires CLI version ${MINIMUM_VERSION} or later.`);
+  }
+}
+
+function signInError(error: unknown): unknown {
+  if (!AUTH_REQUIRED.test(messageOf(error))) return error;
+  return Object.assign(new Error("Antigravity needs a sign-in. Run `agy acp --login` on this computer and try again."), { cause: error });
 }
 
 function permissionOptions({ configOptions, modes }: AcpSessionOptions) {
@@ -214,24 +242,88 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
           models,
         };
       } finally {
-        const capabilities = runtime.init.agentCapabilities?.sessionCapabilities;
-        const closeMethod = capabilities?.delete != null ? "session/delete" : capabilities?.close != null ? "session/close" : undefined;
-        if (scope.connection.isRunning && closeMethod) {
-          await scope.connection.sendRequest(closeMethod, { sessionId: session.sessionId }, 3_000).catch(() => {});
-        }
+        await releaseDiscoverySession(scope, session.sessionId);
       }
     }),
   });
+
+  const commandCatalog = createAsyncResourceLifecycle<CommandInfo[]>({
+    ttlMs: 60_000,
+    evictOnExpiry: true,
+    load: (cwd, context) => lifecycle.temporary(async (scope) => {
+      const runtime = runtimes.get(scope)!;
+      if (isOutdated(runtime.init.agentInfo?.version)) return [];
+      const signal = AbortSignal.any([scope.signal, context.signal]);
+      const observer = observeAntigravityCommands(scope);
+      let sessionId: string | undefined;
+      try {
+        ({ sessionId } = await openSession(scope, runtime.cwd, [], undefined, signal));
+        return await observer.read(sessionId, signal);
+      } catch (error) {
+        if (AUTH_REQUIRED.test(messageOf(error))) return [];
+        throw error;
+      } finally {
+        observer.stop();
+        if (sessionId) await releaseDiscoverySession(scope, sessionId);
+      }
+    }, cwd || undefined),
+  });
+
+  const quota = createAsyncResourceLifecycle<RateLimitInfo | null>({
+    ttlMs: 30_000,
+    retryMs: 1_000,
+    load: (_key, context) => lifecycle.control(async (scope) => {
+      const binary = requireBinary();
+      const cwd = await mkdtemp(path.join(os.tmpdir(), "mains-agy-usage-"));
+      scope.defer(() => rm(cwd, { recursive: true, force: true }));
+      const signal = AbortSignal.any([scope.signal, context.signal]);
+      signal.throwIfAborted();
+      return new Promise<RateLimitInfo | null>((resolve, reject) => {
+        execFile(binary, ["usage", "--json"], {
+          cwd, env: { ...process.env, PATH: providerProcessPath(binary) }, signal,
+          timeout: 20_000, windowsHide: true,
+        }, (error, stdout, stderr) => {
+          if (signal.aborted) { reject(signal.reason); return; }
+          if (error) {
+            if (/unknown (?:command|subcommand)|unrecognized (?:command|subcommand)|unexpected argument ['"]?usage|authentication required|not (?:signed|logged) in|not (?:available|supported)[^\n]*api key/i.test(`${stderr}\n${stdout}`)) {
+              resolve(null);
+            } else reject(new Error("Could not read Antigravity account quota."));
+            return;
+          }
+          try { resolve(parseAntigravityUsage(stdout)); }
+          catch { reject(new Error("Antigravity returned an unreadable quota response.")); }
+        });
+      });
+    }),
+  });
+
+  async function releaseDiscoverySession(scope: AcpRuntimeScope, sessionId: string): Promise<void> {
+    const { init, binary } = runtimes.get(scope)!;
+    const capabilities = init.agentCapabilities?.sessionCapabilities;
+    let deleted = false;
+    if (scope.connection.isRunning && capabilities?.delete != null) {
+      deleted = await scope.connection.sendRequest("session/delete", { sessionId }, 3_000).then(() => true, () => false);
+    }
+    if (deleted) return;
+    if (scope.connection.isRunning && capabilities?.close != null) {
+      await scope.connection.sendRequest("session/close", { sessionId }, 3_000).catch(() => {});
+    }
+    scope.defer(() => deleteConversation(binary, sessionId));
+  }
 
   async function openSession(
     scope: AcpRuntimeScope,
     cwd: string,
     mcpServers: Array<MainsMcpStdioServer["mcpConfig"]>,
-    sessionId?: string,
+    source?: SessionSource,
     signal?: AbortSignal,
   ): Promise<AcpSessionSetup & { sessionId: string }> {
-    const method = sessionId ? "session/resume" : "session/new";
-    const params = { cwd, mcpServers, ...(sessionId ? { sessionId } : {}) };
+    const method = source?.method ?? "session/new";
+    const capabilities = runtimes.get(scope)?.init.agentCapabilities?.sessionCapabilities;
+    if (method === "session/fork" && capabilities?.fork == null) {
+      throw new Error(`This Antigravity CLI does not support ACP forks. Update to version ${MINIMUM_FORK_VERSION} or later.`);
+    }
+    const params = { cwd, mcpServers, ...(source && { sessionId: source.sessionId }) };
     const request = () => scope.connection.sendRequest(method, params, 30_000, signal) as Promise<AcpSessionSetup>;
     let opened: AcpSessionSetup;
     try {
@@ -242,9 +334,34 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
       await scope.connection.sendRequest("authenticate", { methodId: "gemini-api-key" }, 15_000, signal);
       opened = await request();
     }
-    const id = opened?.sessionId ?? sessionId;
-    if (!id || (sessionId && id !== sessionId)) throw new Error("Antigravity did not return the expected session.");
+    const id = opened?.sessionId ?? (method === "session/resume" ? source?.sessionId : undefined);
+    if (method === "session/fork" && (typeof id !== "string" || !id.trim() || id === source?.sessionId)) {
+      throw new Error("Antigravity did not return a new forked session.");
+    }
+    if (typeof id !== "string" || !id || (method === "session/resume" && id !== source?.sessionId)) {
+      throw new Error("Antigravity did not return the expected session.");
+    }
     return { ...opened, sessionId: id };
+  }
+
+  async function savedSessionId(runId: string): Promise<string> {
+    const id = (await runsRepo.findRunById(runId))?.sessionId;
+    if (!id) throw new Error("No Antigravity session is stored for this chat.");
+    return id;
+  }
+
+  function openConversation(
+    scope: AcpRuntimeScope,
+    cwd: string,
+    mcpServers: Array<MainsMcpStdioServer["mcpConfig"]>,
+    source?: SessionSource,
+  ) {
+    return openSession(scope, cwd, mcpServers, source).catch((error: unknown) => {
+      if (source && /unknown session|session[^\n]*(?:not found|does not exist)/i.test(messageOf(error))) {
+        throw Object.assign(new Error("The Antigravity session is no longer available. Start a new chat to continue."), { cause: error });
+      }
+      throw signInError(error);
+    });
   }
 
   function setConfigOption(
@@ -260,7 +377,7 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
   async function applySelection(
     owner: AcpRuntimeScope,
     session: AcpSessionSetup & { sessionId: string },
-    request: WorkRunRequest | WorkRunContinueRequest,
+    request: AntigravityRunRequest,
   ): Promise<{ model: string | undefined; autoUnavailable: boolean }> {
     let options = session.configOptions;
     const model = request.model || config.defaultModel;
@@ -304,64 +421,134 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
   }
 
   async function acquire(
-    request: WorkRunRequest | WorkRunContinueRequest,
+    request: AntigravityRunRequest,
     message: string,
-    sessionId?: string,
+    source?: SessionSource,
   ): Promise<AcquiredSession> {
     const execution = request.execution;
     if (!execution.cwd) throw new Error("Antigravity requires a Code workspace.");
     const cwd = path.resolve(execution.cwd);
+    const usage = message.trim() === USAGE_COMMAND;
+    const slashCommand = SLASH_COMMAND.test(message.trimStart());
+    if (usage && request.attachments?.length) throw new Error("Run /usage without attachments.");
     return lifecycle.acquire(request.runId, () => new MainsMcpStdioServer({
       workspaceId: execution.workspaceId,
       rootPath: cwd,
       runId: request.runId,
     }, "developer", { provider: PROVIDER_IDS.antigravity }), async (owner, mcp) => {
       const { init } = runtimes.get(owner)!;
-      if (isOutdated(init.agentInfo?.version)) {
-        throw new Error(`Antigravity requires CLI version ${MINIMUM_VERSION} or later.`);
-      }
+      assertSupported(init);
+      const observer = usage ? observeAntigravityCommands(owner) : undefined;
       let opened: AcpSessionSetup & { sessionId: string };
       try {
-        opened = await openSession(owner, cwd, [mcp.mcpConfig], sessionId);
-      } catch (error) {
-        const detail = messageOf(error);
-        if (AUTH_REQUIRED.test(detail)) {
-          throw Object.assign(new Error("Antigravity needs a sign-in. Run `agy acp --login` on this computer and try again."), { cause: error });
+        opened = await openConversation(owner, cwd, [mcp.mcpConfig], source);
+        const commands = await observer?.read(opened.sessionId, owner.signal);
+        if (commands && !commands.some(({ name }) => name === "usage")) {
+          if (source?.method !== "session/resume") await releaseDiscoverySession(owner, opened.sessionId);
+          throw new Error("This Antigravity CLI does not offer /usage over ACP. Update the CLI and try again.");
         }
-        if (sessionId && /unknown session|session[^\n]*(?:not found|does not exist)/i.test(detail)) {
-          throw Object.assign(new Error("The Antigravity session is no longer available. Start a new chat to continue."), { cause: error });
-        }
-        throw error;
-      }
-      const { model, autoUnavailable } = await applySelection(owner, opened, request);
+      } finally { observer?.stop(); }
+      const { model, autoUnavailable } = usage
+        ? { model: currentModelIdFromConfigOptions(opened.configOptions), autoUnavailable: false }
+        : await applySelection(owner, opened, request);
       const acceptsImages = init.agentCapabilities?.promptCapabilities?.image === true;
       const { images, files } = await splitAcpImageAttachments(request.attachments, acceptsImages, owner.signal);
+      const text = usage ? "" : buildAcpPrompt(slashCommand ? "" : message, {
+        ...request,
+        attachments: files,
+        cwd,
+        extraInstructions: ["systemPrompt" in request ? request.systemPrompt : undefined, request.extraInstructions].filter(Boolean).join("\n\n"),
+      });
       return {
         session: {
           runId: request.runId, sessionId: opened.sessionId, owner, mcp, autoUnavailable, acceptsImages, images,
+          promptContext: slashCommand ? text.trim() : undefined,
           ...("clientUserMessageId" in request && request.clientUserMessageId ? {
             initialInput: { id: request.clientUserMessageId, onAccepted: request.onInputAccepted },
           } : {}),
         } satisfies AntigravitySession,
         sessionId: opened.sessionId,
         model,
-        prompt: buildAcpPrompt(message, {
-          ...request,
-          attachments: files,
-          cwd,
-          extraInstructions: [request.systemPrompt, request.extraInstructions].filter(Boolean).join("\n\n"),
-        }),
+        prompt: usage ? USAGE_COMMAND : slashCommand ? message.trimStart() : text,
       };
     }, cwd);
   }
 
+  /**
+   * ACP cannot delete a conversation, and the CLI's own command leaves the
+   * transcript behind. The text is already in hand, so a failure is only logged.
+   */
+  async function deleteConversation(binary: string, sessionId: string): Promise<void> {
+    await new Promise<void>((resolve) => {
+      execFile(binary, ["conversations", "clean", "--yes", sessionId], {
+        env: { ...process.env, PATH: providerProcessPath(binary) }, timeout: 5_000, windowsHide: true,
+      }, (error) => {
+        if (error) log.warn("Could not delete a temporary Antigravity conversation:", error);
+        resolve();
+      });
+    });
+    // The folder also holds every real chat, so only an exact conversation id may name what goes.
+    if (!CONVERSATION_ID.test(sessionId)) return;
+    await rm(path.join(os.homedir(), ANTIGRAVITY_ARTIFACT_DIRECTORY, sessionId), { recursive: true, force: true })
+      .catch((error: unknown) => log.warn("Could not delete a temporary Antigravity transcript:", error));
+  }
+
   return {
+    nativeTitles: true,
+
+    async generateText(prompt, options): Promise<string> {
+      options?.signal?.throwIfAborted();
+      return lifecycle.temporary(async (scope) => {
+        const { init, binary, cwd } = runtimes.get(scope)!;
+        assertSupported(init);
+        return generateAcpText({
+          label: LABEL, client: scope.connection, prompt, options, lifetime: scope.signal,
+          onNotification: scope.listen, onRequest: scope.requests,
+          async open(signal) {
+            const session = await openSession(scope, cwd, [], undefined, signal).catch((error: unknown) => { throw signInError(error); });
+            // Runs after the CLI stops, so nothing can write the conversation back.
+            scope.defer(() => deleteConversation(binary, session.sessionId));
+            await selectAcpTextModel(LABEL, scope.connection, session,
+              { model: options?.model, effort: options?.effort, cliDefault: config.defaultModel }, signal);
+            // Fail if Plan is missing; generation must not inherit an editing mode.
+            const { configId, ids } = permissionOptions(session);
+            if (!ids.includes("plan")) throw new Error("Antigravity has no read-only mode for text generation.");
+            if (configId) await setConfigOption(scope, session.sessionId, configId, "plan", signal);
+            else await scope.connection.sendRequest("session/set_mode", { sessionId: session.sessionId, modeId: "plan" }, 10_000, signal);
+            return session.sessionId;
+          },
+        });
+      });
+    },
+
     createSession: (request) => acquire(request, request.goal),
 
     async resumeSession(request) {
-      const run = await runsRepo.findRunById(request.runId);
-      if (!run?.sessionId) throw new Error("No Antigravity session is stored for this chat.");
-      return acquire(request, request.message, run.sessionId);
+      const sessionId = await savedSessionId(request.runId);
+      return acquire(request, request.message, { method: "session/resume", sessionId });
+    },
+
+    async forkIdleSession(request) {
+      if (!request.execution.cwd) throw new Error("Antigravity requires a Code workspace.");
+      const cwd = path.resolve(request.execution.cwd);
+      const sessionId = await savedSessionId(request.sourceRunId);
+      return lifecycle.temporary(async (scope) => {
+        const { init } = runtimes.get(scope)!;
+        assertSupported(init);
+        // Fork the saved conversation in the same workspace. The first prompt
+        // resumes the fork and attaches its own run-scoped Mains MCP server.
+        const fork = await openConversation(scope, cwd, [], { method: "session/fork", sessionId });
+        if (init.agentCapabilities?.sessionCapabilities?.close != null) {
+          await scope.connection.sendRequest("session/close", { sessionId: fork.sessionId }, 3_000)
+            .catch((error: unknown) => log.warn("Could not close the Antigravity fork:", error));
+        }
+        return { sessionId: fork.sessionId };
+      }, cwd);
+    },
+
+    async forkSession(request) {
+      const sessionId = await savedSessionId(request.sourceRunId);
+      return acquire(request, request.message, { method: "session/fork", sessionId });
     },
 
     async canResumeSession(runId) {
@@ -386,7 +573,7 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
     },
 
     async executePrompt(nativeSession, prompt, onEvent, signal): Promise<DriverOutcome> {
-      const { runId, sessionId, owner, mcp, autoUnavailable, acceptsImages, images, initialInput } = nativeSession as AntigravitySession;
+      const { runId, sessionId, owner, mcp, autoUnavailable, acceptsImages, images, initialInput, promptContext } = nativeSession as AntigravitySession;
       if (signal.aborted) return { status: "canceled" };
       const acp = owner.connection;
       const streamPrefix = `antigravity-${runId}-${randomUUID()}`;
@@ -399,6 +586,11 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
           if (method !== "session/update") return;
           const update = (params as { update?: Record<string, unknown> })?.update;
           if (!update) return;
+          if (update.sessionUpdate === "session_info_update") {
+            const title = typeof update.title === "string" ? update.title.trim() : "";
+            if (title) void delivery.project(() => saveNativeTitle(runId, title));
+            return;
+          }
           if (update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk" || update.sessionUpdate === "tool_call") {
             confirmInitialInputOnActivity();
           }
@@ -464,11 +656,15 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
       // Antigravity steers via a second session/prompt. It can end the old
       // RPC before the new one streams, so all admitted requests own this
       // same Mains turn until their replies and input receipts have drained.
-      function submit(text: string, inlineImages: AcpImageBlock[], accepted?: () => Promise<void>) {
+      function submit(text: string, inlineImages: AcpImageBlock[], context?: string, accepted?: () => Promise<void>) {
         const sequence = ++nativeTurn.sequence;
         nativeTurn.pending += 1;
         const reply = acp.sendRequest("session/prompt", {
-          sessionId, prompt: [{ type: "text", text }, ...inlineImages],
+          sessionId, prompt: [
+            { type: "text", text },
+            ...(context ? [{ type: "text", text: context, annotations: { audience: ["assistant"] } }] : []),
+            ...inlineImages,
+          ],
         }, config.timeout ?? 3_600_000, delivery.signal).finally(() => { nativeTurn.pending -= 1; });
         const input = reply.then(async (value) => {
           const result = value as AcpPromptResult | undefined;
@@ -484,16 +680,18 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
       }
 
       const steer: Steer = (request) => {
+        if (request.message.trim() === USAGE_COMMAND) return Promise.reject(new Error("Run /usage after the current turn finishes."));
         const existing = steerInputs.get(request.clientUserMessageId);
         if (existing) return existing;
         if (!delivery.running || !nativeTurn.pending) return Promise.reject(new Error(RUN_INPUT_ERRORS.noActiveTurn));
         const input = (async () => {
           const { images: inlineImages, files } = await splitAcpImageAttachments(request.attachments, acceptsImages, delivery.signal);
           if (!delivery.running || !nativeTurn.pending) throw new Error(RUN_INPUT_ERRORS.turnChanged);
-          const text = buildAcpPrompt(request.message, { ...request, cwd: owner.cwd, attachments: files });
+          const slash = SLASH_COMMAND.test(request.message.trimStart());
+          const text = buildAcpPrompt(slash ? "" : request.message, { ...request, cwd: owner.cwd, attachments: files });
           const prior = finishAcpMessage(projection, "commentary");
           if (prior) void delivery.project(() => onEvent(prior));
-          return submit(text, inlineImages, async () => {
+          return submit(slash ? request.message.trimStart() : text, inlineImages, slash ? text.trim() : undefined, async () => {
             confirmInput(runId, request.clientUserMessageId, { turnId, delivery: "steer" });
             await emitUserPromptArtifact(onEvent, request.message, {
               ...request, contextSkills: request.skills, providerTurnId: turnId, delivery: "steer",
@@ -521,7 +719,7 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
         }
         delivery.signal.throwIfAborted();
         activeSteers.set(runId, steer);
-        const primaryError = await submit(prompt, images, initialReceipt ? () => initialReceipt.accept(turnId) : undefined)
+        const primaryError = await submit(prompt, images, promptContext, initialReceipt ? () => initialReceipt.accept(turnId) : undefined)
           .then(() => undefined, (error: unknown) => error);
         while (completions.size) await Promise.all([...completions]);
         const result = nativeTurn.latest?.result;
@@ -531,6 +729,7 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
         const outcome = mapStopReasonToOutcome(result.stopReason, LABEL);
         const final = finishAcpTurn(projection, outcome.status === "succeeded");
         if (final) await onEvent(final);
+        if (prompt === USAGE_COMMAND && outcome.status === "succeeded") quota.invalidate();
         return { ...outcome, stopReason: result.stopReason, usage: result.usage };
       } catch (error) {
         if (signal.aborted || delivery.signal.reason instanceof AcpCanceledError) {
@@ -570,6 +769,10 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
       return value.models.map((model) => ({ ...model, isDefault: model.id === selected }));
     },
     async getAccountInfo() { return (await catalog.read()).value.account; },
+    async listCommands(workspacePath) {
+      return (await commandCatalog.read(workspacePath ? path.resolve(workspacePath) : "")).value;
+    },
+    async getRateLimits() { return (await quota.read()).value; },
     updateCli() {
       return lifecycle.control(({ signal }) => {
         const binary = requireBinary();
@@ -587,7 +790,7 @@ export function createAntigravityDriver(initial: AntigravityAdapterConfig = {}):
       });
     },
     updateConfig(next) { adoptConfig(config, next as AntigravityAdapterConfig); },
-    invalidateCatalogs() { catalog.invalidate(); },
-    async shutdown() { catalog.dispose(); await lifecycle.shutdown(); confirmedInputs.clear(); },
+    invalidateCatalogs() { catalog.invalidate(); commandCatalog.invalidate(); quota.invalidate(); },
+    async shutdown() { catalog.dispose(); commandCatalog.dispose(); quota.dispose(); await lifecycle.shutdown(); confirmedInputs.clear(); },
   };
 }

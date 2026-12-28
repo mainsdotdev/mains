@@ -6,6 +6,7 @@ import { baseApi } from "./baseApi";
 import { CHANNELS } from "../../../../shared/ipc-kit/channels";
 import type { GitHubCliStatus } from "@mains/contracts/github-cli";
 import type { CreatePrPayload, CreatePrResult } from "@mains/contracts/pr-attachments";
+import type { ReviewBranchDiff, ReviewCommitList, ReviewDiff } from "@mains/contracts/review-diff";
 
 export interface GitFlowStatus {
   branch: string;
@@ -88,7 +89,6 @@ export interface CommitGitFlowPayload {
   message?: string;
   includeUnstaged?: boolean;
   providerId?: string;
-  model?: string;
   push?: boolean;
 }
 
@@ -106,6 +106,40 @@ export const gitFlowApi = baseApi.injectEndpoints({
       // off the WorkspaceDiffs tag stops the on-open resync (which refreshes
       // the sidebar) from triggering a redundant refetch here. The component
       // refetches this explicitly after commit/push instead.
+    }),
+
+    // Review's Branch view. Computed from git on every read and never stored, so
+    // the uncommitted counts in the sidebar and session panel stay as they are.
+    // The shared tag refreshes it whenever the working tree or HEAD moves.
+    getBranchDiff: builder.query<ReviewBranchDiff, string>({
+      query: (workspaceId) => ({
+        handler: CHANNELS.gitFlow.getBranchDiff,
+        args: [workspaceId],
+      }),
+      // Diff text can be huge; drop it quickly when no subscribers remain.
+      keepUnusedDataFor: 15,
+      providesTags: (_result, _error, workspaceId) => [
+        { type: "WorkspaceDiffs", id: workspaceId },
+      ],
+    }),
+
+    getReviewCommits: builder.query<ReviewCommitList, string>({
+      query: (workspaceId) => ({
+        handler: CHANNELS.gitFlow.listCommits,
+        args: [workspaceId],
+      }),
+      keepUnusedDataFor: 15,
+      providesTags: (_result, _error, workspaceId) => [
+        { type: "WorkspaceDiffs", id: workspaceId },
+      ],
+    }),
+
+    // Untagged: a commit never changes, so nothing can make this diff outdated.
+    getCommitDiff: builder.query<ReviewDiff, { workspaceId: string; sha: string }>({
+      query: ({ workspaceId, sha }) => ({
+        handler: CHANNELS.gitFlow.getCommitDiff,
+        args: [workspaceId, sha],
+      }),
     }),
 
     commitGitFlow: builder.mutation<CommitResult, CommitGitFlowPayload>({
@@ -154,7 +188,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       {
         workspaceId: string;
         providerId: string;
-        model?: string;
         includeUnstaged?: boolean;
         /** Read-only prefill: summarize without staging as a side effect. */
         preview?: boolean;
@@ -171,7 +204,6 @@ export const gitFlowApi = baseApi.injectEndpoints({
       {
         workspaceId: string;
         providerId: string;
-        model?: string;
         /** Base the PR will target — the summary describes the diff against it. */
         base?: string;
       }
@@ -214,6 +246,9 @@ export const gitFlowApi = baseApi.injectEndpoints({
 
 export const {
   useGetGitFlowStatusQuery,
+  useGetBranchDiffQuery,
+  useGetReviewCommitsQuery,
+  useGetCommitDiffQuery,
   useCommitGitFlowMutation,
   usePushGitFlowMutation,
   usePullGitFlowMutation,

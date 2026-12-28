@@ -166,7 +166,7 @@ describe("New menu", () => {
     await waitFor(() => expect(open).toHaveBeenCalledOnce());
     const request = present.mock.calls[0][0] as NewMenuRequest;
     expect(request.items.filter(item => item.kind === "chat" && item.workspaceIndex === request.currentWorkspace).map(item => item.title))
-      .toEqual(["New chat", "Prior review", "Fix the tests"]);
+      .toEqual(["New chat", "New side chat", "Prior review", "Fix the tests"]);
     expect(request.recents.some(index => request.items[index].kind === "chat")).toBe(false);
     expect(invoke).toHaveBeenCalledWith(CHANNELS.runs.listRecent, [{ accountId: "account", mode: "developer", limit: -1 }]);
     expect(open).toHaveBeenLastCalledWith({ kind: "chat", id: "old-chat", runId: "old-chat", workspaceId: "a",
@@ -195,6 +195,30 @@ describe("New menu", () => {
     await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
     expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ runId: "other-workspace", workspaceId: "b", title: "Different workspace" }));
     expect(screen.getByText("/code/a")).toBeTruthy();
+  });
+
+  it("opens a side draft directly below New chat only in the current workspace", async () => {
+    browser.tabOwnerKey = runOwnerKey(null, "current-chat");
+    const open = vi.fn();
+    const { button } = await mount("New side chat", false, open, "/code/a", undefined,
+      { workspaceId: "a", spaceId: "codex-space" });
+    fireEvent.click(button);
+    await waitFor(() => expect(open).toHaveBeenCalledOnce());
+    const request = present.mock.calls[0][0] as NewMenuRequest;
+    expect(request.items.filter(item => item.title === "New side chat")).toEqual([
+      { kind: "chat", title: "New side chat", create: true, workspaceIndex: request.currentWorkspace },
+    ]);
+    expect(open.mock.calls[0][0]).toMatchObject({ kind: "chat", workspaceId: "a",
+      sideChatParentId: "current-chat", spaceId: "claude-space" });
+    expect(open.mock.calls[0][0].runId).toBeUndefined();
+    vi.stubGlobal("api", { app: {} });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Chats in Mains (main)" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New side chat" }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(open.mock.calls[1][0].id).not.toEqual(open.mock.calls[0][0].id);
   });
 
   it("opens a terminal directly after Browser in the native Code menu", async () => {

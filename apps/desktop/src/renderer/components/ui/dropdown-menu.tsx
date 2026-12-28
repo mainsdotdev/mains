@@ -15,6 +15,7 @@ import { cn } from "../../lib/cn";
 import { ArrowUp, Selected } from "./icons";
 import { Button } from "./button";
 import { CheckboxMark } from "./checkbox";
+import { MenuToggleMark } from "./toggle";
 import { focusNextFrom } from "./focus-navigation";
 import { canRestoreOverlayFocus, createOverlayFocusLifecycle, restoreOverlayFocus } from "@/lib/overlay-lifecycle";
 import { useOverlayLifecycle } from "@/hooks/use-overlay-lifecycle";
@@ -243,7 +244,7 @@ export function DropdownMenu({
     const surface = menuRef.current;
     shouldRestoreFocus.current = initialFocus !== "none";
     tabDirection.current = null;
-    return focus.acquire({
+    const release = focus.acquire({
       enter() {
         const enabledItems = getEnabledMenuItems(menuRef.current);
         const selectedItem = enabledItems.find((item) => item.getAttribute("aria-checked") === "true");
@@ -256,6 +257,11 @@ export function DropdownMenu({
         } else if (shouldRestoreFocus.current) restoreOverlayFocus(target, surface);
       },
     });
+    return () => {
+      // A newer trigger may have taken focus and closed its menu by the restore frame.
+      if (!canRestoreOverlayFocus(target, surface)) shouldRestoreFocus.current = false;
+      release();
+    };
   }, [focus, initialFocus, initialFocusRef, isOpen]);
 
   useLayoutEffect(() => {
@@ -646,7 +652,7 @@ export interface DropdownMenuItemProps {
    * `checkbox` draws a bordered box in place of the check, for multi-select
    * lists where an unchecked row's empty check column reads as a gap.
    */
-  indicator?: "check" | "checkbox" | "none";
+  indicator?: "check" | "checkbox" | "toggle" | "none";
   /** Exclusive choices are radios. Independent choices, such as source filters, are checkboxes. */
   selection?: "single" | "multiple";
 }
@@ -707,6 +713,7 @@ export function DropdownMenuItem({
         <CheckboxMark checked={selected} className={selected ? undefined : "border border-primary-300 dark:border-primary-600"} />
       )}
       {children}
+      {selected !== undefined && indicator === "toggle" && <MenuToggleMark checked={selected} />}
     </Button>
   );
 }

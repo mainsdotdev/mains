@@ -1,4 +1,5 @@
 import { HTML_APP_ARTIFACT_SOURCE } from "@mains/contracts/html-apps";
+import { WORKTREE_LOG_SOURCE, type WorktreeSummary } from "@mains/contracts/workspace-intake";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import type { RunEvent } from "../types";
 import { previewParams } from "./parse-tool-content";
@@ -63,11 +64,19 @@ interface MappableArtifact {
 export function mapArtifactToEvent(artifact: MappableArtifact): RunEvent {
   try {
     const metadata = parseMetadata(artifact.metadata);
+    const worktree = artifact.kind === "log" && metadata?.source === WORKTREE_LOG_SOURCE
+      ? metadata.worktree as WorktreeSummary | undefined : undefined;
     const voiceStreamId = metadata?.voice === true && typeof metadata.streamId === "string" ? metadata.streamId : undefined;
     const voiceStartedAt = metadata?.voice === true && typeof metadata.voiceStartedAt === "number" && Number.isFinite(metadata.voiceStartedAt)
       ? metadata.voiceStartedAt : undefined;
     return {
       id: voiceStreamId ? `stream-${voiceStreamId}` : `artifact-${artifact.id}`,
+      ...(typeof worktree?.workspaceId === "string" && typeof worktree.baseBranch === "string"
+        && typeof worktree.includeChanges === "boolean"
+        && (worktree.branch == null || typeof worktree.branch === "string")
+        && (worktree.head == null || typeof worktree.head === "string")
+        && (worktree.durationMs == null || Number.isFinite(worktree.durationMs)) && { worktree }),
+      ...(voiceStreamId ? { voiceArtifactId: artifact.id } : {}),
       type: artifact.kind === "log" ? "log" : "artifact",
       content: artifact.content ?? artifact.path ?? JSON.stringify(artifact),
       timestamp: voiceStartedAt !== undefined ? new Date(voiceStartedAt)
@@ -135,7 +144,7 @@ export function stableEqual(a: unknown, b: unknown, depth = 0): boolean {
  */
 export function eventsValueEqual(a: RunEvent, b: RunEvent): boolean {
   if (a === b) return true;
-  if (a.id !== b.id || a.type !== b.type || a.content !== b.content) return false;
+  if (a.id !== b.id || a.type !== b.type || a.content !== b.content || a.voiceArtifactId !== b.voiceArtifactId) return false;
   const am = (a.metadata ?? {}) as Record<string, unknown>;
   const bm = (b.metadata ?? {}) as Record<string, unknown>;
   const ak = Object.keys(am);

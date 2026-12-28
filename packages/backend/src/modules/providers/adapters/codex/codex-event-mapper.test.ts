@@ -8,43 +8,15 @@ import { imageProxyService, serveLocalImage } from "../../../imageProxy";
 import {
   createCodexEventMapper,
   SUB_THREAD_TOOL_ITEM_TYPES,
-  type CodexEventRunState,
+  createCodexEventRunState,
 } from "./codex-event-mapper";
 
 const tempDirs: string[] = [];
 let restoreRuntime: (() => void) | null = null;
 const ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
-function createRunState(
-  rootPath: string | null = null,
-): CodexEventRunState {
-  return {
-    threadId: "thread-parent",
-    turnId: null,
-    currentMessageItemId: null,
-    agentMessageBuffer: "",
-    emittedAgentMessageItemIds: new Set(),
-    emittedAsyncQuestionItemIds: new Set(),
-    emittedContextCompactionItemIds: new Set(),
-    startedContextCompactionItemIds: new Set(),
-    pendingFlush: [],
-    mainsCtx: {
-      workspaceId: "workspace-1",
-      rootPath,
-      runId: "run-1",
-    },
-    fileChangeBuffers: new Map(),
-    fileChangeItems: new Map(),
-    commandOutputBuffers: new Map(),
-    reasoningBuffers: new Map(),
-    emittedImagePaths: new Set(),
-    emittedDocPaths: new Set(),
-    emittedVisualizationKeys: new Set(),
-    runStartedAt: Date.now(),
-    planBuffers: new Map(),
-    lastPlanSnapshot: null,
-    subAgents: new Map(),
-  };
+function createRunState(rootPath: string | null = null) {
+  return createCodexEventRunState("thread-parent", { workspaceId: "workspace-1", rootPath, runId: "run-1" });
 }
 
 function createHarness(state = createRunState()) {
@@ -96,6 +68,76 @@ describe("Codex sleep activity", () => {
       .toContainEqual({ ...first, content: "" });
     const second = startSleep("turn-2");
     expect(mapper.closeRuntimeStatuses("run-1")).toContainEqual({ ...second, content: "" });
+  });
+});
+
+describe("Codex MCP tool progress", () => {
+  const parent = { threadId: "thread-parent", turnId: "turn-1" };
+  const item = { type: "mcpToolCall", id: "export", server: "reports", tool: "export" };
+  const notice = { ...parent, itemId: item.id, message: "Collecting data" };
+  const method = "item/mcpToolCall/progress";
+
+  it("replaces an active call's snapshot and retires it without changing its real result", () => {
+    const { mapper } = createHarness();
+    const send = (name: string, params: unknown) => mapper.mapNotification(name, params, "run-1");
+    send("turn/started", parent);
+    expect(send(method, notice)).toEqual([]);
+    send("item/started", { ...parent, item });
+    send("item/started", { ...parent, item: { ...item, id: "other" } });
+    const [first] = send(method, notice);
+    expect(first).toMatchObject({
+      type: "artifact", kind: "tool_progress", ephemeral: true, content: "Collecting data",
+      streamId: expect.any(String), metadata: { source: "codex_mcp_progress", toolCallId: "export" },
+    });
+    for (const patch of [{}, { turnId: "old" }, { threadId: "unrelated" }, { itemId: "missing" },
+      { itemId: undefined }, { message: 42 }, { message: "  " }]) {
+      expect(send(method, { ...notice, ...patch })).toEqual([]);
+    }
+    expect(send(method, { ...notice, message: " Processing\n  45 of 100 " }))
+      .toEqual([{ ...first, content: "Processing 45 of 100" }]);
+    const [other] = send(method, { ...notice, itemId: "other", message: "x".repeat(10_000) });
+    expect(other).toMatchObject({ metadata: { toolCallId: "other" }, content: "x".repeat(200) + "…" });
+    const result = { content: [{ type: "text", text: "Exported" }] };
+    const completed = send("item/completed", { ...parent, item: { ...item, result } });
+    expect(completed).toHaveLength(2);
+    expect(completed).toContainEqual({ ...first, content: "" });
+    expect(completed).toContainEqual(expect.objectContaining({ type: "tool_call", output: result }));
+    expect(send(method, notice)).toEqual([]);
+    expect(send("item/completed", { ...parent, item: { ...item, id: "other", error: { message: "Failed" } } }))
+      .toContainEqual({ ...other, content: "" });
+  });
+
+  it("keeps child calls with matching item ids separate and clears only the turn that ended", () => {
+    const { mapper, state } = createHarness();
+    const child = { threadId: "child", turnId: "turn-2" };
+    state.subAgents.set(child.threadId, { threadId: child.threadId, spawnItemId: "spawn" });
+    for (const owner of [parent, child]) {
+      mapper.mapNotification("turn/started", owner, "run-1");
+      mapper.mapNotification("item/started", { ...owner, item }, "run-1");
+    }
+    const [main] = mapper.mapNotification(method, notice, "run-1");
+    const [sub] = mapper.mapNotification(method, { ...notice, ...child }, "run-1");
+    expect(sub).toMatchObject({ metadata: { toolCallId: "child:export" } });
+    expect(mapper.mapNotification("turn/completed", child, "run-1")).toContainEqual({ ...sub, content: "" });
+    expect(mapper.mapNotification(method, { ...notice, ...child }, "run-1")).toEqual([]);
+    expect(mapper.closeRuntimeStatuses("run-1")).toContainEqual({ ...main, content: "" });
+    expect(mapper.mapNotification(method, notice, "run-1")).toEqual([]);
+  });
+
+  it("retires interrupted calls on a new turn and ignores late completion of the old turn", () => {
+    const { mapper } = createHarness();
+    for (const turnId of ["old", "current"]) {
+      const turn = { ...parent, turnId };
+      const events = mapper.mapNotification("turn/started", turn, "run-1");
+      if (turnId === "current") expect(events).toContainEqual(expect.objectContaining({ kind: "tool_progress", content: "" }));
+      mapper.mapNotification("item/started", { ...turn, item }, "run-1");
+      expect(mapper.mapNotification(method, { ...notice, turnId }, "run-1")).toHaveLength(1);
+    }
+    mapper.mapNotification("turn/completed", { ...parent, turnId: "old" }, "run-1");
+    expect(mapper.mapNotification(method, { ...notice, turnId: "current", message: "Finishing" }, "run-1"))
+      .toMatchObject([{ content: "Finishing" }]);
+    expect(mapper.mapNotification("thread/closed", { threadId: parent.threadId }, "run-1"))
+      .toContainEqual(expect.objectContaining({ kind: "tool_progress", content: "" }));
   });
 });
 

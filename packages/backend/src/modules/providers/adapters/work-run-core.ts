@@ -248,8 +248,7 @@ export function createWorkRunAdapter(driver: ProviderDriver): WorkRunAdapter {
   if (driver.listCommands)
     adapter.listCommands = driver.listCommands.bind(driver);
   if (driver.listSkills) adapter.listSkills = driver.listSkills.bind(driver);
-  if (driver.generateTitle)
-    adapter.generateTitle = driver.generateTitle.bind(driver);
+  if (driver.nativeTitles) adapter.nativeTitles = true;
   if (driver.generateText)
     adapter.generateText = driver.generateText.bind(driver);
   if (driver.generateHomeCardImage)

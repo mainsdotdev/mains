@@ -51,6 +51,18 @@ describe("summarizeToolCalls", () => {
     expect(summarizeToolCalls([failed])).toBe("Tried to update an Atlas page");
   });
 
+  it("groups repeated waits for the same workspace setup", () => {
+    expect(summarizeToolCalls([call("a", "WaitForWorkspaceSetup: {}"), call("b", "mcp__mains__WaitForWorkspaceSetup: {}")]))
+      .toBe("Waited for workspace setup");
+  });
+
+  it("separates chats from files and from chats that could not be read", () => {
+    const refused = call("c", "mcp__mains__ReadChat: {}");
+    refused.metadata = { ...refused.metadata, status: "error" };
+    expect(summarizeToolCalls([call("a", "ReadChat: {}"), call("b", "mcp__mains__ReadChat: {}"), call("r", "Read: {}"), refused]))
+      .toBe("Read chats, read a file, tried to read a chat");
+  });
+
   it("counts registered files and keeps rejected ones apart", () => {
     const rejected = call("z", "RegisterDeliverable: {}");
     rejected.metadata = { ...rejected.metadata, status: "error" };

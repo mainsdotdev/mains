@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import type { ChatWorktreeSource } from "@mains/contracts/workspace-intake";
+import { ChatWorktreeSelect } from "./chat-worktree-select";
 import { Button, DropdownMenu, DropdownMenuItem, Input, Text } from "@/components/ui";
 import { ArrowUp, Plus, ProjectFolder, Search } from "@/components/ui/icons";
 import { ProjectIcon } from "@/components/layout/sidebar/project-icon";
@@ -16,6 +18,8 @@ import {
 import type { NewConversationContext } from "../lib/ui-context";
 import { requestCommandMenuQuickAction } from "@/features/command-menu/command-menu-bridge";
 
+type Picker = "context" | "worktree";
+
 /** Project and branch as the session panel shows them: `mains/dev`, the branch faint. */
 function WorkspaceName({ projectName, branch, emphasized = false }: {
   projectName: string;
@@ -25,7 +29,7 @@ function WorkspaceName({ projectName, branch, emphasized = false }: {
   return (
     <span className="flex min-w-0 items-baseline">
       <Text as="span" size="inherit" tone="inherit" weight={emphasized ? "medium" : undefined}
-        className={cn("truncate", branch && "max-w-36", emphasized && "text-primary-700 dark:text-primary-200")}>
+        className={cn("truncate", branch && "max-w-36 shrink-0", emphasized && "text-primary-700 dark:text-primary-200")}>
         {projectName}
       </Text>
       {branch && <Text as="span" size="inherit" tone="faint" className="min-w-0 truncate">/{branch}</Text>}
@@ -37,21 +41,25 @@ export function NewConversationContextSelect({
   workspace,
   project,
   onChange,
+  chatWorktree,
+  onWorktreeChange,
   disabled = false,
 }: {
   workspace: Pick<Workspace, "id" | "name" | "projectId"> | null;
   project?: Pick<Collection, "id" | "name" | "icon">;
   onChange: (selection: NewConversationContext) => void;
+  chatWorktree?: ChatWorktreeSource;
+  onWorktreeChange?: (source: ChatWorktreeSource | null) => void;
   disabled?: boolean;
 }) {
   const { mode } = useModeConfig();
   const isDeveloper = mode === "developer";
   const searchLabel = isDeveloper ? "Search workspaces" : "Search projects";
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
-  const [position, setPosition] = useState<{ x: number; y: number; anchorTop: number } | null>(null);
+  const [menu, setMenu] = useState<{ picker: Picker; x: number; y: number; anchorTop: number } | null>(null);
+  const contextOpen = menu?.picker === "context" && !disabled;
   const { data: account } = useGetAccountQuery();
   const { data: collections = [], isLoading: loadingCollections } = useListCollectionsQuery(
     { accountId: account?.id ?? "" },
@@ -62,6 +70,7 @@ export function NewConversationContextSelect({
   const { data: gitStates = [] } = useListWorkspaceGitStatesQuery(undefined, { skip: !isDeveloper });
   const projectById = new Map(projects.map((item) => [item.id, item]));
   const gitStateById = new Map(gitStates.map((item) => [item.workspaceId, item]));
+  const checkout = workspace && gitStateById.get(workspace.id);
   const workspaceProject = workspace?.projectId ? projectById.get(workspace.projectId) : undefined;
   const workspaceParts = (item: Pick<Workspace, "id" | "name" | "projectId">) => {
     const projectName = (item.projectId ? projectById.get(item.projectId)?.name : undefined) ?? item.name;
@@ -82,35 +91,33 @@ export function NewConversationContextSelect({
   const projectChoices = collections.filter((item) => !item.isArchived && matches(item.name));
   const showNoProject = !isDeveloper && matches("No project");
 
-  const open = () => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
+  const open = (picker: Picker, trigger: HTMLButtonElement) => {
     trigger.focus();
     setSearch("");
     const rect = trigger.getBoundingClientRect();
-    setPosition({ x: rect.left, y: rect.bottom + 8, anchorTop: rect.top - 8 });
+    setMenu({ picker, x: rect.left, y: rect.bottom + 8, anchorTop: rect.top - 8 });
   };
+  const close = () => setMenu(null);
   const select = (selection: NewConversationContext) => {
-    setPosition(null);
+    close();
     onChange(selection);
   };
 
   return (
     <>
       <Button
-        ref={triggerRef}
         variant="ghost"
         disabled={disabled}
         aria-label={`${isDeveloper ? "Workspace" : "Project"}: ${label}`}
         aria-haspopup="menu"
-        aria-expanded={position !== null}
+        aria-expanded={contextOpen}
         className="flex max-w-full items-center gap-1.5 rounded-[14px] px-2.5 py-1 text-xs glass-card not-dark:[--glass-fill:var(--glass-fill-surface)]"
         onMouseDown={(event) => event.stopPropagation()}
-        onClick={() => position ? setPosition(null) : open()}
+        onClick={(event) => contextOpen ? close() : open("context", event.currentTarget)}
         onKeyDown={(event) => {
           if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            open();
+            open("context", event.currentTarget);
           }
         }}
       >
@@ -122,10 +129,24 @@ export function NewConversationContextSelect({
           : <span className="min-w-0 truncate">{label}</span>}
         <ArrowUp aria-hidden="true" className="size-3.5 shrink-0 text-primary-500 rotate-180" />
       </Button>
+      {isDeveloper && workspace?.projectId && onWorktreeChange && (
+        <ChatWorktreeSelect
+          position={menu?.picker === "worktree" && !disabled ? menu : null}
+          onOpen={(trigger) => open("worktree", trigger)}
+          onClose={close}
+          workspaceId={workspace.id}
+          projectId={workspace.projectId}
+          branch={checkout?.pathExists ? checkout.branch : null}
+          value={chatWorktree}
+          waitForSetup={!!workspaceProject?.setupScript && workspaceProject.waitForSetup}
+          disabled={disabled}
+          onChange={onWorktreeChange}
+        />
+      )}
       <DropdownMenu
-        isOpen={position !== null && !disabled}
-        position={position ?? { x: 0, y: 0 }}
-        onClose={() => setPosition(null)}
+        isOpen={contextOpen}
+        position={menu ?? { x: 0, y: 0 }}
+        onClose={close}
         aria-label={isDeveloper ? "Select workspace" : "Select project"}
         openUpward
         origin="bottom-left"
@@ -152,7 +173,7 @@ export function NewConversationContextSelect({
             }}
           />
         </div>
-        <div ref={listRef} style={{ maxHeight: Math.min(288, Math.max(32, (position?.anchorTop ?? 0) - 120)) }} className="overflow-y-auto noscrollbar space-y-0.5">
+        <div ref={listRef} style={{ maxHeight: Math.min(288, Math.max(32, (menu?.anchorTop ?? 0) - 120)) }} className="overflow-y-auto noscrollbar space-y-0.5">
           {isDeveloper ? (
             <>
               {choices.map((item) => {
@@ -188,7 +209,7 @@ export function NewConversationContextSelect({
         </div>
         <div className="mt-1 border-t border-primary-200 pt-1 dark:border-primary-800">
           <DropdownMenuItem className="px-2.5 py-1.5 gap-2" onClick={() => {
-            setPosition(null);
+            close();
             requestCommandMenuQuickAction(isDeveloper ? "open-add-project" : "create-collection-project");
           }}>
             <Plus aria-hidden="true" className="size-4 shrink-0" />

@@ -10,7 +10,6 @@ export interface AppSettings {
   id: string;
   accountId: string;
   activeSpaceId: string | null;
-  enableWorktrees: boolean;
   showToolCalls: boolean;
   preventSleepDuringRuns: boolean;
   notifyOnRunComplete: boolean;
@@ -27,7 +26,6 @@ export type AppSettingsPatch = Partial<
   Pick<
     AppSettings,
     | "activeSpaceId"
-    | "enableWorktrees"
     | "showToolCalls"
     | "preventSleepDuringRuns"
     | "notifyOnRunComplete"
@@ -139,11 +137,8 @@ function makeFieldHook<K extends keyof AppSettingsPatch>(field: K) {
   };
 }
 
-export const useSetEnableWorktreesMutation = makeFieldHook("enableWorktrees");
 export const useSetShowToolCallsMutation = makeFieldHook("showToolCalls");
 export const useSetPreventSleepDuringRunsMutation = makeFieldHook("preventSleepDuringRuns");
 export const useSetNotifyOnRunCompleteMutation = makeFieldHook("notifyOnRunComplete");
 export const useSetNotifyOnToolApprovalMutation = makeFieldHook("notifyOnToolApproval");
 export const useSetShowMenuBarIconMutation = makeFieldHook("showMenuBarIcon");
-export const useSetCommitInstructionsMutation = makeFieldHook("commitInstructions");
-export const useSetPrInstructionsMutation = makeFieldHook("prInstructions");

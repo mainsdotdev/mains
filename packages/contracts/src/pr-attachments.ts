@@ -56,6 +56,5 @@ export interface CreatePrPayload {
   base?: string;
   draft?: boolean;
   providerId?: string;
-  model?: string;
   attachmentIds?: string[];
 }

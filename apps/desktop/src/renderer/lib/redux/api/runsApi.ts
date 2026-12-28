@@ -7,6 +7,7 @@ import type { ConversationSettings } from "@mains/contracts/run-settings";
 import type { BackendOwnership } from "@mains/contracts/bridge";
 import type { RunExperienceOptions, RunOutputFile } from "@mains/contracts/runs";
 import type { Assistant } from "@mains/contracts/assistants";
+import type { MentionableChat, MentionableChatsQuery } from "@mains/contracts/chat-mentions";
 import type { AppDispatch, RootState } from "../index";
 import { forgetDeletedUiContext } from "../ui-state-cleanup";
 import { detachArchivedRun } from "../slices/workspaceSlice";
@@ -45,6 +46,7 @@ export interface Run extends Partial<BackendOwnership> {
   accountId: string;
   workspaceId: string | null;
   chatSectionId?: string | null;
+  sideChatParentId?: string;
   collectionId: string | null;
   spaceId: string | null;
   providerId: string;
@@ -285,6 +287,25 @@ export const runsApi = baseApi.injectEndpoints({
       // Coarse "Runs" keeps every run mutation refreshing this for free;
       // "RunsRecent" lets the runs:updated title event invalidate only this.
       providesTags: ["Runs", "RunsRecent", "Collections"],
+    }),
+
+    /** Runs named by an event, for callers whose bounded lists left them out. */
+    getRunsByIds: builder.query<Run[], string[]>({
+      async queryFn(ids, _api, _extra, baseQuery) {
+        const replies = await Promise.all(ids.map((id) =>
+          baseQuery({ handler: CHANNELS.runs.getById, args: [id], timeoutMs: 10_000 })));
+        return { data: replies.flatMap(({ data }) => data ? [data as Run] : []) };
+      },
+      providesTags: ["Runs"],
+    }),
+
+    /** Chats offered in the composer's `@` menu. */
+    listMentionableChats: builder.query<MentionableChat[], MentionableChatsQuery>({
+      query: (input) => ({
+        handler: CHANNELS.runs.listMentionableChats,
+        args: [input],
+      }),
+      providesTags: ["Runs", "RunsRecent"],
     }),
 
     // Absence rule: a missing run arrives as null data, not an error.
@@ -609,7 +630,9 @@ export const {
   useListArchivedRunsQuery,
   useListActiveRunsQuery,
   useListRecentRunsQuery,
+  useListMentionableChatsQuery,
   useGetRunByIdQuery,
+  useGetRunsByIdsQuery,
   useLazyGetRunByIdQuery,
   useListRunOutputFilesQuery,
   useGetRunsByAccountQuery,

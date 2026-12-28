@@ -49,3 +49,21 @@ export interface TerminalExitEvent {
   id: string;
   exitCode: number;
 }
+
+/** A user-approved excerpt, independent of the lifetime of its PTY. */
+export interface TerminalSelection {
+  id: string;
+  title: string;
+  text: string;
+}
+
+export function readTerminalSelections(value: unknown): TerminalSelection[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const { id, title, text } = item;
+    if (typeof id !== "string" || !id || typeof title !== "string" || !title ||
+        typeof text !== "string" || !text.trim()) return [];
+    return [{ id, title, text }];
+  });
+}

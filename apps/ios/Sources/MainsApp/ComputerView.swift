@@ -101,20 +101,13 @@ struct ComputerView: View {
                     }
                 }
             }
-            SettingsSection("This phone") {
-                SettingsRow(title: "Name", value: UIDevice.current.name)
-                if session.canKeepFilesOffline {
+            if session.canKeepFilesOffline {
+                SettingsSection("This phone") {
                     NavigationLink { OfflineFilesSettingsView(session: session) } label: {
                         SettingsRow(title: "Offline files", symbol: "chevron.right", subtitle: "Open or remove files saved on this iPhone")
                     }
                     .accessibilityIdentifier("offlineFilesSettings")
                 }
-                if let pairing = session.pairing, !session.isDemo {
-                    SettingsRow(title: "Device ID",
-                                subtitle: "As listed by Mains on your computer", value: String(pairing.deviceId.prefix(8)))
-                }
-                SettingsRow(title: "Build", value: "\(Self.buildVariant) (\(Self.buildNumber))")
-                SettingsRow(title: "Protocol", value: String(Wire.protocolVersion))
             }
             SettingsSection("Legal & Support") {
                 NavigationLink { AIDataSharingSettingsView(session: session) } label: {
@@ -255,19 +248,17 @@ private struct OfflineFilesSettingsView: View {
     @State private var error: String?
     @State private var loading = true
     var body: some View {
-        List {
-            if loading { ProgressView() }
-            else if files.isEmpty { Text("Use Keep Offline in a file’s options to save it here.").foregroundStyle(.secondary) }
-            ForEach(files) { file in
-                Button { selection = file } label: {
-                    SettingsRow(title: file.name, symbol: "doc", subtitle: ByteCountFormatter.string(fromByteCount: Int64(file.byteSize), countStyle: .file))
-                }
-                .swipeActions {
-                    Button("Remove", role: .destructive) { Task { await remove(file) } }
-                }
+        Group {
+            if files.isEmpty && !loading {
+                EmptyStateView(artwork: .documents, title: "No offline files",
+                               description: Text("Use Keep Offline in a file’s options to save it here.")).centered
+            } else {
+                fileList
             }
         }
-        .navigationTitle("Offline files")
+        .background(Color(.systemBackground))
+        .expandedNavigationTitle("Offline files")
+        .toolbar(.visible, for: .navigationBar)
         .task(id: session.ownership) { await load() }
         .fullScreenCover(item: $selection, onDismiss: { Task { await load() } }) { file in
             OutputPreviewView(session: session, savedFile: file)
@@ -276,6 +267,26 @@ private struct OfflineFilesSettingsView: View {
         .alert("Couldn’t remove file", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
+    }
+
+    /// A native list keeps swipe to remove; its rows use the grouped card metrics.
+    private var fileList: some View {
+        List {
+            ForEach(files) { file in
+                Button { selection = file } label: { OfflineFileRow(file: file) }
+                    .buttonStyle(.plain)
+                    .groupedListRowSeparator(visible: file.id != files.last?.id)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color(.secondarySystemBackground))
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { Task { await remove(file) } }
+                    }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .contentMargins(.horizontal, 20, for: .scrollContent)
+        .contentMargins(.top, 8, for: .scrollContent)
     }
 
     private func load() async {
@@ -288,6 +299,37 @@ private struct OfflineFilesSettingsView: View {
         let owner = session.ownership
         do { try await session.removeOffline(file, owner: owner); await load() }
         catch { if owner == session.ownership { self.error = error.localizedDescription } }
+    }
+}
+
+private struct OfflineFileRow: View {
+    #if DEBUG && targetEnvironment(simulator)
+    @ObserveHotReload private var hotReload
+    #endif
+    let file: OfflineFile
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var detail: String {
+        let suffix = (file.name as NSString).pathExtension
+        let type = suffix.isEmpty || suffix.count > 10 ? nil : suffix.uppercased()
+        let size = ByteCountFormatter.string(fromByteCount: Int64(file.byteSize), countStyle: .file)
+        return [type, size].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(decorative: WorkspaceFileArtwork.fileTypeAssetName(for: file.name) ?? "registry-atlas-file")
+                .resizable().scaledToFit().foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(file.name).foregroundStyle(.primary).truncationMode(.middle)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            GroupedListRowIcon(symbol: "chevron.right").foregroundStyle(.primary)
+        }
+        .font(.body).groupedListRowLayout()
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -1,6 +1,8 @@
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import type {
+  ChatMessageSearchQuery,
+  ChatMessageSearchPage,
   GlobalSearchQuery,
   GlobalSearchResult,
   ConversationSearchQuery,
@@ -8,6 +10,7 @@ import type {
   WorkspaceFileSearchHit,
   WorkspaceFileSearchQuery,
 } from "@mains/contracts/search";
+import { CHAT_SEARCH_QUERY_LIMIT } from "@mains/contracts/search";
 import { isModeId } from "@mains/contracts/modes";
 import { isStoredProviderId } from "@mains/contracts/provider-ids";
 import { accountService } from "../account";
@@ -160,6 +163,17 @@ function mapDocument(
 }
 
 export const searchService = {
+  async chatMessages(input: ChatMessageSearchQuery, hiddenProviderId?: string): Promise<ChatMessageSearchPage> {
+    if (!input || typeof input.runId !== "string" || !input.runId.trim() || input.runId.length > 200 ||
+        typeof input.query !== "string") throw new Error("Choose a conversation and search query");
+    const offset = input.offset ?? 0;
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid search offset");
+    const query = input.query.trim().slice(0, CHAT_SEARCH_QUERY_LIMIT);
+    if (!query) return { items: [], total: 0 };
+    const account = await accountService.getAccount();
+    return searchRepo.findChatMessages({ accountId: account.id, runId: input.runId, query, offset, hiddenProviderId });
+  },
+
   async workspaceFiles(input: WorkspaceFileSearchQuery): Promise<WorkspaceFileSearchHit[]> {
     if (!input || typeof input.workspaceId !== "string" || !input.workspaceId.trim() || input.workspaceId.length > 200 ||
         typeof input.query !== "string" || input.query.length > MAX_WORKSPACE_FILE_PATH_LENGTH) throw new Error("Choose a workspace and search query");

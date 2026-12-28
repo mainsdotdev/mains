@@ -20,9 +20,16 @@ export const AskAssistantQuestionSchema = z.object({
   }).strict()).min(2).max(5).optional().describe("Optional distinct choices. The user can always type a custom answer. Omit for free text."),
 }).strict();
 
+export const WaitForWorkspaceSetupSchema = z.strictObject({});
+
 export const RegisterDeliverableSchema = z.object({
   path: z.string().trim().min(1).max(4096).describe("Existing file path, absolute or relative to this conversation's working directory"),
   role: z.enum(["deliverable", "working", "preview"]).optional().describe("Defaults to deliverable. Working material and render previews are excluded from final outputs."),
+});
+
+export const ReadChatSchema = z.object({
+  chatId: z.string().trim().min(1).max(150).describe("ID of a chat the user mentioned in this conversation, given next to its @chat- token."),
+  before: z.number().int().min(1).optional().describe("nextBefore from the previous result, to read the messages before it. Omit to start with the newest messages."),
 });
 
 export const RegisterAppSchema = z.object({

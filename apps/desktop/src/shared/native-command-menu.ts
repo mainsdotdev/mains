@@ -1,5 +1,8 @@
 export type NativeCommandMenuTone = "neutral" | "blue" | "purple" | "amber";
 
+/** What a chat row reports; colors its `meta` text. */
+export type NativeCommandMenuStatus = "waiting" | "running" | "failed";
+
 export interface NativeCommandMenuItemAction {
   id: string;
   title: string;
@@ -16,6 +19,7 @@ export type NativeCommandMenuRow =
       subtitle?: string | null;
       detail?: string | null;
       meta?: string;
+      status?: NativeCommandMenuStatus;
       shortcut?: string;
       symbol: string;
       iconPng?: string;

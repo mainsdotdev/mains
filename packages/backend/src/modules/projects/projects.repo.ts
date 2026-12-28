@@ -114,6 +114,7 @@ export const projectsRepo = {
       remoteOrigin: payload.remoteOrigin ?? null,
       defaultBranch: payload.defaultBranch,
       setupScript: payload.setupScript,
+      waitForSetup: payload.waitForSetup,
       runScript: payload.runScript,
       archiveScript: payload.archiveScript,
       icon: payload.icon,
@@ -147,6 +148,7 @@ export const projectsRepo = {
     if (payload.remoteOrigin !== undefined) updateData.remoteOrigin = payload.remoteOrigin;
     if (payload.defaultBranch !== undefined) updateData.defaultBranch = payload.defaultBranch;
     if (payload.setupScript !== undefined) updateData.setupScript = payload.setupScript;
+    if (payload.waitForSetup !== undefined) updateData.waitForSetup = payload.waitForSetup;
     if (payload.runScript !== undefined) updateData.runScript = payload.runScript;
     if (payload.archiveScript !== undefined) updateData.archiveScript = payload.archiveScript;
     if (payload.icon !== undefined) updateData.icon = payload.icon;
@@ -187,6 +189,7 @@ function mapRowToResponse(row: typeof projects.$inferSelect): ProjectResponse {
     remoteOrigin: row.remoteOrigin,
     defaultBranch: row.defaultBranch,
     setupScript: row.setupScript,
+    waitForSetup: row.waitForSetup,
     runScript: row.runScript,
     archiveScript: row.archiveScript,
     icon: row.icon,

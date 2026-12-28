@@ -2,6 +2,7 @@ import type { RunTurnResponse } from "./runs.dto";
 import type { ClaudeForkReply } from "../../../shared/adapter.types";
 import { isProviderId, PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 import { isClaudeForkReply } from "@mains/contracts/runs";
+import { readChatMentions, type ChatMention } from "@mains/contracts/chat-mentions";
 
 type Message = {
   kind: string;
@@ -22,6 +23,12 @@ export function forkMessageProviderId(metadata: Message["metadata"]): ProviderId
   if (metadata?.forkHistory !== true) return undefined;
   if (isProviderId(metadata.forkProviderId)) return metadata.forkProviderId;
   return metadata.source === "assistant.message" ? PROVIDER_IDS.claude : undefined;
+}
+
+/** The fork can read the same mentioned chats, because it keeps the messages that mention them. */
+export function forkedChatMentions(messages: Pick<Message, "metadata">[]): ChatMention[] {
+  const mentions = messages.flatMap(({ metadata }) => readChatMentions(metadata?.chatMentions));
+  return [...new Map(mentions.map((mention) => [mention.runId, mention])).values()];
 }
 
 /** Legacy prompts have no provider stamp. Recover it from their own saved reply. */
@@ -101,6 +108,7 @@ export function forkHistory(
     if (typeof nativeId === "string" && nativeId) metadata.forkTurnId = nativeId;
     if (prompt) {
       if (meta.delivery === "steer") metadata.delivery = "steer";
+      if (Array.isArray(meta.chatMentions)) metadata.chatMentions = meta.chatMentions;
       if (Array.isArray(meta.attachments)) {
         metadata.attachments = meta.attachments;
         for (const item of meta.attachments) {

@@ -1,6 +1,9 @@
-import { CursorAcpServer } from "./cursor-acp";
+import { CursorAcpError, CursorAcpServer } from "./cursor-acp";
+import { trackCursorContextUsage } from "./cursor-context-usage";
 import { captureCursorImage } from "./cursor-images";
+import { requestGrokQuestionAnswers } from "./cursor-questions";
 import { createCursorLifecycle, CursorCanceledError, type CursorRunOwner, type CursorPromptOwner } from "./cursor-lifecycle";
+import { readCursorUsage } from "./cursor-usage";
 import { providerProcessPath, providerLoginCommand } from "../../providers.utils";
 // ─────────────────────────────────────────────────────────────
 // Cursor ProviderDriver
@@ -25,7 +28,7 @@ import { providerProcessPath, providerLoginCommand } from "../../providers.utils
 //   - cleanup ordering, cancelPendingRequests
 // ─────────────────────────────────────────────────────────────
 
-import { spawnProvider as spawn, killProviderProcess } from "../provider-process";
+import { spawnProvider as spawn } from "../provider-process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -34,6 +37,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { emit } from "../../../../ipc-kit";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
+import { createAsyncResourceLifecycle } from "../../../../runtime/async-resource-lifecycle";
 import { findCursorBinaryPath } from "../../providers.utils";
 import type {
   AcquiredSession,
@@ -44,7 +48,7 @@ import type {
   DriverOutcome,
   ModelInfo,
   ProviderDriver,
-  WorkRunContextItem,
+  RateLimitInfo,
   WorkRunContinueRequest,
   WorkRunEvent,
   WorkRunEventHandler,
@@ -52,7 +56,9 @@ import type {
   WorkRunPlanStep,
   WorkRunRequest,
 } from "../../../../../shared/adapter.types";
-import { requestToolApproval } from "../../../runs/user-input-broker";
+import { cancelPendingRequest, requestToolApproval } from "../../../runs/user-input-broker";
+import { saveNativeTitle } from "../../../runs/native-title";
+import { managedRunDir } from "../../../runs/run-execution";
 import { runsRepo } from "../../../runs/runs.repo";
 import {
   adoptConfig,
@@ -62,9 +68,11 @@ import {
   formatContextSection,
   resolveCatalogDefaultId,
 } from "../adapter.shared";
+import { generateAcpText, textEffortLevel } from "../acp/acp-text-generation";
 import { MainsMcpStdioServer } from "../mains-mcp-server";
 import { CURSOR_CLOSED_ITERABLE_DIAGNOSTIC, CursorMessageStream } from "./cursor-message-stream";
 import type { ModeId } from "@mains/contracts/modes";
+import { AUTOMATIC_TEXT_MODELS } from "@mains/contracts/text-generation";
 import type { MainsToolContext } from "../mains-tools.core";
 
 // ─────────────────────────────────────────────────────────────
@@ -104,6 +112,33 @@ interface CursorSession {
    * even when title/kind aren't re-sent and we can't pattern-match again.
    */
   skippedToolCallIds: Set<string>;
+}
+
+interface CursorForkParams {
+  sourceSessionId: string;
+  sourceCwd: string;
+  newCwd: string;
+}
+
+const GROK_COMMAND_APPROVAL_FIELDS = new Set([
+  "variant", "command", "description", "is_background", "cwd", "resolvedWorkingDirectory",
+]);
+
+function grokCommandApprovalScope(cs: CursorSession, toolCall: Record<string, unknown> | undefined) {
+  const input = toolCall?.rawInput as Record<string, unknown> | undefined;
+  const metadata = toolCall?._meta as Record<string, unknown> | undefined;
+  const requester = metadata?.["x.ai/requestingSessionId"];
+  // This scope covers direct, foreground Bash requests with visible execution arguments.
+  if (toolCall?.kind !== "execute" || input?.variant !== "Bash" ||
+      (requester !== undefined && requester !== cs.sessionId) ||
+      (input.is_background !== undefined && input.is_background !== false) ||
+      Object.keys(input).some((key) => !GROK_COMMAND_APPROVAL_FIELDS.has(key))) return;
+  const { command, cwd, resolvedWorkingDirectory } = input;
+  if (cwd != null && resolvedWorkingDirectory != null && cwd !== resolvedWorkingDirectory) return;
+  const directory = cwd ?? resolvedWorkingDirectory ?? cs.cwd;
+  if (typeof command !== "string" || !command.trim() ||
+      typeof directory !== "string" || !path.isAbsolute(directory)) return;
+  return { directory, key: JSON.stringify([cs.sessionId, cs.cwd, directory, command]) };
 }
 
 const { info: logInfo, error: logError, warn: logWarn } = createLogger("[CursorDriver]");
@@ -390,13 +425,31 @@ export async function applyCursorSessionMode(
 // ─────────────────────────────────────────────────────────────
 
 export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver {
+  const grokCommandApprovals = new Map<string, Set<string>>();
   const lifecycle = createCursorLifecycle({
     create: () => new CursorAcpServer(), initialize: initializeServer, ready: wireServer,
-    retired: () => { catalogGeneration++; commandCacheByCwd.clear(); },
+    retired: () => {
+      catalogGeneration++;
+      commandCacheByCwd.clear();
+      grokCommandApprovals.clear();
+    },
   });
+
+  const grokServers = new WeakSet<CursorAcpServer>();
+  const noSessionInfo = new WeakSet<CursorAcpServer>();
 
   // Cross-run memos
   const sessionIdMap = new Map<string, string>(); // runId → cursor sessionId
+
+  function rememberSession(runId: string, sessionId: string): void {
+    if (sessionIdMap.get(runId) !== sessionId) grokCommandApprovals.delete(runId);
+    sessionIdMap.set(runId, sessionId);
+  }
+
+  function forgetSession(runId: string): void {
+    sessionIdMap.delete(runId);
+    grokCommandApprovals.delete(runId);
+  }
 
   // Per-model capability cache (modelId → caps). Effort/fast are per-model and
   // cost a ~1.5s round-trip each to discover, so we cache them, persist across
@@ -412,6 +465,16 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
   // `available_commands_update` notification (not in the session/new response).
   const commandCacheByCwd = new Map<string, CommandInfo[]>();
   let catalogGeneration = 0;
+
+  const quota = createAsyncResourceLifecycle<RateLimitInfo | null>({
+    ttlMs: 90_000,
+    retryMs: 1_000,
+    async load(_key, { signal }) {
+      const binary = config.binary || findCursorBinaryPath();
+      if (!binary) return null;
+      return readCursorUsage(binary, { ...process.env, ...buildAcpEnv(binary) }, signal);
+    },
+  });
 
   function findCursorBinary(): string {
     if (config.binary) return config.binary;
@@ -483,6 +546,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     })) as Record<string, unknown>;
     check();
     server.sendNotification("initialized");
+    // Only this CLI generation has `agent sessions delete`. An older one would
+    // read those words as a prompt.
+    const vendor = (initResult?.agentCapabilities as { _meta?: Record<string, unknown> } | undefined)?._meta;
+    if (vendor && Object.keys(vendor).some((key) => key.startsWith("x.ai/"))) grokServers.add(server);
 
     const authMethods = initResult?.authMethods as Array<{ id: string }> | undefined;
     if (authMethods && authMethods.length > 0) {
@@ -1059,6 +1126,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       case "current_mode_update":
       case "config_option_update":
       case "user_message_chunk":
+      case "usage_update":
         break;
 
       default:
@@ -1090,9 +1158,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       switch (method) {
         case "session/request_permission": {
           const options = p?.options as Array<Record<string, unknown>> | undefined;
-          const allowOnceId =
-            (options?.find((o) => o.kind === "allow_once")?.optionId as string) ??
-            "allow-once";
+          const isGrok = grokServers.has(server);
+          const offeredAllowOnce = options?.find((o) => o.kind === "allow_once")?.optionId;
+          const allowOnceId = typeof offeredAllowOnce === "string" && offeredAllowOnce
+            ? offeredAllowOnce : isGrok ? undefined : "allow-once";
           const allowAlwaysId =
             (options?.find((o) => o.kind === "allow_always")?.optionId as string) ??
             "allow-always";
@@ -1105,7 +1174,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           const acpTitle = toolCall?.title as string | undefined;
           const acpLocations = toolCall?.locations as Array<{ path?: string }> | undefined;
 
-          if (isMainsToolTitle(acpTitle)) {
+          if (isMainsToolTitle(acpTitle) && !(isGrok && acpKind === "execute")) {
             respond(id, {
               outcome: { outcome: "selected", optionId: allowAlwaysId },
             });
@@ -1118,14 +1187,21 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
             toolCall?.rawInput as Record<string, unknown> | undefined,
             acpLocations,
           );
+          const commandScope = isGrok && allowOnceId && p?.sessionId === cs.sessionId
+            ? grokCommandApprovalScope(cs, toolCall) : undefined;
 
           try {
+            if (allowOnceId && commandScope && grokCommandApprovals.get(cs.runId)?.has(commandScope.key)) {
+              respond(id, { outcome: { outcome: "selected", optionId: allowOnceId } });
+              break;
+            }
             const result = await requestToolApproval({
               requestId: `${cs.agentMessageStreamId}-${cs.agentMessageIndex}-${id}`,
               runId: cs.runId,
               toolName: approvalToolName,
-              toolInput: approvalInput,
+              toolInput: commandScope ? { ...approvalInput, cwd: commandScope.directory } : approvalInput,
               kind: "tool_approval",
+              ...(commandScope && { sessionApprovalScope: "command" }),
               timestamp: Date.now(),
             });
 
@@ -1133,18 +1209,40 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               respond(id, {
                 outcome: { outcome: "selected", optionId: rejectOnceId },
               });
-            } else if (result.answer === "acceptForSession") {
+            } else if (!isGrok && result.answer === "acceptForSession") {
               respond(id, {
                 outcome: { outcome: "selected", optionId: allowAlwaysId },
               });
-            } else {
+            } else if (allowOnceId) {
               respond(id, {
                 outcome: { outcome: "selected", optionId: allowOnceId },
               });
+              // Grok's allow_always grants Bash access broadly. A remembered
+              // command is applied by Mains as a fresh allow_once each time.
+              if (commandScope && result.answer === "acceptForSession" && isCurrent() &&
+                  sessionIdMap.get(cs.runId) === cs.sessionId) {
+                const approvals = grokCommandApprovals.get(cs.runId) ?? new Set<string>();
+                approvals.add(commandScope.key);
+                grokCommandApprovals.set(cs.runId, approvals);
+              }
+            } else {
+              respond(id, { outcome: { outcome: "cancelled" } });
             }
           } catch {
             respond(id, { outcome: { outcome: "cancelled" } });
           }
+          break;
+        }
+
+        case "_x.ai/ask_user_question":
+        case "x.ai/ask_user_question": {
+          if (p?.sessionId !== cs.sessionId || typeof p.toolCallId !== "string" || !p.toolCallId) {
+            server.respondToRequestError(id, -32602, "Invalid Grok question request.");
+            break;
+          }
+          const requestId = `${cs.agentMessageStreamId}-question-${p.toolCallId}-${id}`;
+          const reply = await requestGrokQuestionAnswers(cs.runId, requestId, p.questions, prompt).catch(() => ({ outcome: "cancelled" }));
+          respond(id, reply);
           break;
         }
 
@@ -1297,6 +1395,52 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           break;
         }
 
+        case "_x.ai/exit_plan_mode":
+        case "x.ai/exit_plan_mode": {
+          if (p?.sessionId !== cs.sessionId || typeof p.toolCallId !== "string" || !p.toolCallId) {
+            server.respondToRequestError(id, -32602, "Invalid Grok plan session.");
+            break;
+          }
+          const requestId = `${cs.agentMessageStreamId}-plan-${p.toolCallId}-${id}`;
+          const input = { plan: typeof p.planContent === "string" ? p.planContent : "" };
+          const metadata = { toolCallId: requestId, planApprovalRequestId: requestId };
+          const toolName = "ExitPlanMode";
+          const startedAt = Date.now();
+          let projected = false;
+          await prompt.project(async () => {
+            await onEvent({ type: "tool_call", toolName, input, startedAt, metadata: { ...metadata, phase: "start" } });
+            projected = true;
+          });
+          if (!isCurrent()) break;
+          if (!projected) {
+            respond(id, { outcome: "abandoned" });
+            break;
+          }
+
+          const cancel = () => cancelPendingRequest(requestId);
+          prompt.signal.addEventListener("abort", cancel, { once: true });
+          let result: Awaited<ReturnType<typeof requestToolApproval>>;
+          try {
+            result = await requestToolApproval({ requestId, runId: cs.runId, toolName, toolInput: input,
+              kind: "tool_approval", suppressAlwaysAllowRule: true, timestamp: startedAt });
+          } catch (error) {
+            respond(id, { outcome: "abandoned" });
+            await prompt.project(() => onEvent({ type: "tool_call", toolName, input, startedAt, endedAt: Date.now(),
+              error: error instanceof Error ? error.message : String(error), metadata: { ...metadata, phase: "complete", planStatus: "failed" } }));
+            break;
+          } finally {
+            prompt.signal.removeEventListener("abort", cancel);
+          }
+          if (!isCurrent()) break;
+          const feedback = !result.approved ? result.answer?.trim() : undefined;
+          const outcome = result.approved ? "approved" : feedback ? "cancelled" : "abandoned";
+          respond(id, { outcome, ...(feedback && { feedback }) });
+          await prompt.project(() => onEvent({ type: "tool_call", toolName, input, startedAt, endedAt: Date.now(),
+            output: { planStatus: result.approved ? "applied" : "dismissed" },
+            metadata: { ...metadata, phase: "complete", ...(feedback && { planRevisionRequested: true }) } }));
+          break;
+        }
+
         default: {
           logWarn(`Unsupported ACP server request: ${method}`);
           if (isCurrent()) server.respondToRequestError(id, -32601, `Unsupported: ${method}`);
@@ -1375,8 +1519,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
   /**
    * Reconstruct a compact transcript of a source run from mains' stored data —
-   * the original goal plus the assistant's persisted messages. Used to seed a
-   * forked session, since cursor-agent has no native server-side fork.
+   * the original goal plus the assistant's persisted messages. Used for old
+   * CLI builds and forks saved before the source had a native session.
    */
   async function buildSourceTranscript(sourceRunId: string, frozen: boolean): Promise<string | null> {
     try {
@@ -1417,17 +1561,18 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
   }
 
   async function buildForkPrompt(request: WorkRunForkRequest): Promise<string> {
-    // A fork is a fresh Cursor session, so the mode/space delta must ride this
-    // prompt too — the replayed transcript alone doesn't carry it.
-    const modePrefix = request.extraInstructions
-      ? `<mode_instructions>\n${request.extraInstructions}\n</mode_instructions>\n\n`
-      : "";
     const frozen = request.sourceRunId === request.runId;
     const transcript = await buildSourceTranscript(request.sourceRunId, frozen);
     if (frozen && !transcript) throw new Error("The saved Cursor fork history is unavailable.");
+    return formatForkPrompt(request, transcript);
+  }
+
+  function formatForkPrompt(request: WorkRunForkRequest, transcript?: string | null): string {
+    const modePrefix = request.extraInstructions
+      ? `<mode_instructions>\n${request.extraInstructions}\n</mode_instructions>\n\n`
+      : "";
     const preamble = modePrefix + (transcript
-      ? "This run was forked from a previous Cursor conversation. Cursor has no native " +
-        "session fork, so the prior context is replayed below for continuity.\n\n" +
+      ? "This run was forked from a previous Cursor conversation. Here is the saved context for continuity.\n\n" +
         `${transcript}\n\n---\n\n`
       : "");
 
@@ -1447,6 +1592,34 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     }
     return prompt;
+  }
+
+  async function nativeForkParams({ runId, sourceRunId, execution }: Pick<WorkRunForkRequest, "runId" | "sourceRunId" | "execution">): Promise<CursorForkParams | null> {
+    // An existing branch without a native ID must use its frozen Mains snapshot.
+    if (runId === sourceRunId) return null;
+    const source = await runsRepo.findRunById(sourceRunId);
+    if (!source?.sessionId) return null;
+    const sourceCwd = execution.workspaceId === null && (source.mode === "work" || source.mode === "chat")
+      ? managedRunDir(sourceRunId, source.mode)
+      : execution.cwd;
+    return { sourceSessionId: source.sessionId, sourceCwd, newCwd: execution.cwd };
+  }
+
+  async function forkNativeSession(server: CursorAcpServer, params: CursorForkParams): Promise<string | null> {
+    let result: unknown;
+    try {
+      result = await server.sendRequest("_x.ai/session/fork", params, 30_000, lifecycle.signal(server));
+    } catch (error) {
+      if (!(error instanceof CursorAcpError) || error.code !== -32601) throw error;
+      lifecycle.check(server);
+      return null;
+    }
+    lifecycle.check(server);
+    const { newSessionId } = (result ?? {}) as { newSessionId?: unknown };
+    if (typeof newSessionId !== "string" || !newSessionId.trim() || newSessionId === params.sourceSessionId) {
+      throw new Error("Grok Build did not return an independent forked session.");
+    }
+    return newSessionId;
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -1540,11 +1713,58 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
     if (mode) {
       try {
-        await applyCursorSessionMode(server, sessionId, mode);
+        await applyCursorSessionMode(server, sessionId, mode === "agent" && grokServers.has(server) ? "default" : mode);
       } catch {
         logWarn(`Failed to set mode to ${mode}`);
       }
     }
+  }
+
+  /** Auto unless a model is chosen: it is the one model every plan can use. */
+  async function configureTextSession(
+    server: CursorAcpServer,
+    sessionId: string,
+    initial: CursorConfigOption[],
+    choice: { model?: string; effort?: string } | undefined,
+  ): Promise<void> {
+    let configOptions = initial;
+    const modelOption = findCursorModelOption(initial);
+    const model = splitCursorModelSpec(choice?.model).baseId;
+    if (model !== modelOption?.currentValue) {
+      try {
+        configOptions = await setConfigOption(server, sessionId, modelOption?.id ?? "model", model ?? AUTOMATIC_TEXT_MODELS[PROVIDER_IDS.cursor]) ?? initial;
+      } catch (error) {
+        // The CLI answers an unknown model with a bare "Invalid params".
+        if (model && modelOption && !flattenCursorSelectOptions(modelOption).some(({ value }) => value === model)) {
+          throw new Error(`Cursor no longer offers the "${model}" model. Choose another one in Settings → Cursor.`);
+        }
+        if (model) throw error;
+        logWarn("Cursor Auto is unavailable for text generation, using the CLI's model:", error);
+      }
+    }
+    const effortOption = findCursorEffortOption(configOptions);
+    const effort = normalizeCursorReasoning(textEffortLevel("Cursor", extractCursorEffortLevels(configOptions), choice?.effort));
+    const value = effortOption && effort ? resolveCursorEffortValue(effortOption, effort) : undefined;
+    if (effortOption && value !== undefined) await setConfigOption(server, sessionId, effortOption.id, value);
+    // Ask is read-only. Fail rather than let generation inherit Agent.
+    await applyCursorSessionMode(server, sessionId, "ask");
+  }
+
+  /** The text is already in hand, so a session that stays behind is only logged. */
+  function deleteTextSession(sessionId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const binaryPath = findCursorBinary();
+      const child = spawn(binaryPath, ["sessions", "delete", sessionId], {
+        env: { ...process.env, ...buildAcpEnv(binaryPath) }, stdio: ["ignore", "ignore", "pipe"], timeout: 5_000,
+      });
+      let stderr = "";
+      child.stderr?.on("data", (data: Buffer) => { stderr = (stderr + data.toString()).slice(-500); });
+      child.once("error", (error) => { logWarn("Could not delete a Cursor text generation session:", error); resolve(); });
+      child.once("close", (code) => {
+        if (code !== 0) logWarn(`Could not delete a Cursor text generation session (exit ${code}): ${stderr.trim()}`);
+        resolve();
+      });
+    });
   }
 
   /**
@@ -1611,7 +1831,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         if (!sessionId) {
           throw new Error("Cursor did not return a sessionId from session/new");
         }
-        sessionIdMap.set(runId, sessionId);
+        rememberSession(runId, sessionId);
 
         const sessionConfigOptions = sessionResult?.configOptions as
           | CursorConfigOption[]
@@ -1646,10 +1866,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
-    // Cursor has no native session/fork. Defer session/new until the user
-    // writes, then replay the branch's frozen snapshot, even after a restart.
-    async forkIdleSession() {
-      return { sessionId: null };
+    async forkIdleSession(request) {
+      const params = await nativeForkParams(request);
+      // The native copy is saved on disk. The first turn loads it with its own MCP bridge.
+      return { sessionId: params ? await forkNativeSession(await lifecycle.ensure(), params) : null };
     },
 
     async resumeSession(request: WorkRunContinueRequest): Promise<AcquiredSession> {
@@ -1671,7 +1891,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           const run = await runsRepo.findRunById(runId);
           if (run?.sessionId) {
             sessionId = run.sessionId;
-            sessionIdMap.set(runId, sessionId);
+            rememberSession(runId, sessionId);
           }
         }
         if (!sessionId) {
@@ -1701,7 +1921,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
             const newId = newResult?.sessionId as string | undefined;
             if (newId) {
               sessionId = newId;
-              sessionIdMap.set(runId, newId);
+              rememberSession(runId, newId);
             }
           } else {
             throw loadErr;
@@ -1747,14 +1967,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
       const { runId, sourceRunId } = request;
       const resolvedModel = request.model || config.defaultModel || undefined;
-      const prompt = await buildForkPrompt(request);
-
-      // Cursor ACP has no native fork (`session/fork` is unsupported), so we
-      // create a fresh session and seed it with the source run's transcript.
-      // The original session is never touched — no cross-run contamination.
-      logInfo(
-        `Forking run ${sourceRunId} → ${runId} (seeded new session; cursor has no native fork)`,
-      );
+      const params = await nativeForkParams(request);
+      const fallbackPrompt = params ? undefined : await buildForkPrompt(request);
 
       const mainsCtx: MainsToolContext = {
         workspaceId: request.execution.workspaceId,
@@ -1762,16 +1976,22 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         runId,
       };
       return acquireCursorSession(mainsCtx, request.mode, async (mainsMcp, server, owner) => {
+        const nativeId = params ? await forkNativeSession(server, params) : null;
+        owner.assertActive();
+        const prompt = nativeId ? formatForkPrompt(request) : fallbackPrompt ?? await buildForkPrompt(request);
+        owner.assertActive();
+        logInfo(`Forking run ${sourceRunId} → ${runId} (${nativeId ? "native fork" : "saved transcript"})`);
 
-        const sessionResult = (await server.sendRequest("session/new", {
+        const sessionResult = (await server.sendRequest(nativeId ? "session/load" : "session/new", {
           cwd: request.execution.cwd,
           mcpServers: mainsMcp ? [mainsMcp.mcpConfig] : [],
+          ...(nativeId && { sessionId: nativeId }),
         })) as Record<string, unknown>;
-        const sessionId = sessionResult?.sessionId as string | undefined;
+        const sessionId = nativeId ?? (sessionResult?.sessionId as string | undefined);
         if (!sessionId) {
           throw new Error("Cursor did not return a sessionId from session/new");
         }
-        sessionIdMap.set(runId, sessionId);
+        rememberSession(runId, sessionId);
 
         // The fork inherits the source run's harness snapshot.
         const forkOverrides = (request.configSnapshot ?? {}) as Record<string, unknown>;
@@ -1842,11 +2062,22 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         execution.cancel(); sendCancel();
       };
       const emitQueued: WorkRunEventHandler = (event) => execution.project(() => onEvent(event));
+      const isGrok = grokServers.has(server);
+      const contextUsage = trackCursorContextUsage(cs.sessionId, isGrok, (event) => { void emitQueued(event); });
+      const refreshContext = async (usageSignal: AbortSignal) => {
+        if (!isGrok || noSessionInfo.has(server) || usageSignal.aborted) return;
+        try {
+          await contextUsage.refresh(() => server.sendRequest("_x.ai/session/info", { sessionId: cs.sessionId }, 1_500, usageSignal), usageSignal);
+        } catch (error) {
+          if (error instanceof CursorAcpError && error.code === -32601) noSessionInfo.add(server);
+        }
+      };
       const toolCalls = new Set<string>();
       try {
         execution = cs.owner.begin(cs.sessionId, {
           ownsToolCall: (id) => toolCalls.has(id),
           onNotification(method, params) {
+            if (method === "session/update") contextUsage.observe(params);
             if (method === "cursor/generate_image") {
               void execution.project(async () => {
                 const event = await captureCursorImage(cs.runId, cs.cwd, params);
@@ -1862,7 +2093,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               const title = typeof p.update.title === "string"
                 ? p.update.title.replace(/(?:<\|eos\|>)+\s*$/, "").trim() : "";
               if (title) {
-                void execution.project(async () => { await runsRepo.updateRun(cs.runId, { title }, { generatedTitle: true }); });
+                void execution.project(() => saveNativeTitle(cs.runId, title));
               }
               return;
             }
@@ -1881,8 +2112,22 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       if (signal.aborted) onAbort();
 
       let outcome!: DriverOutcome;
+      const stopPolling = new AbortController();
+      let contextPoll: ReturnType<typeof setInterval> | undefined;
       try {
         cs.mcpServer.setEventHandler(emitQueued);
+        if (isGrok && !noSessionInfo.has(server)) {
+          const pollSignal = AbortSignal.any([execution.signal, stopPolling.signal]);
+          let polling = false;
+          const poll = () => {
+            if (polling) return;
+            polling = true;
+            void refreshContext(pollSignal).finally(() => { polling = false; });
+          };
+          poll();
+          // Some Grok builds only include the streamed context count on occasional updates.
+          contextPoll = setInterval(poll, 5_000);
+        }
         try {
           const promptResult = (await execution.run(() => server.sendRequest(
             "session/prompt",
@@ -1901,6 +2146,9 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
             sendCancel();
           }
         }
+        clearInterval(contextPoll);
+        stopPolling.abort();
+        if (execution.running) await refreshContext(execution.signal);
         await execution.drain();
         cs.mcpServer.setEventHandler(null);
 
@@ -1930,6 +2178,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           });
         }
       } finally {
+        clearInterval(contextPoll);
+        stopPolling.abort();
         try {
           try { await execution.drain(); }
           finally {
@@ -1969,16 +2219,16 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       if (sessionIdMap.has(runId)) return true;
       const run = await runsRepo.findRunById(runId);
       if (run?.sessionId) {
-        sessionIdMap.set(runId, run.sessionId);
+        rememberSession(runId, run.sessionId);
         return true;
       }
       return !!run && runsRepo.hasForkHistory(runId);
     },
 
-    detachSession(runId) { sessionIdMap.delete(runId); },
+    detachSession: forgetSession,
 
     async deleteSession(runId: string): Promise<void> {
-      sessionIdMap.delete(runId);
+      forgetSession(runId);
     },
 
     // Same reason as Codex: this driver owns a long-lived ACP server process,
@@ -1990,10 +2240,12 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     invalidateCatalogs() {
       catalogGeneration++;
       commandCacheByCwd.clear();
+      quota.invalidate();
       // Effort/fast capabilities are model metadata, independent of the account.
     },
 
     async shutdown(): Promise<void> {
+      quota.dispose();
       await lifecycle.shutdown();
       sessionIdMap.clear();
 
@@ -2157,6 +2409,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     },
 
+    async getRateLimits(): Promise<RateLimitInfo | null> {
+      return (await quota.read()).value;
+    },
+
     async getAccountInfo(): Promise<AccountInfo> {
       try {
         const { stdout, stderr } = await runAgentAbout();
@@ -2215,165 +2471,49 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
-    async generateTitle(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string> {
+    nativeTitles: true,
+
+    async generateText(prompt, options): Promise<string> {
+      options?.signal?.throwIfAborted();
+      // The CLI keeps one current model per process, so a live chat's process
+      // must never be borrowed for a one-shot with its own model.
+      const server = await lifecycle.probe();
+      const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "mains-cursor-gen-"));
+      let sessionId: string | undefined;
       try {
-        const binaryPath = findCursorBinary();
-
-        let contextSnippet = "";
-        if (context && context.length > 0) {
-          contextSnippet = context
-            .map((ctx) => {
-              const header = ctx.ref ? `[${ctx.kind}: ${ctx.ref}]` : `[${ctx.kind}]`;
-              return `${header} ${(ctx.content || "").substring(0, 200)}`;
-            })
-            .join("\n")
-            .substring(0, 500);
-        }
-
-        const titlePrompt = [
-          "Generate a concise title (2-5 words) for this task.",
-          "Use title case: capitalize the first letter of each word.",
-          "Reply with ONLY the title text, nothing else.",
-          "No quotes, no punctuation, no prefixes.",
-          "",
-          `User message: ${goal}`,
-          contextSnippet ? `\nContext:\n${contextSnippet}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-
-        const spawnTitleOnce = () =>
-          new Promise<string>((resolve, reject) => {
-            signal?.throwIfAborted();
-            const env: Record<string, string | undefined> = {
-              ...process.env,
-              HOME: os.homedir(),
-              PATH: providerProcessPath(binaryPath),
+        return await generateAcpText({
+          label: "Cursor", prompt, options, lifetime: lifecycle.signal(server),
+          client: {
+            sendRequest: (method, params, timeoutMs, signal) => server.sendRequest(method, params, timeoutMs, signal),
+            respond: (id, result) => server.respondToRequest(id, result),
+            respondError: (id, code, message) => server.respondToRequestError(id, code, message),
+          },
+          onNotification: (handler) => server.setNotificationHandler(handler),
+          onRequest: (handler) => server.setServerRequestHandler(handler),
+          createMessage: () => new CursorMessageStream(),
+          async open(signal) {
+            const opened = await server.sendRequest("session/new", { cwd, mcpServers: [] }, 30_000, signal) as {
+              sessionId?: string; configOptions?: CursorConfigOption[];
             };
-            if (config.apiKey) env.CURSOR_API_KEY = config.apiKey;
-
-            const child = spawn(
-              binaryPath,
-              [
-                "--print",
-                "--mode",
-                "ask",
-                "--trust",
-                "--output-format",
-                "text",
-                // Without --model the CLI uses the persisted user config, which
-                // may name a model the account's plan can't access (free plans
-                // are auto-only). Auto is available on every plan.
-                "--model",
-                "auto",
-                titlePrompt,
-              ],
-              // 30s: the CLI's "Connection lost, reconnecting..." cycle needs
-              // more than one 15s window to recover.
-              { env, stdio: ["ignore", "pipe", "pipe"], timeout: 30000 },
-            );
-            const stop = () => { killProviderProcess(child); };
-            signal?.addEventListener("abort", stop, { once: true });
-            child.once("close", () => signal?.removeEventListener("abort", stop));
-
-            let stdout = "";
-            let stderr = "";
-            child.stdout?.on("data", (d: Buffer) => {
-              stdout += d.toString();
-            });
-            child.stderr?.on("data", (d: Buffer) => {
-              stderr += d.toString();
-            });
-            child.on("close", (code) => {
-              if (code === 0 && stdout.trim()) {
-                resolve(stdout.trim());
-              } else {
-                reject(new Error(stderr.trim() || `Exit code ${code}`));
-              }
-            });
-            child.on("error", reject);
-          });
-
-        let titleText: string;
-        try {
-          titleText = await spawnTitleOnce();
-        } catch {
-          // Transient backend disconnects are common on cold spawns; a fresh
-          // process usually succeeds. Title updates are fire-and-forget, so
-          // the extra attempt doesn't delay the run.
-          titleText = await spawnTitleOnce();
-        }
-
-        const title = titleText
-          .split("\n")[0]
-          .trim()
-          .replace(/^(title:\s*)/i, "")
-          .replace(/^["'`]|["'`]$/g, "")
-          .replace(/[.!?]$/, "")
-          .trim();
-
-        if (!title) throw new Error("Empty title generated");
-
-        return title.slice(0, 50);
-      } catch (err) {
-        signal?.throwIfAborted();
-        logWarn("Title generation failed, using fallback:", err);
-        return goal.slice(0, 50);
-      }
-    },
-
-    async generateText(
-      prompt: string,
-      opts?: { system?: string; model?: string },
-    ): Promise<string> {
-      const binaryPath = findCursorBinary();
-      const fullPrompt = opts?.system ? `${opts.system}\n\n${prompt}` : prompt;
-
-      return await new Promise<string>((resolve, reject) => {
-        const env: Record<string, string | undefined> = {
-          ...process.env,
-          HOME: os.homedir(),
-          PATH: providerProcessPath(binaryPath),
-        };
-        if (config.apiKey) env.CURSOR_API_KEY = config.apiKey;
-
-        const cursorArgs = [
-          "--print",
-          "--mode",
-          "ask",
-          "--trust",
-          "--output-format",
-          "text",
-          // Same reasoning as generateTitle: default to auto rather than the
-          // persisted CLI model, which may be plan-restricted.
-          "--model",
-          opts?.model ?? "auto",
-          fullPrompt,
-        ];
-
-        const child = spawn(binaryPath, cursorArgs, {
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 30000,
+            if (!opened?.sessionId) throw new Error("Cursor did not return a text generation session id");
+            sessionId = opened.sessionId;
+            await configureTextSession(server, sessionId, opened.configOptions ?? [], options);
+            signal.throwIfAborted();
+            return sessionId;
+          },
         });
-
-        let stdout = "";
-        let stderr = "";
-        child.stdout?.on("data", (d: Buffer) => {
-          stdout += d.toString();
-        });
-        child.stderr?.on("data", (d: Buffer) => {
-          stderr += d.toString();
-        });
-        child.on("close", (code) => {
-          if (code === 0 && stdout.trim()) {
-            resolve(stdout.trim());
-          } else {
-            reject(new Error(stderr.trim() || `Exit code ${code}`));
+      } finally {
+        try { await lifecycle.release(server); }
+        finally {
+          if (sessionId && grokServers.has(server)) {
+            await deleteTextSession(sessionId);
+            // The CLI keeps the prompt in a folder named after the session's cwd, which only this call used.
+            fs.rmSync(path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), "sessions", encodeURIComponent(cwd)),
+              { recursive: true, force: true });
           }
-        });
-        child.on("error", reject);
-      });
+          fs.rmSync(cwd, { recursive: true, force: true });
+        }
+      }
     },
   };
 }

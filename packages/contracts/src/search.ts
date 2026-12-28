@@ -23,6 +23,31 @@ export interface ConversationSearchHit {
 }
 export interface ConversationSearchPage { items: ConversationSearchHit[]; nextCursor: ConversationSearchCursor | null }
 
+export const CHAT_SEARCH_PAGE_SIZE = 50;
+export const CHAT_SEARCH_QUERY_LIMIT = 200;
+
+export interface ChatMessageSearchQuery { runId: string; query: string; offset?: number }
+export interface ChatMessageSearchHit extends RunHistoryCursor {
+  /** Zero-based word match within this message. */
+  occurrence: number;
+}
+export interface ChatMessageSearchPage { items: ChatMessageSearchHit[]; total: number }
+
+export function chatSearchTerms(value: string): string[] {
+  return value.normalize("NFKC").match(/[\p{L}\p{N}]+/gu)?.slice(0, 12).map(term => term.slice(0, 64)) ?? [];
+}
+
+export function chatSearchWordMatcher(query: string) {
+  const fold = (value: string) => value.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "");
+  const terms = chatSearchTerms(query).map(fold);
+  return function* (text: string) {
+    for (const word of text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+      const candidate = fold(word[0]);
+      if (terms.some(term => candidate.startsWith(term))) yield { start: word.index, end: word.index + word[0].length };
+    }
+  };
+}
+
 export const WORKSPACE_FILE_SEARCH_CAPABILITY = "workspaceFileSearch";
 
 export interface WorkspaceFileSearchQuery { workspaceId: string; query: string; includeDirectories?: boolean }

@@ -92,13 +92,24 @@ export function demoteStaleRunningTools(events: RunEvent[]): RunEvent[] {
 
   let changed = false;
   const next = events.map((e, i) => {
-    if (i < cut && isInflightTool(e)) {
+    // An MCP call can still be reporting progress after a parallel call finishes.
+    if (i < cut && isInflightTool(e) && !e.metadata?.mcpProgress) {
       changed = true;
       return { ...e, metadata: { ...e.metadata, status: "done" } };
     }
     return e;
   });
   return changed ? next : events;
+}
+
+export function McpProgressLine({ event, label }: { event: RunEvent; label?: string }) {
+  const progress = event.metadata?.mcpProgress;
+  if (typeof progress !== "string" || !progress || eventToolStatus(event) !== "running") return null;
+  return (
+    <Text as="div" role="status" size="xs" tone="subtle" className="truncate pl-5.5 pb-1" title={progress}>
+      {label && <span>{label} · </span>}{progress}
+    </Text>
+  );
 }
 
 /**

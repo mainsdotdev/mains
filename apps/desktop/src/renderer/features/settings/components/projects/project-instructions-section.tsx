@@ -45,12 +45,12 @@ export function ProjectInstructionsSection({ commitInstructions, prInstructions,
       <SettingsRow
         variant="detail"
         title="Commit Instructions"
-        description="Instructions prepended to commit goals. Overrides global setting if provided."
+        description="Used when generating commit messages for this project."
       >
         <Textarea
           value={commitInstructions}
           onChange={(e) => onFieldChange("commitInstructions", e.target.value)}
-          placeholder="Overrides global setting if provided"
+          placeholder="Use conventional commits"
           rows={3}
           className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
         />
@@ -59,13 +59,13 @@ export function ProjectInstructionsSection({ commitInstructions, prInstructions,
       <SettingsRow
         variant="detail"
         title="PR Template Instructions"
-        description="Instructions prepended to PR goals. Overrides global setting if provided."
+        description="Used when creating pull requests for this project."
       >
         <div className="flex flex-col gap-2 min-w-0 w-full">
           <Textarea
             value={prInstructions}
             onChange={(e) => onFieldChange("prInstructions", e.target.value)}
-            placeholder="Overrides global setting if provided"
+            placeholder="Include a summary and a test plan"
             rows={3}
             className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
           />

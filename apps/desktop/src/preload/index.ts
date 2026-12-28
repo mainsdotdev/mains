@@ -36,10 +36,14 @@ import type {
 } from "../shared/keyboard-shortcuts";
 import type { AppIconId } from "../shared/app-icons";
 import type { TextSearchQuery } from "@mains/contracts/text-search";
+import type { ChatMessageSearchPage, ChatMessageSearchQuery } from "@mains/contracts/search";
+import type { GitHubWebhookRequest, GitHubWebhookSettings } from "@mains/contracts/pulse-webhooks";
 import type { ServiceResponse } from "@mains/contracts/service-response";
-import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
+import type { CancelWorkspaceClonePayload, RetryWorkspaceSetupPayload } from "@mains/contracts/workspace-intake";
+import type { WorktreeProgress, WorktreeProgressRequest, CancelWorktreePayload } from "@mains/contracts/workspace-intake";
 import type { TerminalCreateOptions, TerminalDataEvent, TerminalExitEvent, TerminalSession, TerminalSnapshot, TerminalWriteOptions } from "@mains/contracts/terminal";
 import type { CreatePrPayload, CreatePrResult, PrAttachmentChunk } from "@mains/contracts/pr-attachments";
+import type { ReviewBranchDiff, ReviewCommitList, ReviewDiff } from "@mains/contracts/review-diff";
 import type { BrowserAnnotationTheme } from "../shared/browser-annotation";
 import type { BrowserOverlayFrame } from "../shared/browser-overlay-frame";
 import type { HtmlAppAppearance, HtmlAppIconTarget, InstalledHtmlApp } from "../shared/html-apps";
@@ -164,6 +168,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.entities.search, query, options),
   },
   search: {
+    chatMessages: (input: ChatMessageSearchQuery): Promise<ServiceResponse<ChatMessageSearchPage>> =>
+      ipcRenderer.invoke(CHANNELS.search.chatMessages, input),
     query: (input: {
       query: string;
       accountId?: string;
@@ -632,6 +638,12 @@ const api = {
       ipcRenderer.invoke(CHANNELS.workspace.create, payload),
     createFromSource: (payload: unknown) =>
       ipcRenderer.invoke(CHANNELS.workspace.createFromSource, payload),
+    retrySetup: (payload: RetryWorkspaceSetupPayload): Promise<ServiceResponse<void>> =>
+      ipcRenderer.invoke(CHANNELS.workspace.retrySetup, payload),
+    worktreeProgress: (payload: WorktreeProgressRequest): Promise<ServiceResponse<WorktreeProgress | null>> =>
+      ipcRenderer.invoke(CHANNELS.workspace.worktreeProgress, payload),
+    cancelWorktree: (payload: CancelWorktreePayload): Promise<ServiceResponse<boolean>> =>
+      ipcRenderer.invoke(CHANNELS.workspace.cancelWorktree, payload),
     cancelClone: (payload: CancelWorkspaceClonePayload): Promise<ServiceResponse<boolean>> =>
       ipcRenderer.invoke(CHANNELS.workspace.cancelClone, payload),
     update: (id: string, payload: unknown) =>
@@ -759,7 +771,9 @@ const api = {
     startHandoff: (payload: import("@mains/contracts/run-handoff").StartRunHandoffPayload): Promise<ServiceResponse<import("@mains/contracts/run-handoff").StartRunHandoffResponse>> =>
       ipcRenderer.invoke(CHANNELS.runs.startHandoff, payload),
     execute: (payload: {
+      sideChatParentId?: string;
       clientPromptId?: string;
+      worktreeAttemptId?: string;
       accountId: string;
       workspaceId?: string;
       collectionId?: string;
@@ -1058,6 +1072,14 @@ const api = {
     /** Live branch + ahead/behind + pending +/- stats for the commit panel */
     getStatus: (workspaceId: string) =>
       ipcRenderer.invoke(CHANNELS.gitFlow.getStatus, workspaceId),
+    /** Whole branch against its PR base, uncommitted work included; read live from git */
+    getBranchDiff: (workspaceId: string): Promise<ServiceResponse<ReviewBranchDiff>> =>
+      ipcRenderer.invoke(CHANNELS.gitFlow.getBranchDiff, workspaceId),
+    /** The branch's own commits, or recent history when it has none */
+    listCommits: (workspaceId: string): Promise<ServiceResponse<ReviewCommitList>> =>
+      ipcRenderer.invoke(CHANNELS.gitFlow.listCommits, workspaceId),
+    getCommitDiff: (workspaceId: string, sha: string): Promise<ServiceResponse<ReviewDiff>> =>
+      ipcRenderer.invoke(CHANNELS.gitFlow.getCommitDiff, workspaceId, sha),
     /** Stage (+ optionally generate message) + commit, optionally pushing */
     commit: (payload: {
       workspaceId: string;
@@ -1065,7 +1087,6 @@ const api = {
       message?: string;
       includeUnstaged?: boolean;
       providerId?: string;
-      model?: string;
       push?: boolean;
     }) => ipcRenderer.invoke(CHANNELS.gitFlow.commit, payload),
     /** Push the current branch (standalone Push action) */
@@ -1085,14 +1106,12 @@ const api = {
     generateCommitMessage: (payload: {
       workspaceId: string;
       providerId: string;
-      model?: string;
       includeUnstaged?: boolean;
     }) => ipcRenderer.invoke(CHANNELS.gitFlow.generateCommitMessage, payload),
     /** Headless one-shot PR title/body generation */
     generatePrBody: (payload: {
       workspaceId: string;
       providerId: string;
-      model?: string;
       base?: string;
     }) => ipcRenderer.invoke(CHANNELS.gitFlow.generatePrBody, payload),
   },
@@ -1510,6 +1529,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pullRequests.addComment, input),
     addReviewComment: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.addReviewComment, input),
+    submitReview: (input: unknown) =>
+      ipcRenderer.invoke(CHANNELS.pullRequests.submitReview, input),
     replyToThread: (input: unknown) =>
       ipcRenderer.invoke(CHANNELS.pullRequests.replyToThread, input),
     resolveThread: (input: unknown) =>
@@ -1523,6 +1544,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.playbooks.webhookSettings, target),
     configureWebhook: (target: PlaybookWebhook, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.configureWebhook, target, enabled),
+    githubWebhook: (target: PlaybookWebhook, request: GitHubWebhookRequest): Promise<ServiceResponse<GitHubWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.playbooks.githubWebhook, target, request),
     sendWebhookTest: (target: PlaybookWebhook): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
       ipcRenderer.invoke(CHANNELS.playbooks.sendWebhookTest, target),
     getAll: (options?: PlaybookListOptions): Promise<ServiceResponse<PlaybookSummary[]>> => ipcRenderer.invoke(CHANNELS.playbooks.getAll, options),
@@ -1547,6 +1570,8 @@ const api = {
       ipcRenderer.invoke(CHANNELS.pulse.webhookSettings, id),
     configureWebhook: (id: string, enabled: boolean): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookSettings>> =>
       ipcRenderer.invoke(CHANNELS.pulse.configureWebhook, id, enabled),
+    githubWebhook: (id: string, request: GitHubWebhookRequest): Promise<ServiceResponse<GitHubWebhookSettings>> =>
+      ipcRenderer.invoke(CHANNELS.pulse.githubWebhook, id, request),
     sendWebhookTest: (id: string): Promise<ServiceResponse<import("@mains/contracts/pulse-webhooks").PulseWebhookTestResult>> =>
       ipcRenderer.invoke(CHANNELS.pulse.sendWebhookTest, id),
     getAll: () => ipcRenderer.invoke(CHANNELS.pulse.getAll),

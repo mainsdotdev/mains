@@ -37,7 +37,7 @@ beforeEach(() => {
   project = {
     id: "project", accountId: "default", name: "Example", rootPath: "/tmp/example",
     workspacesPath: null, branches: null, remoteOrigin: null, defaultBranch: "main",
-    setupScript: null, runScript: null, archiveScript: null, icon: null, sortOrder: 0,
+    setupScript: null, waitForSetup: false, runScript: null, archiveScript: null, icon: null, sortOrder: 0,
     commitInstructions: null, prInstructions: null, isArchived: false,
     createdAt: new Date("2026-10-15T10:00:00Z"), updatedAt: new Date("2026-10-15T10:00:00Z"),
   };
@@ -69,6 +69,22 @@ async function openIconPicker() {
 async function expectSavedIcon(icon: string) {
   await waitFor(() => expect(projectsApi.endpoints.getProject.select(project.id)(store.getState()).data?.icon).toBe(icon));
 }
+
+describe("Project setup", () => {
+  it.each([false, true])("saves a change from waitForSetup=%s and allows clearing the script", async (waitForSetup) => {
+    project = { ...project, waitForSetup, setupScript: "npm ci" };
+    const user = userEvent.setup();
+    render(<Provider store={store}><MemoryRouter><ProjectDetail id={project.id} /></MemoryRouter></Provider>);
+    const toggle = await screen.findByRole("switch", { name: "Wait for setup" });
+    expect(toggle.getAttribute("aria-checked")).toBe(String(waitForSetup));
+    await user.click(toggle);
+    await user.clear(screen.getByDisplayValue("npm ci"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(projectsApi.endpoints.getProject.select(project.id)(store.getState()).data)
+      .toMatchObject({ waitForSetup: !waitForSetup, setupScript: null }));
+    expect(toggle.getAttribute("aria-checked")).toBe(String(!waitForSetup));
+  });
+});
 
 describe("Project settings icon picker", () => {
   it.each([null, "emoji:🚀"])("keeps a color selected before picking an icon (stored icon: %s)", async (icon) => {

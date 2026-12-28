@@ -13,6 +13,7 @@ import { runShareService } from "./run-share.service";
 import type { ConversationShareTarget, CreateConversationSharePayload } from "@mains/contracts/conversation-share";
 import { chatSectionsService } from "./chat-sections.service";
 import { ACCOUNT_ID } from "../account/account.constants";
+import type { MentionableChatsQuery } from "@mains/contracts/chat-mentions";
 import type { MobileCodeChatsQuery } from "@mains/contracts/chat-sections";
 import { runForPairedDevice } from "./runs.device-projection";
 import { runQueueProjections } from "./run-queue-projection";
@@ -136,6 +137,8 @@ export function registerRunsIpc(): void {
       runsService.listRecentRuns(options, ctx?.hiddenProviderId),
     )(ctx),
   );
+  ipcMain.handle(CHANNELS.runs.listMentionableChats, (ctx: IpcInvokeContext, input: MentionableChatsQuery) =>
+    handle(async () => runsService.listMentionableChats(input, ctx?.hiddenProviderId))(ctx));
   ipcMain.handle(CHANNELS.runs.listPinned,
     (ctx: IpcInvokeContext, includeCode?: boolean) =>
       handle(async () => (await runsService.listPinnedChats(includeCode === true, ctx?.hiddenProviderId)).map(runForPairedDevice))(ctx));
@@ -423,6 +426,7 @@ export function unregisterRunsIpc(): void {
     CHANNELS.runs.readOutputFile,
     CHANNELS.runs.readTextFile,
     CHANNELS.runs.listRecent,
+    CHANNELS.runs.listMentionableChats,
     CHANNELS.runs.listPinned,
     CHANNELS.runs.listChatSections,
     CHANNELS.runs.listMobileCodeChats,

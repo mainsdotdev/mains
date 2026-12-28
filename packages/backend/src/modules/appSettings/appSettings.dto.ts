@@ -11,7 +11,6 @@ export type AppSettingsRecord = typeof appSettings.$inferSelect;
 // ─────────────────────────────────────────────────────────────
 export type AppSettingsPatch = Partial<{
   activeSpaceId: string | null;
-  enableWorktrees: boolean;
   showToolCalls: boolean;
   preventSleepDuringRuns: boolean;
   notifyOnRunComplete: boolean;

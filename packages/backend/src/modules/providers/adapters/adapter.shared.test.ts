@@ -376,6 +376,17 @@ describe("emitUserPromptArtifact", () => {
     }));
   });
 
+  it("persists the chats a message mentions", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const login = { runId: "run-1", title: "Fix login", providerId: "codex" };
+    await emitUserPromptArtifact(onEvent, "Continue @chat-run-1", {
+      context: [{ kind: "note", ref: "Fix login", content: "Summary for the agent", metadata: { source: "chat_mention", ...login } }],
+    });
+    expect(onEvent.mock.calls[0][0].metadata.chatMentions).toEqual([login]);
+    await emitUserPromptArtifact(onEvent, "No mention", { context: [] });
+    expect(onEvent.mock.calls[1][0].metadata).not.toHaveProperty("chatMentions");
+  });
+
   it.each(["pptx", "pdf", "docx"])("retains common %s annotations with text anchors and a durable screenshot", async (documentType) => {
     const onEvent = vi.fn().mockResolvedValue(undefined);
     await emitUserPromptArtifact(onEvent, "rewrite it", {
@@ -465,6 +476,34 @@ describe("emitUserPromptArtifact", () => {
       ] },
       { id: "second", url: "https://docs.mains.dev", comment: "İkinci yorum", elements: [{ tagName: "div", selector: "#card", text: "Card" }] },
     ]);
+  });
+
+  it("keeps only explicitly selected terminal output with the user prompt", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const metadata = { source: "terminal", id: "excerpt", title: "Terminal 1" };
+    await emitUserPromptArtifact(onEvent, "why?", { context: [
+      { kind: "selection", metadata: { ...metadata, text: "unrelated" }, content: "failed\n  at app.ts" },
+      { kind: "selection", metadata, content: " " },
+      { kind: "selection", metadata: { ...metadata, source: "editor" }, content: "code" },
+      { kind: "selection", metadata: { source: "terminal" }, content: "missing title" },
+    ] });
+    expect(onEvent.mock.calls[0][0].metadata.terminalSelections).toEqual([
+      { id: "excerpt", title: "Terminal 1", text: "failed\n  at app.ts" },
+    ]);
+  });
+
+  it("preserves selected reply text separately from the typed prompt", async () => {
+    const onEvent = vi.fn().mockResolvedValue(undefined);
+    const metadata = { source: "chat-selection", id: "excerpt" };
+    await emitUserPromptArtifact(onEvent, "Why?", { context: [
+      { kind: "selection", metadata, content: "The" },
+      { kind: "selection", metadata, content: " " },
+      { kind: "note", metadata, content: "unrelated" },
+    ] });
+    const [event] = onEvent.mock.calls[0];
+    expect(event.content).toBe("Why?");
+    expect(event.metadata.chatSelections).toEqual([{ id: "excerpt", text: "The" }]);
+    expect(event.metadata.chatMentions).toBeUndefined();
   });
 
   it("persists review comments with both diff side and original code, excluding malformed context", async () => {

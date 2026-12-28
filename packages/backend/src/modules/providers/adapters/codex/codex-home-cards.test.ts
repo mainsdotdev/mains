@@ -76,6 +76,7 @@ it("uses the official read-only tools and includes local plugin art without anot
   gmailOwner.plugin.interface = { capabilities: [], screenshots: [], logo: "https://example.com/gmail.png" };
   resize.mockResolvedValue({ bytes: png, mime: "image/png", width: 1, height: 1 });
   const targets = connectedHomeCardTargets(inventory, [gmailOwner, linearOwner], new Set([gmail, linear]));
+  expect(targets.get("gmail")?.args).toMatchObject({ query: "in:inbox newer_than:2d -category:promotions -category:social" });
   const sendRequest = vi.fn(async (method: string, params: { tool?: string }) => {
     if (method === "thread/start") return { thread: { id: "temporary" } };
     if (method === "thread/unsubscribe") return {};

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type MouseEvent } from "react";
+import { useContext, useId, useRef, useState, type MouseEvent } from "react";
 import {
   Alert,
   Body,
@@ -11,15 +11,18 @@ import {
 } from "@/components/ui";
 import {
   ArrowUp,
+  Chat,
   Clipboard,
   Fork,
   Link,
   Option,
 } from "@/components/ui/icons";
+import { OpenSplitContext } from "@/components/layout/split/context";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { useCreateChatSectionMutation, useGetRunByIdQuery, useListChatSectionsQuery, useSetChatSectionMutation, type Run } from "@/lib/redux/api";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { isRunTab } from "../lib/repo-utils";
+import { useSideChats } from "../hooks/use-side-chats";
 import { useChatActions } from "../hooks/use-chat-actions";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { extractErrorMessage } from "@/lib/extract-error-message";
@@ -63,13 +66,22 @@ export function ChatActionsMenu({ aboveBrowser = false, compact, projectRunId, o
 
 function ProjectChatActions({ run, aboveBrowser, onArchive }: { run: Run; aboveBrowser: boolean; onArchive?: () => void }) {
   const { currentData: sections } = useListChatSectionsQuery(run.accountId, { skip: !run.workspaceId });
+  const open = useContext(OpenSplitContext);
+  const children = useSideChats(run, !!open);
+  const sideChats: DropdownAction[] = !open ? [] : children.flatMap(child => {
+    const { workspaceId, spaceId, sideChatParentId } = child;
+    if (!workspaceId || !spaceId) return [];
+    const title = chatTitle(child);
+    return [{ label: title, symbol: "bubble.left", icon: <Chat className="size-3.5" />,
+      onSelect: () => open({ kind: "chat", id: child.id, runId: child.id, title, workspaceId, spaceId, sideChatParentId }) }];
+  });
   const [createSection] = useCreateChatSectionMutation();
   const [setSection] = useSetChatSectionMutation();
   const [creatingSection, setCreatingSection] = useState(false);
   const target = { accountId: run.accountId, runId: run.id };
 
   return <>
-    <ChatActions run={run} aboveBrowser={aboveBrowser} project onArchive={onArchive} sectionActions={sections && {
+    <ChatActions run={run} aboveBrowser={aboveBrowser} project onArchive={onArchive} sideChats={sideChats} sectionActions={sections && {
       sections,
       onCreate: () => setCreatingSection(true),
       onMove: (sectionId) => {
@@ -83,13 +95,14 @@ function ProjectChatActions({ run, aboveBrowser, onArchive }: { run: Run; aboveB
   </>;
 }
 
-function ChatActions({ run, aboveBrowser, project, compact = project, onArchive, sectionActions }: {
+function ChatActions({ run, aboveBrowser, project, compact = project, onArchive, sectionActions, sideChats }: {
   run: Run;
   aboveBrowser: boolean;
   project?: boolean;
   compact?: boolean;
   onArchive?: () => void;
   sectionActions?: ChatSectionActions;
+  sideChats?: DropdownAction[];
 }) {
   const titleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -126,6 +139,10 @@ function ChatActions({ run, aboveBrowser, project, compact = project, onArchive,
   };
 
   const extra: DropdownAction[] = [];
+  if (sideChats?.length && isMenuOpen) {
+    extra.push({ label: `Side chats (${sideChats.length})`, icon: <Chat className="size-3.5" />,
+      symbol: "bubble.left.and.bubble.right", submenu: sideChats });
+  }
   if (isMenuOpen) {
     extra.push({ label: "Share chat", symbol: "square.and.arrow.up", icon: <Link className="size-3.5" />,
       onSelect: () => setSharing(true) });
@@ -239,7 +256,8 @@ function ChatActions({ run, aboveBrowser, project, compact = project, onArchive,
         title={`Delete ${label}?`}
         // Names the reversible neighbour, so the choice between the two menu
         // entries is clear at the moment it matters.
-        description="This chat and its messages are permanently deleted. Archive instead to keep it recoverable from Settings → Archive."
+        description={sideChats?.length ? "This chat and its side chats will be permanently deleted."
+          : "This chat and its messages are permanently deleted. Archive instead to keep it recoverable from Settings → Archive."}
         primaryButtonText="Delete"
         secondaryButtonText="Cancel"
         primaryButtonVariant="danger"

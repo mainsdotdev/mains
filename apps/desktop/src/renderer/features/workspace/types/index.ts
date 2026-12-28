@@ -3,6 +3,10 @@ export type { Workspace } from "@/lib/redux/api/workspaceApi";
 export type { Provider } from "@/lib/redux/api/providersApi";
 
 export interface RunEvent {
+  /** The pending first message and the saved creation log share this identity. */
+  worktree?: import("@mains/contracts/workspace-intake").WorktreeSummary;
+  /** Persisted voice rows keep their stream id for reconciliation. */
+  voiceArtifactId?: number;
   id: string;
   type: "log" | "tool_call" | "artifact" | "status";
   content: string;
@@ -11,6 +15,7 @@ export interface RunEvent {
 }
 
 export interface Run {
+  sideChatParentId?: string;
   ownerBackendId?: string;
   isReplica?: boolean;
   isArchived?: boolean;

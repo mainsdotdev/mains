@@ -22,7 +22,8 @@ vi.hoisted(() => {
 });
 
 vi.mock("../prompt-markdown", () => ({
-  PromptMarkdown: ({ children }: { children: string }) => <div>{children}</div>,
+  PromptMarkdown: ({ children, chats, canOpenChats }: { children: string; chats: { title: string }[]; canOpenChats: boolean }) =>
+    <div data-testid="prompt" data-chats={chats.map((chat) => chat.title).join()} data-open-chats={canOpenChats}>{children}</div>,
   promptMessageMentionsFile: () => false,
 }));
 vi.mock("@/lib/local-image-url", async (importOriginal) => ({
@@ -43,6 +44,7 @@ vi.mock("@/lib/redux/api", () => ({ useLazyGetAppsForFileQuery: () => [vi.fn(), 
 vi.mock("@/hooks/use-suppress-browser-view", () => ({ useSuppressBrowserView: vi.fn() }));
 vi.mock("@/features/assistants/components/assistant-task-card", () => ({ AssistantTaskCard: ({ assignmentId }: { assignmentId: string }) => <article aria-label="Assistant task">Task {assignmentId}</article> }));
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
+import { ReplicaViewContext } from "@/hooks/use-replica-view";
 import { InfoGroup } from "./info-group";
 
 const annotations: BrowserAnnotation[] = [
@@ -62,6 +64,41 @@ function prompt(metadata: Record<string, unknown> = {}): EventGroup {
   }] };
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+
+it("renders one neutral Claude model switch in both workspace and Mate chats", () => {
+  const groups = groupEvents([
+    mapArtifactToEvent({ id: 1, runId: "run", kind: "log",
+      content: "Sonnet 5.6's safeguards stopped the response above · continuing once with that noted",
+      metadata: { source: "informational", level: "info" } }),
+    mapArtifactToEvent({ id: 2, runId: "run", kind: "log",
+      content: "[model] claude-sonnet-5-6 declined (bio) — continuing on claude-sonnet-5-5",
+      metadata: { source: "model_refusal_fallback", level: "warn", originalModel: "claude-sonnet-5-6", fallbackModel: "claude-sonnet-5-5" } }),
+  ], "claude_code");
+  for (const rows of [groups, assistantTranscriptGroups(groups)]) {
+    const view = render(<>{rows.map(group => <InfoGroup key={group.id} group={group} />)}</>);
+    expect(view.container.textContent).toBe("Sonnet 5.6's safeguards stopped the response. Continuing with Sonnet 5.5.");
+    expect(view.container.querySelector(".text-warning")).toBeNull();
+    view.unmount();
+  }
+});
+
+it("shows a sent chat selection as an annotation and keeps the message separate", () => {
+  render(<InfoGroup group={prompt({ attachments: [], browserAnnotations: [],
+    chatSelections: [{ id: "first", text: "The" }] })} />);
+  expect(screen.getByText("deneme")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "The" }));
+  expect(screen.getByRole("dialog", { name: "Selected text" }).textContent).toBe("The");
+  expect(screen.queryByRole("button", { name: /Edit selection|Delete selection|Remove selected text/ })).toBeNull();
+});
+
+it("shows sent terminal output as a read-only excerpt", () => {
+  render(<InfoGroup group={prompt({ attachments: [], browserAnnotations: [],
+    terminalSelections: [{ id: "excerpt", title: "Terminal 2", text: "<error>\n  at app.ts" }] })} />);
+  fireEvent.click(screen.getByRole("button", { name: "Terminal 2 · 2 lines" }));
+  const output = screen.getByRole("dialog", { name: "Terminal output" });
+  expect(output.querySelector("pre")?.textContent).toBe("<error>\n  at app.ts");
+  expect(screen.queryByRole("button", { name: /Edit terminal|Delete terminal|Remove all terminal/ })).toBeNull();
+});
 
 it("reveals a fresh app edit welcome character by character and opens it settled later", () => {
   let frameId = 0;
@@ -514,3 +551,11 @@ describe("prompt browser annotations", () => {
 });
 
 vi.mock("@/lib/redux/api/assistantsApi", () => ({ useAssistantOverviewQuery: () => ({ currentData: undefined }) }));
+
+it("names a prompt's mentioned chats, which open only on the computer that owns them", () => {
+  const group = prompt({ browserAnnotations: [], attachments: [], chatMentions: [{ runId: "login", title: "Fix login", providerId: "codex" }] });
+  const view = render(<InfoGroup group={group} />);
+  expect({ ...screen.getByTestId("prompt").dataset }).toMatchObject({ chats: "Fix login", openChats: "true" });
+  view.rerender(<ReplicaViewContext.Provider value={{ label: "MacBook", online: true }}><InfoGroup group={group} /></ReplicaViewContext.Provider>);
+  expect({ ...screen.getByTestId("prompt").dataset }).toMatchObject({ chats: "Fix login", openChats: "false" });
+});

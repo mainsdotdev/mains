@@ -2,8 +2,16 @@ import type {
   CommandInfo,
   DriverOutcome,
   ModelInfo,
+  WorkRunContextUsageEvent,
   WorkRunEvent,
 } from "../../../../../shared/adapter.types";
+import { automaticTextModel } from "../automatic-text-model";
+
+export function acpContextUsage(used: unknown, size: unknown): WorkRunContextUsageEvent | undefined {
+  if (typeof used !== "number" || !Number.isSafeInteger(used) || used < 0) return;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return;
+  return { type: "context_usage", totalTokens: used, maxTokens: size, percentage: Math.min(100, Math.round((used / size) * 100)) };
+}
 
 interface AcpChoice {
   value?: string;
@@ -56,6 +64,7 @@ export function modelsFromConfigOptions(
   const ids = choices.flatMap((choice) => (typeof choice.value === "string" ? [choice.value] : []));
   const current = currentModelIdFromConfigOptions(options);
   const selected = preferredId && ids.includes(preferredId) ? preferredId : current && ids.includes(current) ? current : ids[0];
+  const textDefault = automaticTextModel(ids, selected);
   const effort = effortLevelsFromConfigOptions(options);
   return choices.flatMap((choice) => {
     if (typeof choice.value !== "string" || !choice.value) return [];
@@ -64,6 +73,7 @@ export function modelsFromConfigOptions(
       id: choice.value,
       displayName: choice.name?.trim() || choice.value,
       isDefault: choice.value === selected,
+      ...(choice.value === textDefault ? { isTextDefault: true } : {}),
       ...(showsEffort ? { supportsEffort: true, supportedEffortLevels: effort } : {}),
     }];
   });
@@ -279,16 +289,8 @@ export function projectSessionUpdate(
       break;
     }
     case "usage_update": {
-      const used = typeof update.used === "number" ? update.used : undefined;
-      const size = typeof update.size === "number" ? update.size : undefined;
-      if (used !== undefined && size && size > 0) {
-        events.push({
-          type: "context_usage",
-          totalTokens: used,
-          maxTokens: size,
-          percentage: Math.max(0, Math.min(100, Math.round((used / size) * 100))),
-        });
-      }
+      const usage = acpContextUsage(update.used, update.size);
+      if (usage) events.push(usage);
       break;
     }
     default:

@@ -28,6 +28,20 @@ export function samePrRevision(a: PrRevision, b: PrRevision): boolean {
   return a.baseOid === b.baseOid && a.headOid === b.headOid;
 }
 
+export type PrReviewDecision = "comment" | "approve" | "request_changes";
+
+export interface SubmitPrReviewInput extends PrRefInput {
+  decision: PrReviewDecision;
+  /** Optional for an approval; the other decisions need an explanation. */
+  body: string;
+  /** The head the reviewer was looking at, so a later push is not reviewed unseen. */
+  headOid: string;
+}
+
+export function prReviewNeedsBody(decision: PrReviewDecision): boolean {
+  return decision !== "approve";
+}
+
 export interface PrPageInput extends PrRefInput {
   cursor?: string | null;
   pageSize?: number;

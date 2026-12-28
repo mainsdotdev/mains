@@ -101,6 +101,11 @@ interface RichInputFormProps {
   onCaretContextChange?: (textBeforeCaret: string) => void;
   /** Return true when pasted files were added as attachments. */
   onPasteFiles?: (files: File[]) => boolean;
+  /**
+   * ↑ was pressed at the start of the query (or the end of a single line), or ↓ at
+   * its end. Return the query to show instead, or null to leave the key to the editor.
+   */
+  onRecall?: (direction: "older" | "newer") => string | null;
   placeholder?: string;
   placeholderTone?: "faint" | "subtle";
   placeholderIcon?: ReactNode;
@@ -812,6 +817,21 @@ function getTextBeforeCaret(root: HTMLElement): string | null {
   return caretText(before.cloneContents());
 }
 
+/** Nothing visible separates the caret from that end of the editor. */
+function isCaretAtEdge(root: HTMLElement, edge: "start" | "end"): boolean {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !selection.isCollapsed) return false;
+  const caret = selection.getRangeAt(0);
+  if (!root.contains(caret.startContainer)) return false;
+  const rest = document.createRange();
+  rest.selectNodeContents(root);
+  if (edge === "start") rest.setEnd(caret.startContainer, caret.startOffset);
+  else rest.setStart(caret.startContainer, caret.startOffset);
+  const text = caretText(rest.cloneContents());
+  // The browser's filler break and the line after Markdown are not content.
+  return text === "" || (edge === "end" && text === "\n" && lastLeaf(root) instanceof HTMLBRElement);
+}
+
 /**
  * Find the most recent `triggerChar` before the caret and replace [trigger..caret] with
  * either a chip + trailing space, or a plain-text replacement. Returns true on success.
@@ -952,6 +972,7 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
       onFileChipClick,
       onCaretContextChange,
       onPasteFiles,
+      onRecall,
       placeholder,
       placeholderTone = "faint",
       placeholderIcon,
@@ -976,6 +997,9 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
     const lastCodeChipsRef = useRef<string>("");
     const lastFileChipMapRef = useRef(fileChipMap);
     const lastSkillChipMapRef = useRef(skillChipMap);
+    // A recalled multi-line query opens at its start: ↑ goes on to the one
+    // before it and ↓ moves through its lines.
+    const caretAtStartQueryRef = useRef<string | null>(null);
 
     const fireCaretContext = useCallback(() => {
       if (!onCaretContextChange) return;
@@ -1080,7 +1104,9 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
       lastCodeChipsRef.current = codeKeys.join(CHIP_KEY_SEP);
       onCodeChipsChange?.(codeKeys);
 
-      if (document.activeElement === root) placeCaretAtEnd(root);
+      if (document.activeElement !== root) return;
+      if (query === caretAtStartQueryRef.current) window.getSelection()?.collapse(root, 0);
+      else placeCaretAtEnd(root);
     }, [query, skillChipMap, fileChipMap, codeChipMap, onSkillChipsChange, onFileChipsChange, onCodeChipsChange]);
 
     useImperativeHandle(
@@ -1197,9 +1223,20 @@ export const RichInputForm = forwardRef<RichInputFormHandle, RichInputFormProps>
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           if (!submitDisabled) onSubmit();
+          return;
         }
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        const root = e.currentTarget;
+        if (!onRecall || e.target !== root || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+        const older = e.key === "ArrowUp";
+        const singleLine = !query.includes("\n");
+        if (!(older && isCaretAtEdge(root, "start")) && !((!older || singleLine) && isCaretAtEdge(root, "end"))) return;
+        const recalled = onRecall(older ? "older" : "newer");
+        if (recalled === null) return;
+        e.preventDefault();
+        caretAtStartQueryRef.current = older && recalled.includes("\n") ? recalled : null;
       },
-      [activateChip, disabled, onSubmit, submitDisabled],
+      [activateChip, disabled, onRecall, onSubmit, query, submitDisabled],
     );
 
     const handlePaste = useCallback((e: React.ClipboardEvent<HTMLDivElement>) => {

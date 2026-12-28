@@ -1780,3 +1780,12 @@ html.mains-web.dark #root {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+::highlight(mains-chat-search) {
+  background-color: #ffda6a66;
+}
+
+::highlight(mains-chat-search-active) {
+  background-color: #ffda6a;
+  color: #201601;
+}

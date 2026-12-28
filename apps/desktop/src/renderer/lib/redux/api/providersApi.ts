@@ -26,6 +26,7 @@ import type {
   CodexMemorySettings,
   ConnectorMcpServerInfo,
   ConnectorOAuthStartResult,
+  PluginAppSummary,
   RateLimitInfo,
 } from "../../../../shared/adapter.types";
 
@@ -41,6 +42,7 @@ export type {
   ConnectorMcpServerInfo,
   ConnectorOAuthStartResult,
   ConnectorOverview,
+  PluginAppSummary,
 } from "../../../../shared/adapter.types";
 
 /** A Codex thread goal (mirrors `GoalInfo` in shared/adapter.types). */
@@ -108,6 +110,8 @@ export interface ModelInfo {
   displayName: string;
   version?: string;
   isDefault?: boolean;
+  /** Writes titles, commit messages and pull requests while their model is Automatic. */
+  isTextDefault?: boolean;
   capabilities?: {
     streaming?: boolean;
     vision?: boolean;
@@ -218,24 +222,6 @@ export interface PluginSkillSummary {
   enabled: boolean;
 }
 
-export interface PluginAppSummary {
-  id: string;
-  name: string;
-  needsAuth: boolean;
-  description?: string;
-  installUrl?: string;
-  isAccessible?: boolean;
-  isEnabled?: boolean;
-  /** Grouping label from the marketplace, e.g. "Team communication". */
-  category?: string;
-  /** Remote logo URL resolved from the codex connector directory cache. */
-  iconUrl?: string;
-  /** Runtime state from app/installed; absent when the CLI lacks that RPC. */
-  installed?: boolean;
-  runtimeEnabled?: boolean;
-  callable?: boolean;
-}
-
 export interface PluginDetailResponse {
   marketplaceName: string;
   marketplacePath: string;
@@ -327,6 +313,8 @@ export const providersApi = baseApi.injectEndpoints({
         const previous = cachedProvider(getState() as RootState, id);
         try {
           const { data } = await queryFulfilled;
+          // Each edit writes the whole config, so the next one must not start from the replaced copy.
+          dispatch(providersApi.util.updateQueryData("getProviderById", id, () => data));
           if (!previous || providerCatalogConfigKey(previous.config) !== providerCatalogConfigKey(data.config)) {
             dispatch(baseApi.util.invalidateTags([
               ...providerDiscoveryTags(id), { type: "ProviderAccountInfo", id },

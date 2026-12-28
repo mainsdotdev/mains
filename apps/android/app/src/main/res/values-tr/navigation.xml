@@ -1,0 +1,29 @@
+<resources>
+  <string name="nav_back">Geri</string>
+  <string name="nav_home">Ana sayfa</string>
+  <string name="nav_new">Yeni</string>
+  <string name="nav_activity">Etkinlik</string>
+  <string name="nav_settings">Bilgisayar ayarları</string>
+  <string name="nav_recents">Son sohbetler</string>
+  <string name="nav_earlier">Önceki sohbetler</string>
+  <string name="nav_pending">İşlem bekliyor</string>
+  <string name="nav_running">Devam ediyor</string>
+  <string name="nav_completed">Tamamlandı</string>
+  <string name="nav_activity_empty">Henüz sohbet yok</string>
+  <string name="nav_cards">Tüm önerileri göster</string>
+  <string name="nav_cards_close">Önerileri daralt</string>
+  <string name="nav_start">%1$s ile başla</string>
+  <string name="nav_continue">Sohbete devam et…</string>
+  <string name="nav_dictate">Sesle yaz</string>
+  <string name="nav_dictation_unavailable">Bu cihazda sesli giriş kullanılamıyor.</string>
+  <string name="nav_ran">Çalıştırıldı</string>
+  <string name="nav_read">Okundu</string>
+  <string name="nav_searched">Arandı</string>
+  <string name="nav_wrote">Yazıldı</string>
+  <string name="nav_edited">Düzenlendi</string>
+  <string name="nav_summary_ran">Komut çalıştırıldı</string>
+  <string name="nav_summary_read">Dosya okundu</string>
+  <string name="nav_summary_searched">Arama yapıldı</string>
+  <string name="nav_summary_wrote">Dosya yazıldı</string>
+  <string name="nav_summary_edited">Dosya düzenlendi</string>
+</resources>

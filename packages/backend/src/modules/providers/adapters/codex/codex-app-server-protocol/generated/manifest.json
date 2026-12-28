@@ -1,5 +1,5 @@
 {
-  "cliVersion": "0.179.0",
+  "cliVersion": "0.180.0",
   "files": [
     {
       "path": "AbsolutePathBuf.ts",
@@ -526,6 +526,10 @@
       "sha256": "e8f7cd6746f8bb9b8c347489978703c8b11499aecfab8f4f17b602b0083772e6"
     },
     {
+      "path": "v2/ConfigReadParams.ts",
+      "sha256": "e07ca37b22e51efcf450d6841f22590d072fa5eecfea0941d5f50db9ad62d5ac"
+    },
+    {
       "path": "v2/ConfigRequirements.ts",
       "sha256": "ed778e32d37cff7212f7ae759983fd12a3cb50f3ed32f98175fb55bd17354771"
     },
@@ -619,15 +623,19 @@
     },
     {
       "path": "v2/ExperimentalFeatureListParams.ts",
-      "sha256": "a559812d9b8cf625941c19be35814b9403a20b12bc737a1982fea5870dfbde1e"
+      "sha256": "d4d7003f5e1b4cfce1ebb507ab9808dc08eaf9c9a3a003d96776679e8c623155"
     },
     {
       "path": "v2/ExperimentalFeatureListResponse.ts",
-      "sha256": "f8bf394784271cbef32b95435bb2af986bb15e5a11e831c090993685ea6ca035"
+      "sha256": "6123f574bb768e5e25232cc41e6acc2b4c5fd08e5e681e514788d33b28053585"
     },
     {
       "path": "v2/ExperimentalFeatureStage.ts",
       "sha256": "70de16db64325f2201f5b10b6492b4a13d6acd1c02f65f8d8af1738d2fb751d8"
+    },
+    {
+      "path": "v2/ExperimentalFeatureState.ts",
+      "sha256": "667bc948f705ec63f08b9ca19073c71ce1ff0723d01496e4ebe7f4e29c25e822"
     },
     {
       "path": "v2/FeedbackRequirements.ts",
@@ -668,6 +676,10 @@
     {
       "path": "v2/FileUpdateChange.ts",
       "sha256": "71acccec19639609d9a2a7f42de4bc53e540692afcbd29de0735826541dbe5a0"
+    },
+    {
+      "path": "v2/FunctionCallOutputKind.ts",
+      "sha256": "0b69775564393a57fcda7985c371b8d0429e6df1fc2f72dab16469617438d82b"
     },
     {
       "path": "v2/GetAccountParams.ts",
@@ -894,6 +906,10 @@
       "sha256": "639a626f2b8932812fd0c94c027b35aea0dd8fad18bcc720d690ef5f824d2c75"
     },
     {
+      "path": "v2/McpToolCallProgressNotification.ts",
+      "sha256": "39ff4bfe3cbd0d2b886dbba70e4916182c9e75802217e3ae2a5e4914569c6e16"
+    },
+    {
       "path": "v2/McpToolCallResult.ts",
       "sha256": "12c5eea02e7f24e3c64114837dc070186e6a807694034e746bac2f8d03d50fbd"
     },
@@ -912,6 +928,10 @@
     {
       "path": "v2/MergeStrategy.ts",
       "sha256": "88a0e2d63b3b3c9d463a5b6f2d72f7480a7be30f34451664173ea6e37a4fabfa"
+    },
+    {
+      "path": "v2/MessageFileEnvironment.ts",
+      "sha256": "77612a8e158f3cb6b987bf4997250c39bb90aaec98382e21e5cfa85616628a3b"
     },
     {
       "path": "v2/MisalignmentErrorDetails.ts",
@@ -1019,7 +1039,7 @@
     },
     {
       "path": "v2/OtelRequirements.ts",
-      "sha256": "d2612c9fc0cee97947805120e54309f1deb3cbf6d18b5b595793d085c4e9b564"
+      "sha256": "484a51b4bc8659e269fab679473143d9f910e1f24e3a24c83a610fba333dd579"
     },
     {
       "path": "v2/OtelTlsConfig.ts",
@@ -1339,7 +1359,7 @@
     },
     {
       "path": "v2/Thread.ts",
-      "sha256": "3ab4735a31f72d8273dba9f076c74a9e38bc614156235527dff058ff331e05f9"
+      "sha256": "b250effafd8c58e1c202ac55da5bcbeeb48465918fa2dcac1e796721489661a2"
     },
     {
       "path": "v2/ThreadActiveFlag.ts",
@@ -1431,7 +1451,7 @@
     },
     {
       "path": "v2/ThreadItem.ts",
-      "sha256": "c9f5a0230b945c0e3507bc2e8d62dc3d4780fcfdcb079cad5adb10df4e575997"
+      "sha256": "90281f41cc5ea27984279b382dc2ae808dbb2210e67e0a529ea9c237bb2ae0ac"
     },
     {
       "path": "v2/ThreadItemOutputDeferral.ts",
@@ -1651,7 +1671,7 @@
     },
     {
       "path": "v2/ThreadStartParams.ts",
-      "sha256": "f1e2538af81fba3020ecbfa35e28a02f7095336c315cc402200c621d277d7e6f"
+      "sha256": "3435d2b436dc529a296169f061b6dab9e25b7eb75230f6d88941bed9fda6c391"
     },
     {
       "path": "v2/ThreadStartResponse.ts",
@@ -1815,7 +1835,7 @@
     },
     {
       "path": "v2/TurnToolOutput.ts",
-      "sha256": "37c668368fa9cf32b9d10a8befc4b8c6e7d85f5a6c4c4c0091bdbd9058debff2"
+      "sha256": "5b08b7729efafad5d73ab5ac6b8466e1d907f153c020bd8ab6fe95a6d45d00b8"
     },
     {
       "path": "v2/TurnsPage.ts",

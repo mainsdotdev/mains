@@ -174,8 +174,9 @@ import Testing
         let afterHandoff = TranscriptForkAnchor.targets(in: session.transcript.rows, page: changed, providerID: "codex",
                                                        active: false, hasLocalContinuation: false)
         #expect(afterHandoff.count == 1 && !afterHandoff.values.contains(.through(first)))
-        #expect(TranscriptForkAnchor.targets(in: session.transcript.rows, page: page, providerID: "antigravity",
-                                             active: false, hasLocalContinuation: false).isEmpty)
+        let antigravity = TranscriptForkAnchor.targets(in: session.transcript.rows, page: page, providerID: "antigravity",
+                                                       active: false, hasLocalContinuation: false)
+        #expect(Array(antigravity.values) == [.latest])
         probe.failAfter = .timeout
         await #expect(throws: MainsError.self) { try await session.forkConversation(sourceID, from: .through(first)) }
         let attempt = try #require(session.pendingFork)

@@ -45,6 +45,7 @@ import {
   ArrowUp,
   Close,
   Download,
+  External,
   Figma,
   Gmail,
   Github,
@@ -539,6 +540,50 @@ function PluginCard({
 const detailRowsClassName =
   "rounded-3xl bg-(--glass-fill-surface) px-4 py-1.5 sm:px-6 divide-y divide-primary-200/60 dark:divide-primary-800/20";
 
+function ConnectedAccounts({ apps }: { apps: PluginAppSummary[] }) {
+  const connected = apps.filter(app => app.callable && app.connectedAccounts?.length);
+  if (!connected.length) return null;
+  return (
+    <section className="mb-8" aria-label="Connected accounts">
+      <Heading3 className="mb-3">Connected accounts</Heading3>
+      <div className="space-y-3">
+        {connected.map(({ id, name, connectedAccounts, installUrl }) => (
+          <div key={id} className={detailRowsClassName}>
+            {apps.length > 1 && (
+              <Text as="div" size="s" weight="medium" className="py-3">{name}</Text>
+            )}
+            {connectedAccounts?.map(({ displayName, label }, index) => (
+              <div key={index} className="flex items-center gap-3 py-3">
+                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full text-sm font-medium text-primary"
+                  style={{ backgroundColor: pluginAvatarColor(displayName) }}>
+                  {Array.from(displayName)[0]?.toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <Text as="div" size="sm" className="truncate" title={displayName}>{displayName}</Text>
+                  {label && <Text as="div" size="s" tone="muted" className="truncate" title={label}>{label}</Text>}
+                </div>
+              </div>
+            ))}
+            {installUrl?.startsWith("https://chatgpt.com/") && (
+              <Button
+                variant="bare"
+                aria-label={apps.length > 1 ? `Manage ${name} in ChatGPT` : undefined}
+                onClick={() => window.api.shell.openExternal(installUrl)}
+                className="flex w-full items-center gap-3 py-3 text-sm text-primary-900 dark:text-primary-100 hover:text-accent"
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-200/60 dark:bg-primary/10">
+                  <External aria-hidden="true" className="size-4" />
+                </span>
+                Manage in ChatGPT
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function PluginDetail({
   plugin,
   providerId,
@@ -809,6 +854,10 @@ function PluginDetail({
             {detail?.description || iface?.longDescription}
           </Body>
         </div>
+      )}
+
+      {providerId === PROVIDER_IDS.codex && plugin.installed && detail && (
+        <ConnectedAccounts apps={detail.apps} />
       )}
 
       {/* Includes */}

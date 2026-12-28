@@ -260,6 +260,9 @@ export const CHANNELS = {
   // operations. See CONTEXT.md "git module".
   gitFlow: {
     getStatus: "gitFlow:getStatus",
+    getBranchDiff: "gitFlow:getBranchDiff",
+    listCommits: "gitFlow:listCommits",
+    getCommitDiff: "gitFlow:getCommitDiff",
     commit: "gitFlow:commit",
     push: "gitFlow:push",
     pull: "gitFlow:pull",
@@ -455,6 +458,7 @@ export const CHANNELS = {
     resolveThread: "pullRequests:resolveThread",
     search: "pullRequests:search",
     setWatch: "pullRequests:setWatch",
+    submitReview: "pullRequests:submitReview",
     watchUpdated: "pullRequests:watchUpdated",
   },
   playbooks: {
@@ -470,6 +474,7 @@ export const CHANNELS = {
     setSchedule: "playbooks:setSchedule",
     webhookSettings: "playbooks:webhookSettings",
     configureWebhook: "playbooks:configureWebhook",
+    githubWebhook: "playbooks:githubWebhook",
     sendWebhookTest: "playbooks:sendWebhookTest",
     runNow: "playbooks:runNow",
     getRun: "playbooks:getRun",
@@ -480,6 +485,7 @@ export const CHANNELS = {
   pulse: {
     webhookSettings: "pulse:webhookSettings",
     configureWebhook: "pulse:configureWebhook",
+    githubWebhook: "pulse:githubWebhook",
     sendWebhookTest: "pulse:sendWebhookTest",
     create: "pulse:create",
     createRoutine: "pulse:createRoutine",
@@ -519,6 +525,7 @@ export const CHANNELS = {
   search: {
     query: "search:query",
     conversations: "search:conversations",
+    chatMessages: "search:chatMessages",
     workspaceFiles: "search:workspaceFiles",
   },
   runs: {
@@ -579,6 +586,7 @@ export const CHANNELS = {
     listActive: "runs:listActive",
     listPendingApprovals: "runs:listPendingApprovals",
     listRecent: "runs:listRecent",
+    listMentionableChats: "runs:listMentionableChats",
     listChatSections: "runs:listChatSections",
     listMobileCodeChats: "runs:listMobileCodeChats",
     listChatSectionChats: "runs:listChatSectionChats",
@@ -663,6 +671,9 @@ export const CHANNELS = {
     mobileManage: "workspace:mobileManage",
     archive: "workspace:archive",
     cancelClone: "workspace:cancelClone",
+    retrySetup: "workspace:retrySetup",
+    worktreeProgress: "workspace:worktreeProgress",
+    cancelWorktree: "workspace:cancelWorktree",
     create: "workspace:create",
     createFromSource: "workspace:createFromSource",
     delete: "workspace:delete",

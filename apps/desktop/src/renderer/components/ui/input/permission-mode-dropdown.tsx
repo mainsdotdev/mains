@@ -6,6 +6,7 @@ import { Button } from "../button";
 import { FullAccessConfirmationModal } from "../full-access-confirmation-modal";
 import Tooltip from "../tooltip";
 import { Caption, Tiny } from "../text";
+import { MenuToggleMark } from "../toggle";
 import { useIsMobile } from "@/lib/platform";
 import {
   CURSOR_MODES as CURSOR_MODE_DEFS,
@@ -126,25 +127,6 @@ function PermissionModeIcon({
     default:
       return <Lock className={className} />;
   }
-}
-
-function PlanToggleSwitch({ checked }: { checked: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-        checked
-          ? "bg-primary-500 dark:bg-primary-400"
-          : "bg-primary-300/60 dark:bg-primary-700"
-      }`}
-    >
-      <span
-        className={`inline-block size-3 rounded-full bg-primary shadow-sm transition-transform ${
-          checked ? "translate-x-3.5" : "translate-x-0.5"
-        }`}
-      />
-    </span>
-  );
 }
 
 interface PermissionModeDropdownProps {
@@ -340,7 +322,7 @@ export function PermissionModeDropdown({
                   Plan before changes
                 </Caption>
               </div>
-              <PlanToggleSwitch checked={planMode && !planDisabled} />
+              <MenuToggleMark checked={planMode && !planDisabled} />
             </Button>
           </Tooltip>
         )}

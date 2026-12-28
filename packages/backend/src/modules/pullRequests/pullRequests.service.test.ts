@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { createPrSource, getCommits, getActivity, getReviewDetails, getDiff } = vi.hoisted(() => ({
-  createPrSource: vi.fn(), getCommits: vi.fn(), getActivity: vi.fn(), getReviewDetails: vi.fn(), getDiff: vi.fn(),
+const { createPrSource, getCommits, getActivity, getReviewDetails, getDiff, submitReview } = vi.hoisted(() => ({
+  createPrSource: vi.fn(), getCommits: vi.fn(), getActivity: vi.fn(), getReviewDetails: vi.fn(), getDiff: vi.fn(), submitReview: vi.fn(),
 }));
 vi.mock("./sources/source.factory", () => ({ createPrSource, isSupportedPrProvider: (id: string) => id === "github" }));
 vi.mock("../connections", () => ({ getConnectionWithSecrets: vi.fn() }));
@@ -11,7 +11,7 @@ import { pullRequestsService } from "./pullRequests.service";
 const ref = { owner: "acme", repo: "widget", number: 179 };
 beforeEach(() => {
   vi.clearAllMocks();
-  createPrSource.mockResolvedValue({ getCommits, getActivity, getReviewDetails, getDiff });
+  createPrSource.mockResolvedValue({ getCommits, getActivity, getReviewDetails, getDiff, submitReview });
 });
 
 describe("PR review snapshots", () => {
@@ -39,6 +39,32 @@ describe("PR review snapshots", () => {
   it("rejects a stale selection before reading the diff", async () => {
     await expect(pullRequestsService.getReviewSnapshot(ref, { ...revision, baseOid: "c".repeat(40) })).rejects.toThrow("pull request changed");
     expect(getDiff).not.toHaveBeenCalled();
+  });
+});
+
+describe("PR review submission", () => {
+  const headOid = "b".repeat(40);
+
+  it("submits a trimmed review for the head the reviewer saw", async () => {
+    await pullRequestsService.submitReview({ ...ref, decision: "request_changes", body: "  Handle the empty case\n", headOid });
+    expect(submitReview).toHaveBeenCalledWith(ref, { decision: "request_changes", body: "Handle the empty case", headOid });
+  });
+
+  it("accepts an approval without a note", async () => {
+    await pullRequestsService.submitReview({ ...ref, decision: "approve", body: " ", headOid });
+    expect(submitReview).toHaveBeenCalledWith(ref, { decision: "approve", body: "", headOid });
+  });
+
+  it.each([
+    ["an unknown decision", { decision: "dismiss" }, "Unknown review decision"],
+    ["changes requested without a note", { decision: "request_changes", body: " " }, "Add a note"],
+    ["a comment without a note", { decision: "comment", body: undefined }, "Add a note"],
+    ["a missing commit", { headOid: undefined }, "reviewed commit is required"],
+    ["a branch name as the commit", { headOid: "main" }, "reviewed commit is required"],
+    ["a malformed reference", { number: 0 }, "Pull request number is required"],
+  ])("rejects %s before calling the source", async (_name, patch, message) => {
+    await expect(pullRequestsService.submitReview({ ...ref, decision: "approve", body: "", headOid, ...patch } as never)).rejects.toThrow(message);
+    expect(createPrSource).not.toHaveBeenCalled();
   });
 });
 

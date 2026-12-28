@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { McpAppEntrypoint, McpAppIcon } from "@mains/contracts/mcp-apps";
-import type { McpAppCallToolResult, McpAppExtensionSession, PluginInfo } from "../../../../../shared/adapter.types";
+import type { McpAppCallToolResult, McpAppExtensionSession, PluginAppSummary, PluginInfo } from "../../../../../shared/adapter.types";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { CodexAppServerParams } from "./codex-app-server-protocol/rpc";
 import type { McpServerStatus } from "./codex-app-server-protocol/generated/v2/McpServerStatus";
@@ -14,6 +14,28 @@ function record(value: unknown): Record<string, unknown> {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/** The same link can appear on many tools. Keep routing and profile IDs out of plugin detail. */
+export function connectedAppAccounts(inventory: McpServerStatus[], connectorId: string) {
+  const accounts = new Map<string, NonNullable<PluginAppSummary["connectedAccounts"]>[number]>();
+  for (const server of inventory) {
+    if (server.name !== "codex_apps") continue;
+    for (const tool of Object.values(server.tools ?? {})) {
+      const meta = record(tool?._meta);
+      if (mcpConnectorId(meta) !== connectorId || !Array.isArray(meta.link_accounts)) continue;
+      for (const entry of meta.link_accounts) {
+        const account = record(entry);
+        const id = text(account.link_id);
+        if (!id || id.startsWith("synthetic_link::") || accounts.has(id)) continue;
+        const label = text(account.link_name);
+        const displayName = text(account.profile_email) ?? text(account.profile_name) ?? label;
+        if (!displayName) continue;
+        accounts.set(id, { displayName, ...(label && label !== displayName && { label }) });
+      }
+    }
+  }
+  return [...accounts.values()];
 }
 
 /** Synthetic links identify an unlinked app, not an authenticated account. */

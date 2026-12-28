@@ -22,6 +22,7 @@ import {
   GoalSummaryBar,
   TodoSummaryBar,
 } from "@/features/workspace/components";
+import { WorkspaceSetupStatus } from "./workspace-setup-status";
 import { AsyncQuestionDialogProvider, ComposerSlot } from "@/features/workspace/components/tools/async-question-dialog";
 import { parseStructuralPlanSnapshot } from "@/features/workspace/components/todo-summary-bar";
 import {
@@ -51,7 +52,9 @@ import { useSetMainHeader } from "@/hooks/use-main-header";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { useMcpAppPanel } from "@/hooks/use-mcp-app-panel";
 import { useMcpAppConversation } from "../hooks/use-mcp-app-conversation";
+import { useOpenChatMention } from "../hooks/use-open-chat-mention";
 import { useVoiceChatPresence } from "../hooks/use-voice-chat-presence";
+import { useShownRequest } from "../hooks/use-waiting-chats";
 import { useActiveSpace } from "@/hooks/use-active-space";
 import { useModeConfig } from "@/hooks/use-mode-config";
 import { WORKSPACE_BASE_PATH } from "@/lib/route-utils";
@@ -123,6 +126,7 @@ function InteractiveWorkspaceProviderPage({
 }: WorkspaceProviderPageProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const openChat = useOpenChatMention();
   const dispatch = useAppDispatch();
   const backendId = useAppSelector((state) => state.backends.activeBackendId);
   const browserPanel = useBrowserPanel();
@@ -351,6 +355,9 @@ function InteractiveWorkspaceProviderPage({
         case "openAtlasPage":
           if (action.ownerKey === browserOwnerKey) void navigate(atlasPageHref(action.pageId));
           break;
+        case "openChat":
+          if (action.ownerKey === browserOwnerKey) void openChat(action.runId);
+          break;
         case "openMcpApp":
           if (action.ownerKey === browserOwnerKey && action.result.runId === chatComposerRunId) {
             openMcpAppTool?.(action.result, action.automatic);
@@ -392,7 +399,7 @@ function InteractiveWorkspaceProviderPage({
   }, [
     browserChatOnly, nativeOverlay, browserExpanded, browserChatMode,
     browserOwnerKey, setBrowserChatMode, modeConfig.showTabs,
-    navigate, variant, providerId, backendId, ws.contextParts.spaceId, ws.providerSpaces, setChatDraft, changeChatModel, changeDraftSpace, changeRunProvider, selectChatRunTab,
+    navigate, openChat, variant, providerId, backendId, ws.contextParts.spaceId, ws.providerSpaces, setChatDraft, changeChatModel, changeDraftSpace, changeRunProvider, selectChatRunTab,
     setChatUploads, dispatch, openMcpAppTool, openHtmlAppPreview, chatComposerRunId, chatRunQueue, submitChatSnapshot, setChatDirectories, abortRun, changeConversationSettings,
   ]);
   useLayoutEffect(() => {
@@ -418,7 +425,7 @@ function InteractiveWorkspaceProviderPage({
   const currentApproval = ws.activeRunId
     ? pendingApprovals.find((approval) => approval.runId === ws.activeRunId)
     : undefined;
-  const { blockingApproval, planApproval: currentPlanApproval, apply: handleApplyPlan, dismiss: handleDismissPlan } =
+  const { blockingApproval, planApproval: currentPlanApproval, apply: handleApplyPlan, dismiss: handleDismissPlan, revise: handleRevisePlan } =
     usePlanApproval({ ws, approval: currentApproval, accountId: account?.id, planExit: planExitConfig });
   const currentStructuralPlan = useMemo(() => {
     const activeTurn = ws.currentTurns.find(
@@ -519,6 +526,8 @@ function InteractiveWorkspaceProviderPage({
   useVoiceChatPresence(!browserChatOnly && !floatingPanel.isExpanded && !useCenteredPromptLayout
     && !ws.showEmptyState && !ws.isEmptyStatePending
     ? ws.activeRun?.id ?? null : null);
+  // The browser's separate chat window shows the request itself.
+  useShownRequest(floatingPanel.isExpanded && floatingPanel.nativeOverlay && floatingPanel.chatVisible ? currentApproval?.runId : null);
   const browserSelectedRun = reviewActive ? ws.composerRun ?? null : ws.activeRun?.id === ws.activeRunId
     ? ws.activeRun
     : null;
@@ -700,6 +709,7 @@ function InteractiveWorkspaceProviderPage({
       runQueue={browserRunQueue}
       goal={ws.goal}
       onGoalChange={handleBrowserDraftChange}
+      sentPrompts={ws.sentPrompts}
       onSubmit={handleBrowserSubmit}
       isLoading={ws.isLoading || browserQueueSubmitting}
       activeRun={ws.composerRun}
@@ -785,7 +795,8 @@ function InteractiveWorkspaceProviderPage({
                   onFollowUpAnchorChange={browserComposer && floatingPanel.chatMode === "details" ? onFollowUpAnchorChange : undefined}
                   onApplyPlan={handleApplyPlan}
                   onDismissPlan={handleDismissPlan}
-                  hasPendingPlanApproval={!!currentPlanApproval}
+                  onRevisePlan={handleRevisePlan}
+                  pendingPlanApprovalId={currentPlanApproval?.requestId}
                   floatingChat
                 />
               </div>
@@ -882,11 +893,13 @@ function InteractiveWorkspaceProviderPage({
           <div className={`h-full ${CENTERED_COMPOSER_COLUMN}`}>
             <WorkspaceEmptyState />
             <div className="w-full flex flex-col items-center gap-2">
-              {!multipleWorkspaceChats && <div className="mx-auto w-full max-w-210">
+              {!multipleWorkspaceChats && <div className="mx-auto flex w-full max-w-210 flex-wrap items-center gap-1.5">
                 <NewConversationContextSelect
                   workspace={ws.currentWorkspace}
                   project={newChatProject}
                   onChange={ws.handleNewConversationContextChange}
+                  chatWorktree={ws.chatWorktree}
+                  onWorktreeChange={ws.changeChatWorktree}
                   disabled={ws.isLoading}
                 />
               </div>}
@@ -940,7 +953,8 @@ function InteractiveWorkspaceProviderPage({
             onFollowUpAnchorChange={dockedComposer ? onFollowUpAnchorChange : undefined}
             onApplyPlan={handleApplyPlan}
             onDismissPlan={handleDismissPlan}
-            hasPendingPlanApproval={!!currentPlanApproval}
+            onRevisePlan={handleRevisePlan}
+            pendingPlanApprovalId={currentPlanApproval?.requestId}
           />
         )}
       </div>
@@ -955,6 +969,10 @@ function InteractiveWorkspaceProviderPage({
           then hangs off the right edge while the left keeps its padding. */}
       <div className="content-inset">
       <div className={CONTENT_COLUMN_GUTTER}>
+      {modeConfig.mode === "developer" && !floatingPanel.isExpanded && ws.currentWorkspace?.setup &&
+        !ws.currentEvents.some((event) => event.worktree?.workspaceId === ws.currentWorkspace?.id) && (
+        <WorkspaceSetupStatus key={ws.currentWorkspace.id} workspaceId={ws.currentWorkspace.id} setup={ws.currentWorkspace.setup} />
+      )}
       {/* Renders as a fixed toast-style pill at the top of the viewport (it
           positions itself; mounting here only controls gating). Shown only
           while the active run is running, so it disappears on completion.
@@ -994,6 +1012,7 @@ function InteractiveWorkspaceProviderPage({
               runQueue={ws.runQueue}
               goal={ws.goal}
               onGoalChange={ws.setGoal}
+              sentPrompts={ws.sentPrompts}
               onSubmit={ws.handleExecute}
               onCreateVoiceConversation={ws.handleCreateVoiceConversation}
               isLoading={ws.isLoading}

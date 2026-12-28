@@ -1,4 +1,5 @@
 import { MAX_MATE_TASK_LENGTH } from "@mains/contracts/assistants";
+import { isIsolatedTextProviderId } from "@mains/contracts/provider-ids";
 import { evaluateRule, taskPromptText, readDataField, variablePattern, type PlaybookStep, type PlaybookTaskStep } from "@mains/contracts/playbooks";
 import { appSettingsService } from "../appSettings";
 import type { AttemptRow } from "./playbooks.dto";
@@ -9,6 +10,7 @@ export async function chooseExit(step: Condition, input: string, signal: AbortSi
   if (step.mode === "rule") return step.exits[evaluateRule(step, input) ? 0 : 1];
   const config = (await appSettingsService.getSettings()).playbookCondition;
   if (!config?.model) throw new Error("Choose an Agent Condition model in Settings → Playbooks");
+  if (!isIsolatedTextProviderId(config.providerId)) throw new Error("Agent Conditions need Claude or Codex. Choose one in Settings → Playbooks");
   const { providersService } = await import("../providers");
   const provider = await providersService.getById(config.providerId);
   if (!provider?.isEnabled) throw new Error("The Agent Condition provider is unavailable");

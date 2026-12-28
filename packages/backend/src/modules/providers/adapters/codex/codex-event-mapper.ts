@@ -13,6 +13,7 @@ import type {
 import type { MainsToolContext } from "../mains-tools.core";
 import { safeJson } from "../adapter.shared";
 import type { CodexAppServer } from "./codex-app-server.client";
+import type { McpToolCallProgressNotification } from "./codex-app-server-protocol/generated/v2/McpToolCallProgressNotification";
 import { managedRunImageDir } from "../../../runs/run-execution";
 import { mapCodexRuntimeStatus, type CodexRuntimeStatusState } from "./codex-runtime-status";
 
@@ -422,6 +423,8 @@ export interface CodexEventRunState extends CodexRuntimeStatusState {
     Array<{ path: string; kind: string; diff?: string }>
   >;
   commandOutputBuffers: Map<string, string>;
+  /** Running MCP items, keyed by the same (thread-qualified for children) id as their tool row. */
+  mcpCalls: Map<string, McpToolCallProgressNotification>;
   reasoningBuffers: Map<string, ReasoningBuffer>;
   emittedImagePaths: Set<string>;
   emittedDocPaths: Set<string>;
@@ -492,6 +495,7 @@ export function createCodexEventRunState(
     fileChangeBuffers: new Map(),
     fileChangeItems: new Map(),
     commandOutputBuffers: new Map(),
+    mcpCalls: new Map(),
     reasoningBuffers: new Map(),
     emittedImagePaths: new Set(),
     emittedDocPaths: new Set(),
@@ -1600,6 +1604,22 @@ export function createCodexEventMapper(
     return "";
   }
 
+  function mcpProgressEvent(runId: string, toolCallId: string, call: McpToolCallProgressNotification, content: string): WorkRunArtifactEvent {
+    return {
+      type: "artifact", kind: "tool_progress", content, ephemeral: true,
+      streamId: `codex-mcp-${runId}-${call.turnId}-${toolCallId}`,
+      metadata: { source: "codex_mcp_progress", toolCallId, itemId: call.itemId },
+    };
+  }
+
+  function clearMcpProgress(events: WorkRunEvent[], runId: string, state: CodexEventRunState, threadId?: string, turnId?: string) {
+    for (const [id, call] of state.mcpCalls) {
+      if ((threadId && threadId !== call.threadId) || (turnId && turnId !== call.turnId)) continue;
+      state.mcpCalls.delete(id);
+      if (call.message) events.push(mcpProgressEvent(runId, id, call, ""));
+    }
+  }
+
   function reasoningEvent(runId: string, itemId: string, content: string): WorkRunEvent {
     return { type: "artifact", kind: "thinking", content, ephemeral: true,
       metadata: { source: "agent_thinking_streaming", itemId },
@@ -1731,6 +1751,10 @@ export function createCodexEventMapper(
     const providerTurnId = optionalString(p?.turnId ?? p?.turn_id ?? objectRecord(p?.turn)?.id);
     const runState = getRunState(runId);
     const parentThreadId = runState?.threadId;
+    if (runState?.mcpCalls.size && (method === "thread/closed" || method === "turn/completed" ||
+        (method === "error" && p?.willRetry !== true))) {
+      clearMcpProgress(events, runId, runState, threadId, providerTurnId);
+    }
     if (PARENT_STATUS_NOTIFICATIONS.has(method) && threadId && parentThreadId && threadId !== parentThreadId) {
       const child = runState?.subAgents.get(threadId);
       if (method === "error" && p?.willRetry !== true && child) {
@@ -1818,6 +1842,7 @@ export function createCodexEventMapper(
             runState.reasoningBuffers.clear();
             if (runState.turnId !== turnId) {
               clearSleep(events, runId, runState);
+              clearMcpProgress(events, runId, runState);
               runState.agentMessagePreviews?.clear();
             }
             runState.turnId = turnId;
@@ -1825,6 +1850,7 @@ export function createCodexEventMapper(
           } else if (runState && threadId) {
             const meta = runState.subAgents.get(threadId);
             if (!meta || meta.lastRunningTurnId === turnId) break;
+            if (meta.lastRunningTurnId) clearMcpProgress(events, runId, runState, threadId, meta.lastRunningTurnId);
             meta.lastRunningTurnId = turnId;
             if (runState.requireCompletedAgentMessages) meta.lastMessage = undefined;
             if (meta.spawnItemId && meta.terminalEmitted !== false) {
@@ -2028,6 +2054,21 @@ export function createCodexEventMapper(
           parentRs?.threadId !== undefined &&
           parentRs.threadId !== null &&
           eventThreadId !== parentRs.threadId;
+
+        if (parentRs && threadId && item?.id && (item.type === "mcpToolCall" || item.type === "mcp_tool_call")) {
+          const child = isSubThreadItem ? parentRs.subAgents.get(threadId) : undefined;
+          const currentTurn = isSubThreadItem ? child?.lastRunningTurnId : parentRs.turnId;
+          const turnId = providerTurnId ?? currentTurn;
+          const id = isSubThreadItem ? `${threadId}:${item.id}` : item.id;
+          const call = parentRs.mcpCalls.get(id);
+          if (method === "item/started" && !call && turnId && (!currentTurn || currentTurn === turnId) &&
+              (!isSubThreadItem || child?.spawnItemId) && !parentRs.runtimeStatusesClosed) {
+            parentRs.mcpCalls.set(id, { threadId, turnId, itemId: item.id, message: "" });
+          } else if (method === "item/completed" && call && call.turnId === turnId && call.threadId === threadId) {
+            parentRs.mcpCalls.delete(id);
+            if (call.message) events.push(mcpProgressEvent(runId, id, call, ""));
+          }
+        }
 
         // Sub-thread items pollute parent's streaming UI (agentMessage deltas
         // mix into parent's buffer, command output appears as parent's, etc.).
@@ -2333,8 +2374,24 @@ export function createCodexEventMapper(
         break;
       }
 
+      case "item/mcpToolCall/progress": {
+        const notice = p as Partial<McpToolCallProgressNotification> | undefined;
+        const itemId = optionalString(notice?.itemId);
+        const message = optionalString(notice?.message);
+        if (!runState || !threadId || !providerTurnId || !itemId || !message) break;
+        const id = parentThreadId && threadId !== parentThreadId ? `${threadId}:${itemId}` : itemId;
+        const call = runState.mcpCalls.get(id);
+        if (!call || call.threadId !== threadId || call.turnId !== providerTurnId) break;
+        // Each notification replaces the previous message, unlike a text delta.
+        const content = streamingStatusLine(message.replace(/\s+/g, " "));
+        if (content !== call.message) {
+          call.message = content;
+          events.push(mcpProgressEvent(runId, id, call, content));
+        }
+        break;
+      }
+
       case "item/commandExecution/terminalInteraction":
-      case "item/mcpToolCall/progress":
         break;
 
       case "error": {
@@ -3697,6 +3754,7 @@ export function createCodexEventMapper(
       state.runtimeStatusesClosed = true;
       const events: WorkRunEvent[] = [];
       clearSleep(events, runId, state);
+      clearMcpProgress(events, runId, state);
       events.push(...(mapCodexRuntimeStatus("thread/closed", {}, state, Date.now()) ?? []));
       return events;
     },

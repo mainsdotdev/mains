@@ -499,6 +499,27 @@ esac
     } finally { await driver.shutdown?.(); }
   });
 
+  it("limits the native tools of a read-only side chat and retains its permission rules when disabling plugins", async () => {
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
+    fs.writeFileSync(path.join(fixture, "settings.json"), JSON.stringify({ enabledPlugins: { "tools@test": true } }));
+    const driver = createClaudeDriver({ settingSources: ["user"] });
+    const request = { runId: "read-only", accountId: "account-1", goal: "Explain this", mode: "chat" as const,
+      execution: { workspaceId: null, cwd: fixture }, mateMcpServers: [],
+      toolPolicy: { allowedTools: ["Read", "Grep", "mcp__mains__ReadChat"], disallowedTools: ["Bash", "Edit"] } };
+    try {
+      const first = await driver.createSession(request);
+      const resumed = await driver.resumeSession!({ ...request, message: "Continue" });
+      for (const { session } of [first, resumed]) {
+        expect(session).toMatchObject({ options: { tools: ["Read", "Grep"], strictMcpConfig: true, plugins: [] } });
+        const file = (session as { options: { settings: string } }).options.settings;
+        expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({
+          enabledPlugins: { "tools@test": false },
+          permissions: { allow: request.toolPolicy.allowedTools, deny: request.toolPolicy.disallowedTools },
+        });
+      }
+    } finally { await driver.shutdown?.(); }
+  });
+
   it("exposes permission-checked Linear reads only on the assigned Mate", async () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", fixture);
     const installPath = path.join(fixture, "linear");
@@ -1127,6 +1148,53 @@ esac
     await driver.readMcpAppResource!({ runId: "restored-widget", server: "fixture", uri: "ui://fixture/app" });
     expect(sdk.query.mock.calls[0][0].options).toMatchObject({ permissionMode: "default",
       allowedTools: ["Read"], disallowedTools: ["Write"], settings: { permissions: { allow: ["Read"], deny: ["Write"] } } });
+    await driver.shutdown?.();
+  });
+
+  it.each([
+    { name: "text", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateText!("commit message") },
+    { name: "isolated text", generate: (driver: ReturnType<typeof createClaudeDriver>) => driver.generateText!("welcome profile", { isolated: true }) },
+  ])("keeps one-shot $name out of the saved session history", async ({ generate }) => {
+    const driver = createClaudeDriver({ settingSources: [] });
+    await generate(driver);
+    expect(sdk.query).toHaveBeenCalledOnce();
+    expect(sdk.query.mock.calls[0][0].options.persistSession).toBe(false);
+    await driver.shutdown?.();
+  });
+
+  it("keeps instruction files and chat preferences out of generated text while loading the user's sign-in settings", async () => {
+    const driver = createClaudeDriver({
+      settingSources: ["user"], ultracode: true, thinkingMode: true, effortLevel: "max", fastMode: true,
+      structuredOutputs: { json: { name: "JSON", schema: { type: "object" } } as never }, structuredOutputsSelectedId: "json",
+      hooks: { PreToolUse: [{ hooks: [async () => ({})] }] },
+    });
+    await driver.generateText!("commit message", { model: "chosen-model" });
+    const { options } = sdk.query.mock.calls[0][0];
+    expect(options).toMatchObject({
+      // Newer models reject disabled thinking, and the chat's own "max" must not leak in.
+      model: "chosen-model", settingSources: ["user"], thinking: { type: "adaptive" }, effort: "low", hooks: {},
+      settings: { ultracode: false, disableAllHooks: true }, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" },
+    });
+    expect(options).not.toHaveProperty("outputFormat");
+    expect(options.settings).not.toHaveProperty("fastMode");
+    await driver.generateText!("commit message");
+    expect(sdk.query.mock.calls[1][0].options).toMatchObject({ model: "claude-haiku-5-5", thinking: { type: "adaptive" }, effort: "low" });
+    await driver.generateText!("commit message", { model: "claude-haiku-4-5-20251001" });
+    const withoutEffort = sdk.query.mock.calls[2][0].options;
+    expect(withoutEffort.thinking).toEqual({ type: "disabled" });
+    expect(withoutEffort).not.toHaveProperty("effort");
+    await driver.shutdown?.();
+  });
+
+  it("ends a one-shot call at its own time limit and releases the query", async () => {
+    sdk.query.mockImplementationOnce(({ options }: { options: { abortController: AbortController } }) => ({ close: sdk.close,
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise((_, reject) => {
+        options.abortController.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }) }),
+    }));
+    const driver = createClaudeDriver({ settingSources: [] });
+    await expect(driver.generateText!("commit message", { timeoutMs: 20 })).rejects.toThrow("Claude text generation timed out");
+    expect(sdk.close).toHaveBeenCalledOnce();
     await driver.shutdown?.();
   });
 

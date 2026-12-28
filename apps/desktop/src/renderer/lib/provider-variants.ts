@@ -273,7 +273,7 @@ export const PROVIDER_VARIANTS: Record<Exclude<ProviderVariant, "history">, Prov
     supportsTurnSteer: true,
     supportsRealtime: false,
     planExit: PLAN_EXIT_SETTINGS[PROVIDER_IDS.antigravity],
-    enableForkRun: false,
+    enableForkRun: true,
     enableSuggestions: false,
   },
   pi: {

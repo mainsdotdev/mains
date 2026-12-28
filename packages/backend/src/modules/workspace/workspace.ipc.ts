@@ -2,10 +2,11 @@ import { openWorkspaceDiffs } from "./workspace-diff-lifecycle";
 import { ipcMain } from "../../ipc-kit/ipc-main";
 import { handle } from "../../ipc-kit/handle";
 import { workspaceService } from "./workspace.service";
+import { worktreeProgress, cancelWorktree } from "./worktree-progress";
 import { openWorkspaceIntakes } from "./workspace-intake-lifecycle";
 import { openRecordLifecycles } from "../../runtime/record-lifecycle";
 import { CHANNELS } from "@mains/contracts/channels";
-import type { CancelWorkspaceClonePayload } from "@mains/contracts/workspace-intake";
+import type { CancelWorkspaceClonePayload, RetryWorkspaceSetupPayload } from "@mains/contracts/workspace-intake";
 import type {
   CreateWorkspacePayload,
   DeleteWorkspaceOptions,
@@ -20,6 +21,8 @@ import type {
 export function registerWorkspaceIpc(): void {
   openWorkspaceDiffs();
   openRecordLifecycles();
+  ipcMain.handle(CHANNELS.workspace.worktreeProgress, handle(worktreeProgress));
+  ipcMain.handle(CHANNELS.workspace.cancelWorktree, handle(cancelWorktree));
   openWorkspaceIntakes();
   ipcMain.handle(CHANNELS.workspace.mobileManage,
     handle((workspaceId: string, change: unknown) => workspaceService.manageMobileWorkspace(workspaceId, change)));
@@ -94,6 +97,10 @@ export function registerWorkspaceIpc(): void {
     ),
   );
 
+  ipcMain.handle(
+    CHANNELS.workspace.retrySetup,
+    handle((payload: RetryWorkspaceSetupPayload) => workspaceService.retrySetup(payload)),
+  );
   ipcMain.handle(
     CHANNELS.workspace.cancelClone,
     handle((payload: CancelWorkspaceClonePayload) => workspaceService.cancelClone(payload)),
@@ -195,6 +202,9 @@ export function unregisterWorkspaceIpc(): void {
     CHANNELS.workspace.create,
     CHANNELS.workspace.createFromSource,
     CHANNELS.workspace.cancelClone,
+    CHANNELS.workspace.retrySetup,
+    CHANNELS.workspace.worktreeProgress,
+    CHANNELS.workspace.cancelWorktree,
     CHANNELS.workspace.update,
     CHANNELS.workspace.delete,
     CHANNELS.workspace.archive,

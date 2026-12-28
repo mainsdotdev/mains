@@ -1,3 +1,5 @@
+import type { ReviewSource } from "@mains/contracts/review-diff";
+
 /** UI owners include the backend so local and remote records cannot collide. */
 export function runOwnerKey(backendId: string | null, runId: string): string {
   return JSON.stringify([backendId ?? "local", "run", runId]);
@@ -20,9 +22,17 @@ export function workspaceIdFromPreviewOwnerKey(key: string, backendId: string): 
     ? parts[2] : null;
 }
 
-/** Reviewed patches are shared by conversations and spaces in one workspace. */
-export function workspaceReviewKey(backendId: string | null, workspaceId: string): string {
-  return JSON.stringify([backendId ?? "local", "review-workspace", workspaceId]);
+/** Sources whose marks are saved. A commit's marks live only as long as its Review. */
+export type StoredReviewSource = Exclude<ReviewSource, "commit">;
+
+/**
+ * Reviewed patches are shared by conversations and spaces in one workspace. Each
+ * Review source keeps its own marks, since loading a diff drops the marks it does
+ * not contain. Uncommitted keeps the original key, so saved marks survive.
+ */
+export function workspaceReviewKey(backendId: string | null, workspaceId: string, source: StoredReviewSource = "uncommitted"): string {
+  const parts = [backendId ?? "local", "review-workspace", workspaceId];
+  return JSON.stringify(source === "uncommitted" ? parts : [...parts, source]);
 }
 
 function keyParts(key: string): unknown[] | null {

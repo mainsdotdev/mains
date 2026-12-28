@@ -1,5 +1,6 @@
 import type { SQLiteInstance } from "../../db/types";
 import { FIXED_SPACE_IDS } from "@mains/contracts/spaces";
+import { bridgeRegisterColumns } from "./bridge.records";
 import { definition, isAtlas, literal, quote, syncedTables } from "./bridge.sql";
 
 const backend = "(SELECT backend_id FROM bridge_config WHERE id=1)";
@@ -32,19 +33,20 @@ export function ownerSql(table: string, prefix: string): string {
   return `(SELECT owner_backend_id FROM workspaces WHERE id=${prefix}.workspace_id)`;
 }
 /** Scope walks required parents, and selected target workspaces, without JS UDFs. */
-export function scopeSql(table: string, prefix: string, seen = new Set<string>()): string {
+export function scopeSql(table: string, prefix: string, hasSideChats = true, seen = new Set<string>()): string {
   const pk = portablePkSql(table, prefix), def = definition(table);
   const own = `NOT EXISTS(SELECT 1 FROM bridge_exclusions e WHERE e.table_name=${literal(table)} AND e.pk=${pk})`;
   if (seen.has(table)) return own;
   const next = new Set(seen).add(table), clauses = [own];
   for (const [column, ref] of Object.entries(def.references)) {
+    if (!hasSideChats && column === "side_chat_parent_id") continue;
     if (ref.class !== "required" && !(column === "workspace_id" && ref.table === "workspaces")) continue;
     const parent = `scope_${next.size}_${column}`;
-    clauses.push(`(${prefix}.${quote(column)} IS NULL OR EXISTS(SELECT 1 FROM ${quote(ref.table)} ${parent} WHERE ${parent}.id=${prefix}.${quote(column)} AND ${scopeSql(ref.table, parent, next)}))`);
+    clauses.push(`(${prefix}.${quote(column)} IS NULL OR EXISTS(SELECT 1 FROM ${quote(ref.table)} ${parent} WHERE ${parent}.id=${prefix}.${quote(column)} AND ${scopeSql(ref.table, parent, hasSideChats, next)}))`);
   }
   if (table === "atlas_items") {
     const file = `scope_file_${next.size}`;
-    clauses.push(`(${prefix}.kind<>'page' OR NOT EXISTS(SELECT 1 FROM atlas_page_file_refs f JOIN atlas_page_revisions v ON v.id=f.revision_id JOIN atlas_items ${file} ON ${file}.id=f.file_id WHERE v.item_id=${prefix}.id AND NOT (${scopeSql("atlas_items", file, next)})))`);
+    clauses.push(`(${prefix}.kind<>'page' OR NOT EXISTS(SELECT 1 FROM atlas_page_file_refs f JOIN atlas_page_revisions v ON v.id=f.revision_id JOIN atlas_items ${file} ON ${file}.id=f.file_id WHERE v.item_id=${prefix}.id AND NOT (${scopeSql("atlas_items", file, hasSideChats, next)})))`);
   }
   return clauses.join(" AND ");
 }
@@ -67,16 +69,17 @@ export function eligibleSql(table: string, prefix: string): string {
     `NOT EXISTS(SELECT 1 FROM bridge_tombstones WHERE table_name=${literal(table)} AND pk=${pk})`,
   ].join(" AND ");
 }
-function publishSql(table: string, prefix: string): string {
-  const run = definition(table).ownerRoot === "runs" && table !== "runs" ? ` AND EXISTS(SELECT 1 FROM runs scope_run WHERE scope_run.id=${runIdSql(table, prefix)} AND ${scopeSql("runs", "scope_run")})` : "";
-  return `(SELECT enabled FROM bridge_config WHERE id=1)=1 AND ${scopeSql(table, prefix)}${run}`;
+function publishSql(table: string, prefix: string, hasSideChats: boolean): string {
+  const run = definition(table).ownerRoot === "runs" && table !== "runs" ? ` AND EXISTS(SELECT 1 FROM runs scope_run WHERE scope_run.id=${runIdSql(table, prefix)} AND ${scopeSql("runs", "scope_run", hasSideChats)})` : "";
+  return `(SELECT enabled FROM bridge_config WHERE id=1)=1 AND ${scopeSql(table, prefix, hasSideChats)}${run}`;
 }
-export function captureSql(table: string, register: string, prefix: string, previous?: string): string {
+export function captureSql(table: string, register: string, prefix: string, previous?: string, hasSideChats = true): string {
   const def = definition(table), pk = portablePkSql(table, prefix), owner = ownerSql(table, prefix), runId = runIdSql(table, prefix);
-  const fileColumns = [...def.blobColumns, "content_hash"].filter((column) => def.registers[register].includes(column));
+  const columns = bridgeRegisterColumns(table, register, hasSideChats);
+  const fileColumns = [...def.blobColumns, "content_hash"].filter((column) => columns.includes(column));
   const preserveFiles = previous && fileColumns.length ? `CASE WHEN ${fileColumns.map((column) => `${previous}.${quote(column)} IS ${prefix}.${quote(column)}`).join(" AND ")} THEN blob_refs_json ELSE NULL END` : "NULL";
   const stream = def.stream === "account" ? "'account'" : `'run:' || ${runId}`;
-  const values = def.registers[register].flatMap((col) => {
+  const values = columns.flatMap((col) => {
     const value = col === "owner_backend_id" ? owner : col === "blob_data" ? "NULL" : `${prefix}.${quote(col)}`;
     // JSON1 results keep their JSON subtype through NEW in a trigger. Concatenation
     // strips that subtype so TEXT stays a string inside the captured row image.
@@ -89,7 +92,7 @@ export function captureSql(table: string, register: string, prefix: string, prev
         origin=excluded.origin,values_json=excluded.values_json,refs_json='{}',blob_refs_json=${preserveFiles},portable=0,dirty=1,project_id=excluded.project_id;
     DELETE FROM bridge_pending_links WHERE table_name=${literal(table)} AND pk=${pk} AND register=${literal(register)};
     INSERT INTO bridge_outbox(table_name,pk,register,op,generation,stream,owner,run_id,changed_at)
-      SELECT ${literal(table)},${pk},${literal(register)},'upsert',${generation},${stream},${owner},${runId},${localClock} WHERE ${publishSql(table, prefix)}
+      SELECT ${literal(table)},${pk},${literal(register)},'upsert',${generation},${stream},${owner},${runId},${localClock} WHERE ${publishSql(table, prefix, hasSideChats)}
       ON CONFLICT(table_name,pk,register) DO UPDATE SET op='upsert',generation=excluded.generation,stream=excluded.stream,owner=excluded.owner,run_id=excluded.run_id,changed_at=excluded.changed_at;`;
 }
 
@@ -97,7 +100,10 @@ export function captureSql(table: string, register: string, prefix: string, prev
 export function installBridgeCapture(sqlite: SQLiteInstance): void {
   sqlite.transaction(() => {
     sqlite.exec("INSERT OR IGNORE INTO bridge_clock(id) VALUES(1); INSERT OR IGNORE INTO bridge_state(id) VALUES(1)");
+    // Capture triggers can also be installed before an older database migrates.
+    const hasSideChats = !!sqlite.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='side_chat_parent_id'").get();
     for (const [table, def] of syncedTables) {
+      if (table === "run_session_history" && !sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue;
       const pkNew = portablePkSql(table, "NEW"), pkOld = portablePkSql(table, "OLD");
       // Primary keys are immutable. Re-adding a permanently deleted identity is never allowed.
       sqlite.exec(`DROP TRIGGER IF EXISTS ${quote(`bridge_${table}_identity`)};
@@ -108,7 +114,8 @@ export function installBridgeCapture(sqlite: SQLiteInstance): void {
         CREATE TRIGGER ${quote(`bridge_${table}_fence`)} BEFORE INSERT ON ${quote(table)}
         WHEN (SELECT max(enabled,tracking_enabled) FROM bridge_config WHERE id=1)=1 AND EXISTS(SELECT 1 FROM bridge_tombstones WHERE table_name=${literal(table)} AND pk=${pkNew})
         BEGIN SELECT RAISE(ABORT,'A deleted Bridge identity cannot be reused'); END;`);
-      for (const [register, columns] of Object.entries(def.registers)) {
+      for (const register of Object.keys(def.registers)) {
+        const columns = bridgeRegisterColumns(table, register, hasSideChats);
         for (const event of ["INSERT", "UPDATE"]) {
           // A prefix delete nulls parent pointers locally. That is not a new revision, and other
           // backends reject any rewrite of a published one. The tombstone is what they apply.
@@ -118,7 +125,7 @@ export function installBridgeCapture(sqlite: SQLiteInstance): void {
           sqlite.exec(`DROP TRIGGER IF EXISTS ${quote(`bridge_${table}_${register}_${event.toLowerCase()}`)};
             CREATE TRIGGER ${quote(`bridge_${table}_${register}_${event.toLowerCase()}`)} AFTER ${event} ON ${quote(table)}
             WHEN ${eligibleSql(table, "NEW")}${changed}
-            BEGIN ${captureSql(table, register, "NEW", event === "UPDATE" ? "OLD" : undefined)} END;`);
+            BEGIN ${captureSql(table, register, "NEW", event === "UPDATE" ? "OLD" : undefined, hasSideChats)} END;`);
         }
       }
       const aliases = `SELECT ${pkOld} AS pk UNION SELECT alias_pk FROM bridge_aliases WHERE table_name=${literal(table)} AND canonical_pk=${pkOld}`;
@@ -134,7 +141,7 @@ export function installBridgeCapture(sqlite: SQLiteInstance): void {
             SELECT ${literal(table)},pk,'__delete__',${localClock},${localCounter},${backend},'{}',0,1,${projectIdSql(table, "OLD")} FROM (${aliases}) WHERE 1
             ON CONFLICT(table_name,pk,register) DO NOTHING;
           INSERT INTO bridge_outbox(table_name,pk,register,op,generation,stream,owner,run_id,changed_at)
-            SELECT ${literal(table)},pk,'__delete__','delete',${generation},${stream},${ownerSql(table, "OLD")},${runIdSql(table, "OLD")},${localClock} FROM (${aliases}) WHERE ${publishSql(table, "OLD")}
+            SELECT ${literal(table)},pk,'__delete__','delete',${generation},${stream},${ownerSql(table, "OLD")},${runIdSql(table, "OLD")},${localClock} FROM (${aliases}) WHERE ${publishSql(table, "OLD", hasSideChats)}
             ON CONFLICT(table_name,pk,register) DO UPDATE SET op='delete',generation=excluded.generation,changed_at=excluded.changed_at;
         END;`);
     }

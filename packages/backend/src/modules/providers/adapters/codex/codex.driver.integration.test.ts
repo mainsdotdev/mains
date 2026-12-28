@@ -387,6 +387,39 @@ describe("codex.driver / app-server protocol", () => {
     expect(calls.some(call => call.method === "turn/start")).toBe(false);
   });
 
+  it.each([
+    ["0.180.0", "0.153.0", false],
+    ["0.180.0", "0.179.0", false],
+    ["0.180.0", "0.180.0-alpha.1", false],
+    ["0.153.0", "0.180.0", true],
+  ] as const)("selects feature and config reads by the live server (CLI %s, server %s)", async (cli, version, compact) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-discovery-"));
+    tempDirs.push(dir);
+    const log = path.join(dir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", log);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_VERSION", cli);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_USER_AGENT", `codex/${version}`);
+    vi.stubEnv("MAINS_CODEX_FIXTURE_MCP_SERVERS", JSON.stringify({ github: { command: "github-fixture" } }));
+    const driver = createCodexDriver({ binary: fixtureBinary });
+    drivers.push(driver);
+
+    await driver.listInstalledPlugins!();
+    expect((await driver.listPlugins!()).remoteSyncError).toBeNull();
+    expect((await driver.getCodexMemorySettings!()).supported).toBe(true);
+    expect(await driver.listMateMcpServers!()).toEqual(["github"]);
+    const mate = request("discovery");
+    await driver.createSession({ ...mate, mateMcpServers: ["github"] });
+
+    const calls = readProtocolLog(log);
+    expect(calls.filter(c => c.method === "experimentalFeature/list").map(c => c.params)).toEqual([
+      compact ? { names: ["plugins"], compact: true } : { cursor: null, limit: 100 },
+    ]);
+    const base = { includeLayers: false, ...(compact && { excludeOrigins: true }) };
+    expect(calls.filter(c => c.method === "config/read").map(c => c.params)).toEqual([
+      base, { ...base, cwd: os.homedir() }, { ...base, cwd: mate.execution.cwd }, { ...base, cwd: os.homedir() },
+    ]);
+  });
+
   it("loads only the Mate’s assigned MCP servers on start, resume, and fork", async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-mate-mcp-"));
     tempDirs.push(tempDir);
@@ -465,6 +498,49 @@ describe("codex.driver / app-server protocol", () => {
       expect((entry.params as any).config).not.toHaveProperty("sandbox_workspace_write");
     }
     expect(readProtocolLog(logPath).find((entry) => entry.method === "permissionProfile/list")?.params).toMatchObject({ cwd: request("profile-source").execution.cwd });
+  });
+
+  it("uses the current approval reviewer on start, resume and fork and clears the override on reset", async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mains-codex-reviewer-"));
+    tempDirs.push(tempDir);
+    const logPath = path.join(tempDir, "protocol.jsonl");
+    vi.stubEnv("MAINS_CODEX_FIXTURE_LOG", logPath);
+    const config = { binary: fixtureBinary, timeout: 2000, sandboxMode: "workspace-write" } as const;
+    const driver = createCodexDriver({ ...config });
+    drivers.push(driver);
+    const source = request("reviewer-source");
+    const created = await driver.createSession(source);
+    await driver.executePrompt(created.session, created.prompt, () => {}, new AbortController().signal);
+
+    driver.updateConfig!({ ...config, approvalsReviewer: "user" });
+    const resumed = await driver.resumeSession!({
+      ...source, message: "Continue", configSnapshot: { sandboxMode: "danger-full-access" },
+    });
+    await driver.executePrompt(resumed.session, resumed.prompt, () => {}, new AbortController().signal);
+    driver.updateConfig!({ ...config, approvalsReviewer: "auto_review" });
+    await driver.forkSession!({ ...request("reviewer-fork"), sourceRunId: source.runId, message: "Fork" });
+    driver.updateConfig!({ ...config });
+    await driver.resumeSession!({ ...source, message: "Use the native default" });
+
+    const threads = readProtocolLog(logPath).filter(({ method }) =>
+      ["thread/start", "thread/resume", "thread/fork"].includes(String(method)));
+    expect(threads).toMatchObject([
+      { method: "thread/start", params: { sandbox: "workspace-write", approvalPolicy: "on-request" } },
+      { method: "thread/resume", params: { threadId: created.sessionId, sandbox: "danger-full-access", approvalPolicy: "on-request", approvalsReviewer: "user" } },
+      { method: "thread/fork", params: { threadId: created.sessionId, sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review" } },
+      { method: "thread/resume", params: { threadId: created.sessionId, sandbox: "workspace-write", approvalPolicy: "on-request" } },
+    ]);
+    expect(threads[0].params).not.toHaveProperty("approvalsReviewer");
+    expect(threads[3].params).not.toHaveProperty("approvalsReviewer");
+  });
+
+  it("checks the managed policy before applying a saved approval reviewer", async () => {
+    vi.stubEnv("MAINS_CODEX_FIXTURE_REQUIREMENTS", JSON.stringify({ allowedApprovalsReviewers: ["user"] }));
+    const driver = createCodexDriver({ binary: fixtureBinary, approvalsReviewer: "auto_review" });
+    drivers.push(driver);
+    await expect(driver.createSession(request("blocked-reviewer"))).rejects.toThrow("approval reviewer");
+    driver.updateConfig!({ binary: fixtureBinary });
+    await expect(driver.createSession(request("default-reviewer"))).resolves.toMatchObject({ sessionId: "thread-1" });
   });
 
   it("applies the current Web Search preference on start, resume, and fork", async () => {

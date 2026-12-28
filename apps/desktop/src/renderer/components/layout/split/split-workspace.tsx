@@ -1,16 +1,15 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui";
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, ErrorBoundary, Muted } from "@/components/ui";
 import { Drag, Minus } from "@/components/ui/icons";
-import { PaneFocusContext } from "@/hooks/pane-context";
+import { PaneFocusContext, PaneVisibleContext } from "@/hooks/pane-context";
 import { useSuppressBrowserView } from "@/hooks/use-suppress-browser-view";
 import { useShellHeaderChrome } from "@/hooks/use-shell-header-chrome";
 import { LAYOUT_PANEL_ANIM_MS } from "@/lib/layout";
 import { cn } from "@/lib/cn";
-import { WorkspaceTerminal } from "@/features/workspace/components/workspace-terminal";
 import { PlaybookSessionProvider } from "@/features/playbooks/components/playbook-session";
 import { ShellHeader } from "../shell-header";
 import { ResizeHandle } from "../resize-handle";
-import { OpenSplitContext, OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext, PaneChromeContext, PreviewLayoutContext } from "./context";
+import { AddChatQuoteContext, OpenSplitContext, OpenWorkspaceEditorPaneContext, OpenWorkspaceReviewPaneContext, PaneChromeContext, PreviewLayoutContext } from "./context";
 import { CompanionPane, type EditorSuccessor } from "./companion-pane";
 import { GAP, lastPreviewId, MIN_WIDTH, movePane, nextEditorKey, paneCapacity, paneTracks, previewKey, visiblePanes, type Entry } from "./layout";
 import { MinimizedPanes, PaneGroup } from "./pane-group";
@@ -19,6 +18,11 @@ import { usePaneDrag } from "./use-pane-drag";
 import type { SplitController } from "./use-split-layout";
 import { ClosePaneButton } from "./close-pane-button";
 import "./split-workspace.css";
+
+// Load search with xterm. Waiting for another chunk after Cmd+F would send
+// fast keystrokes to the shell while the find input is still mounting.
+const WorkspaceTerminal = lazy(() => import("@/features/workspace/components/workspace-terminal")
+  .then(module => ({ default: module.WorkspaceTerminal })));
 
 interface Props {
   controller: SplitController;
@@ -156,7 +160,8 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     const position = (dragging ? visible : order).findIndex(item => item.key === key);
     const show = active ? position >= 0 : pane.kind === "main" || pane.kind === "preview";
     const entrance = position <= 0 ? "fade" : visible.length === 2 ? "corner" : "right";
-    const canCloseChat = isWorkspaceChat(pane) && multipleWorkspaceChats;
+    const canCloseChat = isWorkspaceChat(pane) && multipleWorkspaceChats &&
+      (pane.kind !== "main" || layout.panes.some(item => item.kind === "chat" && !item.sideChatParentId));
     const chrome = active && show ? {
       position, grip: grip(key, position),
       closeMate: pane.kind === "main" ? controller.closeMate : undefined,
@@ -186,14 +191,20 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
         landing === key && "z-(--z-panel-toggle)")}
       style={active && show ? tracks[position].style : undefined}>
       <PaneChromeContext.Provider value={chrome}>
-        <PaneFocusContext.Provider value={active ? focused === key : show}>
-          {pane.kind === "preview" ? resource :
-            pane.kind === "terminal" ? show && <WorkspaceTerminal key={pane.instanceId} pane={pane} focused={focused === key && !restoring} /> :
-            <OpenSplitContext.Provider value={controller.open}>
-              {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
-                successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} onChatBusy={controller.setChatBusy} closeWorkspaceChatPane={controller.closeWorkspaceChatPane} />}
-            </OpenSplitContext.Provider>}
-        </PaneFocusContext.Provider>
+        <PaneVisibleContext.Provider value={show}>
+          <PaneFocusContext.Provider value={active ? focused === key : show}>
+            {pane.kind === "preview" ? resource :
+              pane.kind === "terminal" ? show && <ErrorBoundary level="route" key={pane.instanceId}>
+                <Suspense fallback={<Muted>Opening terminal…</Muted>}>
+                  <WorkspaceTerminal pane={pane} focused={focused === key && !restoring} onAddSelection={controller.addTerminalSelection} />
+                </Suspense>
+              </ErrorBoundary> :
+              <OpenSplitContext.Provider value={controller.open}>
+                {pane.kind === "main" ? children : <CompanionPane pane={pane} owner={owner} groupId={groupId}
+                  successorRef={key === nextKey ? successor : undefined} accountId={accountId} setLayout={setLayout} onChatBusy={controller.setChatBusy} closeWorkspaceChatPane={controller.closeWorkspaceChatPane} />}
+              </OpenSplitContext.Provider>}
+          </PaneFocusContext.Provider>
+        </PaneVisibleContext.Provider>
       </PaneChromeContext.Provider>
     </div>;
   }
@@ -205,7 +216,9 @@ export function SplitWorkspace({ controller, mainTitle, mainPaneIcon, children, 
     renderPane({ kind: "preview", id, key: previewKey(id) }, content, browser);
   const companions = layout.panes.filter(pane => pane.kind !== "main" && pane.kind !== "preview")
     .sort((a, b) => a.key.localeCompare(b.key));
-  const editors = <>{renderPane(main)}{companions.map(pane => renderPane(pane))}</>;
+  const editors = <AddChatQuoteContext.Provider value={controller.addChatQuote}>
+    {renderPane(main)}{companions.map(pane => renderPane(pane))}
+  </AddChatQuoteContext.Provider>;
   return <OpenWorkspaceEditorPaneContext.Provider value={controller.openFileEditor}>
     <OpenWorkspaceReviewPaneContext.Provider value={controller.openReview}>
       <div ref={row} className="split-stage relative my-(--shell-edge-inset) min-w-0 flex-1 transition-[margin-left,margin-right] ease-out motion-reduce:transition-none"

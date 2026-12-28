@@ -1,9 +1,16 @@
+export type CodexApprovalReviewer = "user" | "auto_review";
+
+export function isCodexApprovalReviewer(value: unknown): value is CodexApprovalReviewer {
+  return value === "user" || value === "auto_review";
+}
+
 /** Safe projection of native permission discovery; never contains config or credentials. */
 export interface CodexPermissionCatalog {
   profilesSupported: boolean;
   profiles: Array<{ id: string; description: string | null; allowed: boolean }>;
   allowedSandboxModes: string[] | null;
   allowedApprovalPolicies: string[] | null;
+  allowedApprovalsReviewers?: CodexApprovalReviewer[] | null;
   requiresNamedProfile: boolean;
 }
 

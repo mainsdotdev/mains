@@ -1,35 +1,33 @@
-import { Button, CopyButton, Select, Text } from "@/components/ui";
-import { useGetProviderAccountInfoQuery } from "@/lib/redux/api/providersApi";
-import { ANTIGRAVITY_MODES } from "@/lib/provider-modes";
+import { Button, CopyButton, Text } from "@/components/ui";
+import { useGetProviderAccountInfoQuery, useGetProviderRateLimitsQuery } from "@/lib/redux/api/providersApi";
 import { getProviderVariant } from "@/lib/provider-variants";
-import { DEFAULT_ANTIGRAVITY_PERMISSION_MODE } from "@mains/contracts/run-settings";
 import type { AntigravityAdapterConfig } from "../../../../shared/adapter.types";
 import {
   ProviderAccountSection,
   ProviderCliSection,
   ProviderSettingsLayout,
+  ProviderUsageSection,
   useProviderSettings,
 } from "./provider-settings-shared";
-import { SettingsRow, SettingsSection } from "./settings-layout";
-import { SETTINGS_SEARCH } from "../lib/settings-search";
+import { SettingsRow } from "./settings-layout";
+import { buildAntigravityUsageRows } from "../lib/antigravity-usage";
 
 const { providerId, label, authLoginCommand } = getProviderVariant("antigravity");
 
 export default function AntigravitySettings() {
-  const { provider, isLoading, error, updating, config, updateConfig } =
+  const { provider, isLoading, error } =
     useProviderSettings<AntigravityAdapterConfig>(providerId);
   const account = useGetProviderAccountInfoQuery(providerId);
   const cli = account.currentData?.cli;
   const signedIn = account.currentData?.account?.type === "antigravity";
   const accountUnavailable = account.isError || !!cli?.outdated;
   const loginCommand = cli?.authLoginCommand ?? authLoginCommand;
-  const availableModes = ANTIGRAVITY_MODES.filter(({ value }) =>
-    !accountUnavailable && account.currentData?.antigravityPermissionModes?.includes(value),
-  );
-  const preferredMode = config.mode ?? DEFAULT_ANTIGRAVITY_PERMISSION_MODE;
-  const usesAskFallback = preferredMode === "auto" &&
-    !availableModes.some(({ value }) => value === "auto") &&
-    availableModes.some(({ value }) => value === "default");
+  const usage = useGetProviderRateLimitsQuery(providerId, {
+    skip: !signedIn || accountUnavailable,
+    pollingInterval: 60_000,
+    skipPollingIfUnfocused: true,
+    refetchOnMountOrArgChange: 30,
+  });
 
   return (
     <ProviderSettingsLayout
@@ -70,21 +68,14 @@ export default function AntigravitySettings() {
           </SettingsRow>
         )}
       </ProviderCliSection>
-      <SettingsSection title="Configuration">
-        <SettingsRow
-          {...SETTINGS_SEARCH.antigravity.permissions}
-          description={usesAskFallback ? "Auto is unavailable on this computer. New chats use Ask." : "Used for new Antigravity chats."}
-        >
-          <Select
-            aria-label="Default Antigravity permission mode"
-            value={usesAskFallback ? "default" : preferredMode}
-            options={availableModes}
-            disabled={updating || availableModes.length === 0}
-            placeholder={account.isFetching ? "Checking permissions…" : availableModes.length ? "Select a mode" : "Permissions unavailable"}
-            onChange={(mode) => void updateConfig({ mode })}
-          />
-        </SettingsRow>
-      </SettingsSection>
+      {signedIn && !accountUnavailable && (
+        <ProviderUsageSection
+          isLoading={usage.isLoading}
+          rows={buildAntigravityUsageRows(usage.currentData)}
+          readout="percentLeft"
+          notice={usage.isError ? "Couldn’t refresh Antigravity quota." : undefined}
+        />
+      )}
     </ProviderSettingsLayout>
   );
 }

@@ -54,6 +54,7 @@ public struct TranscriptRow: Identifiable, Equatable, Sendable {
     var mateSetupTurns: [MateWelcome.Turn] = []
     /// Display-only lifecycle adjustment; the history/cache keeps the wire status.
     public var toolDisplayStatus: String? = nil
+    public var toolProgress: String? = nil
     public var toolPresentation: ToolPresentation? { tool.map { ToolPresentation($0, status: toolDisplayStatus) } }
     var sourceID: Int? = nil
 }
@@ -166,6 +167,7 @@ public struct Transcript: Sendable {
     public private(set) var page: HistoryPage?
     private var streams: [String: TranscriptRow] = [:]
     private var childStreams: [String: SubagentMessagePreview] = [:]
+    private var mcpProgress: [String: (streamID: String, text: String)] = [:]
     private var acknowledged: Set<String> = []
     private var settled: Set<String> = []
     private var following = true
@@ -226,6 +228,16 @@ public struct Transcript: Sendable {
         let event = payload["event"], metadata = event["metadata"]
         guard event["type"].string == "artifact", let id = event["streamId"].string,
               !acknowledged.contains(id), !settled.contains(id) else { return }
+        if event["kind"].string == "tool_progress", metadata["source"].string == "codex_mcp_progress" {
+            guard let callID = metadata["toolCallId"].string, !callID.isEmpty, let text = event["content"].string else { return }
+            if text.isEmpty {
+                if mcpProgress[callID]?.streamID == id { mcpProgress.removeValue(forKey: callID) }
+                settled.insert(id)
+            } else if mcpProgress[callID] != nil || mcpProgress.count < 64 {
+                mcpProgress[callID] = (id, String(text.prefix(201)))
+            }
+            return
+        }
         if metadata["voice"].bool {
             guard ["user-prompt", "report"].contains(event["kind"].string ?? ""),
                   let connectionID = metadata["realtimeSessionId"].string,
@@ -297,10 +309,17 @@ public struct Transcript: Sendable {
                 settled.insert(id)
             }
         }
-        clearThoughts(); suppressStoredThoughts = true
+        clearToolProgress(); clearThoughts(); suppressStoredThoughts = true
+    }
+    private mutating func clearToolProgress() {
+        settled.formUnion(mcpProgress.values.map { $0.streamID })
+        mcpProgress.removeAll()
     }
     private mutating func clearThoughts() { settled.formUnion(thoughts.keys); thoughts.removeAll() }
-    public mutating func clearStreams() { streams.removeAll(); speechConnections.removeAll(); childStreams.removeAll(); clearThoughts(); suppressStoredThoughts = true }
+    public mutating func clearStreams() {
+        streams.removeAll(); speechConnections.removeAll(); childStreams.removeAll()
+        clearToolProgress(); clearThoughts(); suppressStoredThoughts = true
+    }
     public mutating func closeVoice(_ connectionID: String) {
         for (id, owner) in speechConnections where owner == connectionID && streams[id]?.live == true {
             streams.removeValue(forKey: id); speechConnections.removeValue(forKey: id); settled.insert(id)
@@ -312,7 +331,13 @@ public struct Transcript: Sendable {
     public var hasMateMentions: Bool { projection.hasMentions }
     public func subagentFlow(for agent: SessionSubagent) -> SubagentFlow? {
         guard let page else { return nil }
-        return SubagentProjection.flow(for: agent, page: page, previews: isHistorical ? [] : Array(childStreams.values), dates: streamDates)
+        return SubagentProjection.flow(for: agent, page: page, previews: isHistorical ? [] : Array(childStreams.values),
+                                       dates: streamDates, progress: isHistorical ? [:] : mcpProgress.mapValues { $0.text })
+    }
+
+    private func progress(for row: TranscriptRow) -> String? {
+        guard let tool = row.tool, tool.status == "running", let id = tool.toolId else { return nil }
+        return mcpProgress[id]?.text
     }
 
     private var activeTool: ToolCall? {
@@ -322,8 +347,8 @@ public struct Transcript: Sendable {
         let latest = streams.values.max(by: Self.ordered)
         for index in base.tools.reversed() {
             let row = base.rows[index]
-            guard row.live, projection.current(row.date, row.turnID) else { continue }
-            if Self.retired(row, before: latest)?.live == false { continue }
+            guard projection.current(row.date, row.turnID) else { continue }
+            if progress(for: row) == nil && (!row.live || Self.retired(row, before: latest)?.live == false) { continue }
             return row.tool
         }
         return nil
@@ -364,7 +389,10 @@ public struct Transcript: Sendable {
         return projection.displays.withLock { displays in
             if let cached = displays[mode] { return cached }
             let rows = storedRows(for: mode)
-            let tools = rows.indices.filter { rows[$0].tool != nil && (rows[$0].live || Self.inflight(rows[$0])) }
+            let tools = rows.indices.filter { index in
+                guard let tool = rows[index].tool else { return false }
+                return rows[index].live || tool.status == "running" || tool.status == "queued"
+            }
             let display = StoredDisplay(rows: rows, sections: TranscriptSection.build(rows, foldsResponses: !forMate), tools: tools)
             displays[mode] = display
             return display
@@ -546,9 +574,16 @@ public struct Transcript: Sendable {
     private func mergedRows(_ base: StoredDisplay, pending: PendingMessage?, runID: String) -> (rows: [TranscriptRow], unchanged: Int) {
         var rows = base.rows, unchanged = rows.count
         guard !isHistorical else { return (rows, unchanged) }
-        if let latest = streams.values.max(by: Self.ordered) {
+        let latest = streams.values.max(by: Self.ordered)
+        if latest != nil || !mcpProgress.isEmpty {
             for index in base.tools {
-                if let updated = Self.retired(rows[index], before: latest) {
+                if let text = progress(for: rows[index]) {
+                    // A parallel call can still be active after a sibling produces output.
+                    rows[index].toolDisplayStatus = nil
+                    rows[index].toolProgress = text
+                    rows[index].live = true
+                    unchanged = min(unchanged, index)
+                } else if let updated = Self.retired(rows[index], before: latest) {
                     rows[index] = updated
                     unchanged = min(unchanged, index)
                 }

@@ -27,6 +27,9 @@ const mutations = vi.hoisted(() => ({
 }));
 vi.mock("@/features/pull-requests/hooks/use-open-pull-request", () => ({ useOpenPullRequest: () => mutations.openPullRequest }));
 
+// The one-time notice has its own test.
+vi.mock("./use-generate-notice", () => ({ useGenerateNotice: () => ({ notice: null, generate: (_id: string, run: () => void) => run() }) }));
+
 vi.mock("@/lib/redux/api", () => ({
   useCreatePrGitFlowMutation: () => [mutations.createPr],
   useGeneratePrBodyGitFlowMutation: () => [mutations.generatePr, { isLoading: false }],

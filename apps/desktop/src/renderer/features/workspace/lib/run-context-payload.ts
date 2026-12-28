@@ -24,6 +24,8 @@ import { browserAnnotationAttachmentName } from "@mains/contracts/browser-annota
 import { presentationAnnotationAttachmentName } from "@mains/contracts/presentation-annotations";
 import { documentAnnotationAttachmentName, documentAnnotationPageLabel, readDocumentAnnotations } from "@mains/contracts/document-annotations";
 import { atlasPageHref, atlasPageMentionToken } from "@mains/contracts/atlas";
+import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
+import type { ReviewComment } from "@mains/contracts/review-comments";
 
 export type Attachments = Array<{
   name: string;
@@ -266,6 +268,12 @@ function orUndefined<T>(list: T[]): T[] | undefined {
   return list.length > 0 ? list : undefined;
 }
 
+/** Tells the agent which diff the line numbers belong to; plain for the uncommitted one. */
+function reviewCommentOrigin(comment: Pick<ReviewComment, "baseBranch" | "commitSha">): string {
+  if (comment.commitSha) return `, in commit ${comment.commitSha.slice(0, 12)}; the file may have changed since`;
+  return comment.baseBranch ? `, in the full branch diff against ${comment.baseBranch}` : "";
+}
+
 /**
  * Project the composer's context onto a run payload. `uploads` are the user's
  * own file attachments; Appshot and browser screenshots are appended so a run
@@ -278,12 +286,15 @@ export function buildRunContextPayload(
   const {
     assistants,
     atlasPages,
+    chats,
     files,
     issues,
     skills,
     browserSelections,
     appshots,
     codeSelections,
+    chatSelections,
+    terminalSelections,
     reviewComments,
     documentAnnotations,
     mcpApps,
@@ -301,15 +312,33 @@ export function buildRunContextPayload(
       content: `${atlasPageMentionToken(pageId)} refers to Atlas page ${JSON.stringify(title)}. Use AtlasReadPage with pageId ${JSON.stringify(pageId)} to read its current content.`,
       metadata: { source: "atlas_page_mention", pageId, title, icon },
     })),
+    // Only a pointer: the backend writes what the agent reads about the chat.
+    ...chats.map(({ runId, title, providerId }) => ({
+      kind: "note" as const,
+      ref: title,
+      metadata: { source: CHAT_MENTION_SOURCE, runId, title, providerId },
+    })),
     ...capturedWindows.initialContext,
     ...browser.initialContext,
     ...documents.initialContext,
     ...codeSelectionsToContext(codeSelections),
+    ...chatSelections.map(({ id, text }) => ({
+      kind: "selection" as const,
+      ref: "Selected chat text",
+      content: text,
+      metadata: { source: "chat-selection", id },
+    })),
+    ...terminalSelections.map(({ id, title, text }) => ({
+      kind: "selection" as const,
+      ref: `Terminal output — ${title}`,
+      content: text,
+      metadata: { source: "terminal", id, title },
+    })),
     ...reviewComments.map(({ kind: _kind, ...comment }) => ({
       kind: "selection" as const,
       ref: `${comment.absolutePath}#${comment.side === "deletions" ? "L" : "R"}${comment.lineNumber}${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `-${comment.endLineNumber}` : ""}`,
       content: [
-        `Review comment on ${comment.filePath} (${comment.side === "deletions" ? "old" : "new"} version, ${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `lines ${comment.lineNumber}-${comment.endLineNumber}` : `line ${comment.lineNumber}`}):`,
+        `Review comment on ${comment.filePath} (${comment.side === "deletions" ? "old" : "new"} version, ${comment.endLineNumber && comment.endLineNumber !== comment.lineNumber ? `lines ${comment.lineNumber}-${comment.endLineNumber}` : `line ${comment.lineNumber}`}${reviewCommentOrigin(comment)}):`,
         `Code: ${comment.lineText}`,
         `User comment: ${comment.comment}`,
       ].join("\n"),

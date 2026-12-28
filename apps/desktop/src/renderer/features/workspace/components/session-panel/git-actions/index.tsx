@@ -81,7 +81,7 @@ function GitActions({
   const panel = useGitActionsPanel(workspaceId);
 
   return (
-    <div className="pt-1">
+    <div className="pt-0.5">
       <BranchSection panel={panel} />
       <FilesSection panel={panel} />
       <ChangesSection panel={panel} />

@@ -58,8 +58,7 @@ platform :ios do
       build = config.next_build(latest)
       UI.message("Building #{config.version} (#{build}) for internal TestFlight")
 
-      # Use a profile backed by an installed private key instead of Xcode's
-      # cloud-managed signing service. Keep our profile separate from Expo's.
+      # Use a dedicated profile backed by an installed private key.
       profile_uuid = get_provisioning_profile(
         api_key: api_key,
         app_identifier: MainsRelease::BUNDLE_ID,

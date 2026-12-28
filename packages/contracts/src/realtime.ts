@@ -50,6 +50,7 @@ export interface VoiceTaskLink {
 /** Prepare a conversation without sending a prompt or starting a work turn. */
 export interface CreateRealtimeConversationPayload {
   accountId: string;
+  worktreeAttemptId?: string;
   /** Uses the Mate's pinned Work profile instead of a caller-selected target. */
   assistantId?: string;
   spaceId?: string;

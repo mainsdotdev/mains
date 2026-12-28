@@ -173,6 +173,52 @@ private func lifecycleTool(_ id: Int, _ name: String, status: String = "running"
                           "createdAt": .number(second * 1000), "output": output, "metadata": metadata]).decode(ToolCall.self)
 }
 
+@Test func mcpProgressUpdatesOnlyTheMatchingLiveToolAndClearsWithoutHistory() throws {
+    func progress(_ id: String, _ text: String) -> JSONValue {
+        thoughtEvent(text, id: "progress-" + id, kind: "tool_progress", source: "codex_mcp_progress",
+                     metadata: ["toolCallId": .string(id)])
+    }
+    var transcript = Transcript()
+    var first = try lifecycleTool(1, "search", at: 1), second = try lifecycleTool(2, "search", at: 2)
+    first.toolId = "a"
+    second.toolId = "b"
+    transcript.receive(progress("a", "Searching"))
+    transcript.replace(activityPage(tools: [first, second]))
+    transcript.receive(progress("b", "Indexing"))
+    transcript.receive(progress("a", "Reading"))
+    #expect(transcript.rows.map(\.toolProgress) == ["Reading", "Indexing"])
+    var failed = try lifecycleTool(2, "search", status: "error", at: 2)
+    failed.toolId = "b"
+    transcript.replace(activityPage(tools: [first, failed]))
+    #expect(transcript.rows.map(\.toolProgress) == ["Reading", nil])
+    #expect(transcript.rows.first?.live == true)
+    transcript.replace(activityPage(tools: [first, failed], historical: true), direction: "older")
+    #expect(transcript.rows.compactMap(\.toolProgress).isEmpty)
+    transcript.replace(activityPage(tools: [first, second]), direction: "latest")
+    transcript.receive(progress("a", ""))
+    transcript.receive(progress("a", "Late"))
+    #expect(transcript.rows.map(\.toolProgress) == [nil, "Indexing"])
+    transcript.settleTurn()
+    #expect(transcript.rows.compactMap(\.toolProgress).isEmpty)
+}
+
+@Test func childMcpProgressStaysInTheSubagentFlowUntilDisconnect() throws {
+    var spawn = try lifecycleTool(1, "spawnAgent", at: 1)
+    spawn.toolId = "spawn"
+    var child = try lifecycleTool(2, "search", at: 2)
+    child.toolId = "child:search"
+    child.parentToolCallId = spawn.toolId
+    var transcript = Transcript()
+    transcript.replace(activityPage(tools: [spawn, child]))
+    let agent = try #require(transcript.subagents.first)
+    transcript.receive(thoughtEvent("Searching", kind: "tool_progress", source: "codex_mcp_progress",
+                                    metadata: ["toolCallId": .string("child:search")]))
+    #expect(transcript.rows.compactMap(\.toolProgress).isEmpty)
+    #expect(transcript.subagentFlow(for: agent)?.rows.first?.toolProgress == "Searching")
+    transcript.clearStreams()
+    #expect(transcript.subagentFlow(for: agent)?.rows.first?.toolProgress == nil)
+}
+
 @Test func streamedSectionsMatchFullFoldingAcrossPromptBoundariesAndPageJumps() {
     let artifacts = [
         activityArtifact(1, kind: "user-prompt", text: "First", second: 0),

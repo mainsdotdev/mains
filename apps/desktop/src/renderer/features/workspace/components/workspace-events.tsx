@@ -1,7 +1,16 @@
 import type { Assistant } from "@mains/contracts/assistants";
 import { runHandoffSourceId } from "@mains/contracts/run-handoff";
 import type { PlanDecisionResult } from "@mains/contracts/plan-decision";
-import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useContext, useEffect } from "react";
+import { Fragment, type ReactNode, RefObject, useMemo, useRef, useState, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect } from "react";
+import { CHAT_SEARCH_QUERY_LIMIT } from "@mains/contracts/search";
+import type { RunHistoryCursor } from "@mains/contracts/runs";
+import { PaneFocusContext } from "@/hooks/pane-context";
+import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
+import { matchesKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
+import { getCommandMenuOpen } from "@/features/command-menu/command-menu-bridge";
+import { BrowserFindBar } from "./browser-find-bar";
+import { useChatSearch } from "../hooks/use-chat-search";
+import { chatSearchArtifactId, highlightChatMatch } from "../lib/chat-search-highlight";
 import { OpenWorkspaceEditorPaneContext } from "@/components/layout/split/context";
 import {
   ToolCallGroup,
@@ -51,6 +60,7 @@ import type { ForkTarget } from "../lib/fork-conversation";
 const EMPTY_TURNS: RunTurn[] = [];
 import { isIssueTab, getIssueEntityId, isNewRunTab } from "../lib/repo-utils";
 import { AsciiLoader } from "./ascii-loader";
+import { WorktreeCard, type WorktreeView } from "./worktree-card";
 import { selectActiveTool } from "../lib/select-active-tool";
 import { selectActiveCompaction } from "../lib/select-active-compaction";
 import { ProviderAuthNotice } from "./provider-auth-notice";
@@ -66,6 +76,7 @@ import { isDocumentRenderImage } from "@/lib/document-viewer";
 import { dedupeGeneratedImageCopies } from "../lib/dedupe-generated-images";
 import { Button, Text, Tooltip, toast } from "@/components/ui";
 import { formatCostFromMicros, formatDurationMs } from "@/lib/format";
+import { ReplySelectionMenu } from "./reply-selection-menu";
 import { ResponseFooter } from "./response-footer";
 import { RunHandoffSource } from "./run-handoff-source";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
@@ -183,10 +194,12 @@ function UsageTooltipContent({ turn }: { turn: RunTurn }) {
 /** Session time bar with dot separator, copy button, fork button, and usage tooltip */
 function SessionTimeBar({
   info,
+  sideChatParentId,
   onFork,
   revealOnHover = false,
 }: {
   info: SessionInfo;
+  sideChatParentId?: string;
   onFork?: () => void;
   revealOnHover?: boolean;
 }) {
@@ -194,7 +207,7 @@ function SessionTimeBar({
   const hasUsage = turn && (turn.inputTokens || turn.outputTokens || turn.cacheReadTokens || turn.cacheWriteTokens || turn.costMicros);
 
   return (
-    <ResponseFooter content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork}
+    <ResponseFooter sideChatParentId={sideChatParentId} content={info.responseContent} receivedAt={info.receivedAt} revealOnHover={revealOnHover} onFork={onFork}
       duration={info.elapsed <= 0 ? undefined : hasUsage ? (
         <Tooltip
           content={<UsageTooltipContent turn={turn} />}
@@ -241,6 +254,7 @@ function AgentTurnMessagesAccordion({
   previousToolSummary,
   renderGroup,
   isRunInProgress,
+  showSearchMatch,
 }: {
   previousSegments: number[][];
   planBreakoutIndices: number[];
@@ -250,6 +264,7 @@ function AgentTurnMessagesAccordion({
   previousToolSummary: string;
   renderGroup: (index: number) => ReactNode;
   isRunInProgress: boolean;
+  showSearchMatch: boolean;
 }) {
   const [open, setOpen] = useTranscriptValue("turn-open", false);
 
@@ -258,7 +273,14 @@ function AgentTurnMessagesAccordion({
     queueMicrotask(() => setOpen(false));
   }, [isRunInProgress, setOpen]);
 
-  const expanded = isRunInProgress || open;
+  useLayoutEffect(() => {
+    if (!showSearchMatch || isRunInProgress) return;
+    let current = true;
+    queueMicrotask(() => { if (current) setOpen(true); });
+    return () => { current = false; };
+  }, [isRunInProgress, setOpen, showSearchMatch]);
+
+  const expanded = isRunInProgress || open || showSearchMatch;
 
   const messageLabel =
     previousMessageCount === 0
@@ -291,11 +313,12 @@ function AgentTurnMessagesAccordion({
             <Button
               type="button"
               onClick={() => setOpen((v) => !v)}
+              aria-expanded={expanded}
               className="group w-full flex flex-wrap items-center gap-x-1 gap-y-0.5 text-left text-s text-primary-600 dark:text-primary-400 font-sans cursor-pointer hover:text-primary-800 dark:hover:text-primary-200 transition-colors"
             >
               <span className="min-w-0 wrap-break-word">{label}</span>
               <ArrowUp
-                className={`size-3.5 shrink-0 translate-y-px opacity-70 transition-transform duration-300 ease-out ${open ? "rotate-180" : "rotate-90"}`}
+                className={`size-3.5 shrink-0 translate-y-px opacity-70 transition-transform duration-300 ease-out ${expanded ? "rotate-180" : "rotate-90"}`}
               />
             </Button>
           </div>
@@ -304,7 +327,7 @@ function AgentTurnMessagesAccordion({
 
       <div className="flex flex-col gap-1">
         <div
-          className={`grid transition-all duration-300 ease-out ${
+          className={`grid ${showSearchMatch ? "" : "transition-all duration-300 ease-out"} ${
             expanded
               ? "grid-rows-[1fr] opacity-100"
               : "grid-rows-[0fr] opacity-0 pointer-events-none"
@@ -356,11 +379,27 @@ interface WorkspaceEventsProps {
   onFollowUpAnchorChange?: (anchor: FollowUpAnchor | null) => void;
   onApplyPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
   onDismissPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
-  hasPendingPlanApproval?: boolean;
+  onRevisePlan?: (toolCallId: number, feedback: string) => Promise<PlanDecisionResult>;
+  pendingPlanApprovalId?: string;
   /** Questions and approvals already present their own waiting UI. */
   hasPendingUserInput?: boolean;
   floatingChat?: boolean;
   history?: TranscriptHistory;
+}
+
+// The transcript list remounts when the first prompt becomes a saved run.
+// Keep this short visual minimum across that boundary, once per new send.
+function usePreparingWorktreeId(first: RunEvent | undefined) {
+  const [intro, setIntro] = useState<{ promptId: string; workspaceId?: string }>();
+  if (first?.worktree && first.id.startsWith("pending-prompt:") && first.id !== intro?.promptId) {
+    setIntro({ promptId: first.id, workspaceId: first.worktree.workspaceId });
+  }
+  useEffect(() => {
+    if (!intro?.workspaceId) return;
+    const timer = setTimeout(() => setIntro({ promptId: intro.promptId }), 500);
+    return () => clearTimeout(timer);
+  }, [intro]);
+  return intro?.workspaceId;
 }
 
 export function WorkspaceEvents({
@@ -372,6 +411,7 @@ export function WorkspaceEvents({
   runs,
   activeTab,
   currentEvents,
+  currentWorkspace,
   isSubmitting = false,
   eventsEndRef,
   issueTabs,
@@ -382,7 +422,8 @@ export function WorkspaceEvents({
   onFollowUpAnchorChange,
   onApplyPlan,
   onDismissPlan,
-  hasPendingPlanApproval = false,
+  onRevisePlan,
+  pendingPlanApprovalId,
   floatingChat = false,
   history,
 }: WorkspaceEventsProps) {
@@ -403,7 +444,16 @@ export function WorkspaceEvents({
   const transcriptProviderId = activeRun?.providerId ?? descriptor.providerId;
   const sourceRunId = runHandoffSourceId(activeRun?.configSnapshot);
   const [viewCache] = useState(createTranscriptViewCache);
-  const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(activeTab) : null, [isRunTabActive, activeTab, viewCache]);
+  // The first prompt is replaced by persisted history while details may
+  // already be open. Keep the disclosure tied to its checkout across the swap.
+  const [worktreeView, setWorktreeView] = useState<{ workspaceId: string; view: WorktreeView }>();
+  const preparingWorktreeId = usePreparingWorktreeId(currentEvents[0]);
+  const preparingWorktree = isSubmitting && !activeRun && !!currentEvents[0]?.worktree;
+  // A new worktree moves through new-run, editor and the selected run while
+  // displaying the same first message. Keep its list and scroll position mounted.
+  const firstId = currentEvents[0]?.id;
+  const transcriptKey = firstId?.startsWith("pending-prompt:") ? firstId : activeTab;
+  const transcriptView = useMemo(() => isRunTabActive ? viewCache.get(transcriptKey) : null, [isRunTabActive, transcriptKey, viewCache]);
   const { data: providerModels = [], refetch: refetchModels, isFetching: isFetchingModels } = useGetProviderModelsQuery(
     transcriptProviderId,
     { skip: !!replica || !activeRun },
@@ -536,7 +586,8 @@ export function WorkspaceEvents({
       label: typeof event.metadata?.label === "string" ? event.metadata.label : undefined,
     })) ?? [], [lastSuggestionGroup]);
 
-  const canFork = !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica &&
+  const editableParentId = !replica && !activeRun?.isReplica ? activeRun?.sideChatParentId : undefined;
+  const canFork = !activeRun?.sideChatParentId && !!onForkRun && isRunCompleted && !isRunning && !replica && !activeRun?.isReplica &&
     !activeRun?.configSnapshot?.handoffPending;
 
   const modeConfig = useModeConfig(mode);
@@ -561,9 +612,85 @@ export function WorkspaceEvents({
   // Left-edge navigator: one tick per user message. Built from the same groups
   // the transcript renders, so it can address a turn by group index.
   const turnMarkers = useMemo(() => buildTurnMarkers(eventGroups), [eventGroups]);
-  const { container: transcriptRef, onScroll: onTranscriptScroll, page: pageHistory, onResize: onTranscriptResize } = useTranscriptScroll(
-    activeTab, currentEvents, hasRunContent, history, transcriptView,
+  const { container: transcriptRef, onScroll: onTranscriptScroll, page: pageHistory, onResize: onTranscriptResize, landOnMessage } = useTranscriptScroll(
+    transcriptKey, currentEvents, hasRunContent, history, transcriptView,
   );
+  const canSearch = isRunTabActive && !!activeRunId && !!history?.loadAt && (!replica || replica.online === true);
+  const search = useChatSearch(canSearch ? activeRunId : null);
+  const hitId = search.hit?.id;
+  const hitTime = search.hit?.timestamp;
+  const matchCursor = useMemo<RunHistoryCursor | undefined>(() => hitId === undefined || hitTime === undefined
+    ? undefined : { id: hitId, timestamp: hitTime, source: "artifact" }, [hitId, hitTime]);
+  const [landing, setLanding] = useState<{ cursor: RunHistoryCursor; error?: string }>();
+  const landingError = landing?.cursor === matchCursor ? landing?.error : undefined;
+  const selectedArtifact = matchCursor && landing?.cursor === matchCursor && !landingError ? matchCursor.id : undefined;
+  const searchBar = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const restoreSearchFocus = useRef(false);
+  const paneFocused = useContext(PaneFocusContext);
+  const findShortcut = useKeyboardShortcutBinding("chat.find");
+  const handleFindShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || getCommandMenuOpen() ||
+        !matchesKeyboardShortcut(event, findShortcut)) return;
+    if (event.target instanceof Element && event.target.closest(
+      'diffs-container, .cm-editor, .monaco-editor, .xterm, [data-browser-panel], [role="dialog"], [data-shortcut-recorder]',
+    )) return;
+    event.preventDefault();
+    const input = searchBar.current?.querySelector("input");
+    if (input) {
+      input.focus();
+      input.select();
+    } else {
+      previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      search.show();
+    }
+  });
+  useEffect(() => {
+    if (!canSearch || !paneFocused) return;
+    const onKeyDown = (event: KeyboardEvent) => handleFindShortcut(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canSearch, paneFocused]);
+  useLayoutEffect(() => {
+    if (search.open || !restoreSearchFocus.current) return;
+    restoreSearchFocus.current = false;
+    const previous = previousFocus.current;
+    if (previous?.isConnected) previous.focus();
+    previousFocus.current = null;
+  }, [search.open]);
+
+  const loadSearchMatch = useEffectEvent(async (hit: RunHistoryCursor, signal: AbortSignal) => {
+    if (!eventGroups.some(group => chatSearchArtifactId(group.events[0]) === hit.id)) {
+      await history?.loadAt?.(hit, signal);
+    }
+  });
+  useEffect(() => {
+    if (!matchCursor) return;
+    const request = new AbortController();
+    void loadSearchMatch(matchCursor, request.signal).then(
+      () => { if (!request.signal.aborted) setLanding({ cursor: matchCursor }); },
+      () => { if (!request.signal.aborted) setLanding({ cursor: matchCursor, error: "Couldn't load message" }); },
+    );
+    return () => request.abort();
+  }, [matchCursor]);
+
+  const scrolledMatch = useRef<typeof search.hit>(undefined);
+  const paintSearchMatch = useEffectEvent((message: HTMLElement, hit: NonNullable<typeof search.hit>) => {
+    const highlight = highlightChatMatch(message, search.query.trim(), hit.occurrence);
+    if (scrolledMatch.current !== hit) {
+      landOnMessage(highlight.target);
+      scrolledMatch.current = hit;
+    }
+    return highlight.clear;
+  });
+  useLayoutEffect(() => {
+    if (!selectedArtifact || !matchCursor || !search.hit) { scrolledMatch.current = undefined; return; }
+    const message = transcriptRef.current?.querySelector<HTMLElement>(`[data-search-artifact="${selectedArtifact}"]`);
+    if (message) return paintSearchMatch(message, search.hit);
+    // A history projection can replace an artifact with another presentation.
+    const ticket = requestAnimationFrame(() => setLanding({ cursor: matchCursor, error: "Message unavailable" }));
+    return () => cancelAnimationFrame(ticket);
+  }, [selectedArtifact, eventGroups, matchCursor, search.hit, transcriptRef]);
   const scrollToTurn = useCallback((marker: TurnMarker) => {
     transcriptRef.current
       ?.querySelector(`[data-group-index="${marker.index}"]`)
@@ -595,6 +722,15 @@ export function WorkspaceEvents({
       if (!group) return null;
       const modelChange = modelChanges.get(index);
       const firstEvent = group.events[0];
+      if (group.type === "worktree" && firstEvent?.worktree) {
+        const summary = firstEvent.worktree;
+        return <WorktreeCard key={group.id} summary={summary} pending={firstEvent.id.startsWith("pending-prompt:")}
+          workspace={currentWorkspace} readOnly={!!replica || !!currentWorkspace?.isReplica || !!activeRun?.isReplica}
+          showPreparing={preparingWorktreeId === summary.workspaceId}
+          view={worktreeView?.workspaceId === summary.workspaceId ? worktreeView.view : "auto"}
+          onViewChange={(view) => setWorktreeView({ workspaceId: summary.workspaceId, view })} />;
+      }
+      const searchArtifact = chatSearchArtifactId(firstEvent);
       const isMateWelcome = appearance === "assistant" && firstEvent?.metadata?.source === "assistant_welcome";
       const sessionBarForThis = isMateWelcome ? undefined : sessionTimes.get(index);
       const artifactId = sessionBarForThis?.forkMessageArtifactId;
@@ -611,6 +747,7 @@ export function WorkspaceEvents({
         group.type === "tool_calls" && group.events.length === 1
           ? toolEventPlanName(group.events[0])
           : null;
+      const planRequestId = firstEvent?.metadata?.planApprovalRequestId;
       // The turn's changes card sits where its session bar does: right after
       // the turn's last group, so it reads as the turn's outcome.
       const turnForBar = sessionBarForThis?.turn;
@@ -623,6 +760,8 @@ export function WorkspaceEvents({
             canUndo={!isRunning}
           />
         ) : null;
+      const info = <InfoGroup group={group} bubble={appearance === "assistant"} runId={activeRun?.id}
+        providerId={promptProviders.get(index) ?? transcriptProviderId} floatingChat={floatingChat} />;
 
       return (
         <TranscriptItemScope key={group.id} id={group.id}>
@@ -634,6 +773,7 @@ export function WorkspaceEvents({
               {turnChangesCard}
               {sessionBarForThis && (
                 <SessionTimeBar
+                  sideChatParentId={editableParentId}
                   info={sessionBarForThis}
                   revealOnHover={appearance === "assistant"}
                   onFork={forkHere}
@@ -663,30 +803,30 @@ export function WorkspaceEvents({
                 key={`${activeRun?.id}:${group.events[0].id}`}
                 event={group.events[0]}
                 interactionMode={
-                  variant === "claude" && planToolName === "exitplanmode"
+                  planRequestId || (variant === "claude" && planToolName === "exitplanmode")
                     ? "live-approval"
                     : "follow-up"
                 }
-                hasPendingApproval={hasPendingPlanApproval}
+                hasPendingApproval={!!pendingPlanApprovalId && (!planRequestId || pendingPlanApprovalId === planRequestId)}
                 isRunActive={isRunning}
                 onApplyPlan={onApplyPlan}
                 onDismissPlan={onDismissPlan}
+                onRevisePlan={planRequestId ? onRevisePlan : undefined}
               />
             ) : (
               <ToolCallGroup group={group} />
             )
-          ) : (
-            <InfoGroup
-              group={group}
-              bubble={appearance === "assistant"}
-              runId={activeRun?.id}
-              providerId={promptProviders.get(index) ?? transcriptProviderId}
-              floatingChat={floatingChat}
-            />
-          )}
+          ) : searchArtifact ? (
+            <div data-search-artifact={searchArtifact}
+              data-search-selected={searchArtifact === selectedArtifact || undefined}
+              className="flow-root">
+              {info}
+            </div>
+          ) : info}
           {group.type !== "prompt_suggestion" && turnChangesCard}
           {group.type !== "prompt_suggestion" && (sessionBarForThis ? (
             <SessionTimeBar
+              sideChatParentId={editableParentId}
               info={mateReply ? { ...sessionBarForThis, responseContent: mateReply.content, receivedAt: mateReply.timestamp } : sessionBarForThis}
               revealOnHover={appearance === "assistant"}
               onFork={forkHere}
@@ -711,17 +851,25 @@ export function WorkspaceEvents({
       lastSessionIndex,
       onForkRun,
       canFork,
+      editableParentId,
       history?.historical,
       variant,
       onApplyPlan,
       onDismissPlan,
-      hasPendingPlanApproval,
+      onRevisePlan,
+      pendingPlanApprovalId,
       isRunning,
       floatingChat,
       promptProviders,
       modelChanges,
       providerModels,
       activeCompaction,
+      selectedArtifact,
+      currentWorkspace,
+      preparingWorktreeId,
+      worktreeView,
+      setWorktreeView,
+      replica,
     ],
   );
 
@@ -733,8 +881,11 @@ export function WorkspaceEvents({
       render: () => <TranscriptItemScope id={id}><div className={hasWelcomeMessages ? "space-y-4" : "group/agent-turn space-y-4"}>{row.kind === "flat"
         ? row.indices.map(renderGroupAt)
         : <AgentTurnMessagesAccordion {...row} renderGroup={renderGroupAt}
+          showSearchMatch={!!selectedArtifact && row.previousSegments.some(segment => segment.some(
+            index => chatSearchArtifactId(eventGroups[index]?.events[0]) === selectedArtifact,
+          ))}
           isRunInProgress={isRunning && !history?.historical && !suppressLiveAccordionForStaleEvents && rowIndex === turnRenderRows.length - 1} />}{row.suggestionIndices?.map(renderGroupAt)}</div></TranscriptItemScope> };
-  }), [turnRenderRows, eventGroups, renderGroupAt, isRunning, history?.historical, suppressLiveAccordionForStaleEvents, appearance]);
+  }), [turnRenderRows, eventGroups, renderGroupAt, isRunning, history?.historical, suppressLiveAccordionForStaleEvents, appearance, selectedArtifact]);
 
   const activeTool = useMemo(() => selectActiveTool(currentEvents), [currentEvents]);
   const hasStreamingResponse = useMemo(() => appearance === "assistant" ? isAssistantReplyStreaming(displayEvents) : displayEvents.some((event) =>
@@ -776,6 +927,27 @@ export function WorkspaceEvents({
     <TranscriptViewProvider view={transcriptView}><ToolActivityPresenceProvider><Text as="div" size="sm" tone="inherit" className="group/voice-chat relative h-full flex flex-col">
       {/* Content area */}
       <div className="flex-1 min-h-0 overflow-hidden relative">
+        {search.open && (
+          <div ref={searchBar} role="search"
+            className="absolute top-2 right-3 z-10 w-88 max-w-[calc(100%-1.5rem)] rounded-xl border border-primary-200 bg-primary-50 shadow-lg dark:border-primary-800 dark:bg-primary-950"
+            onKeyDown={(event) => {
+              if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                search.move(event.key === "ArrowDown" ? 1 : -1);
+              }
+            }}>
+            <BrowserFindBar label="Find in conversation" className="border-b-0" query={search.query} maxLength={CHAT_SEARCH_QUERY_LIMIT}
+              matches={search.total} activeMatchOrdinal={search.ordinal}
+              status={landingError ?? search.status}
+              onQueryChange={search.change} onPrevious={() => search.move(-1)} onNext={() => search.move(1)}
+              onClose={() => { restoreSearchFocus.current = true; search.close(); }} />
+            {(search.error || landingError) && <div className="flex items-center gap-2 border-t border-primary-200/50 px-2 py-1 text-xs dark:border-primary-800/50">
+              {search.error && <span className="min-w-0 wrap-break-word">{search.error}</span>}
+              <Button variant="ghost" onClick={search.retry}>Retry</Button>
+            </div>}
+          </div>
+        )}
         {isNewRunActive && !isSubmitting && (
           <div className="h-full min-h-0 shrink-0" aria-hidden />
         )}
@@ -788,6 +960,8 @@ export function WorkspaceEvents({
             style={{ overflowAnchor: "none" }}
             className={`h-full overflow-y-auto noscrollbar ${floatingChat ? "overscroll-contain" : ""} ${isRunTabActive ? "" : "hidden"}`}
           >
+            {activeRun && !replica && !floatingChat && !activeRun.isReplica && !activeRun.assistantId &&
+              activeRun.mode === "developer" && <ReplySelectionMenu key={activeRun.id} transcript={transcriptRef} run={activeRun} />}
             {/* The main transcript shares its gutter with the composer. Floating
                 chat uses 16px sides and omits the turn rail so text stays clear. */}
             <div className={floatingChat ? "px-4" : CONTENT_COLUMN_GUTTER}>
@@ -801,7 +975,7 @@ export function WorkspaceEvents({
                   {history.loading ? "Loading earlier messages…" : history.error ? "Retry loading messages" : "Load earlier messages"}
                 </button>
               )}
-              <TranscriptList key={activeTab} rows={transcriptRows} onResize={onTranscriptResize}
+              <TranscriptList key={transcriptKey} rows={transcriptRows} onResize={onTranscriptResize}
                 tail={showSampledFollowUp
                   ? <div ref={attachFollowUp} className="empty:hidden" />
                   : undefined} />
@@ -814,7 +988,7 @@ export function WorkspaceEvents({
                   isRechecking={isFetchingAccountInfo || isFetchingModels}
                 />
               )}
-              {isRunning && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
+              {isRunning && !preparingWorktree && !history?.historical && !hasActiveImageGeneration && (appearance === "assistant"
                 ? (sleeping || !hasStreamingResponse) && <AssistantTypingIndicator assistant={assistant} queued={activeRun?.status === "queued"} thinkingText={latestThinking} awaitingInput={hasPendingUserInput} sleeping={sleeping} />
                 : !activeCompaction && (sleeping || latestThinking || activeTool || !hasStreamingResponse) &&
                   <AsciiLoader activeTool={activeTool} thinkingText={latestThinking} sleeping={sleeping} />)}

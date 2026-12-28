@@ -51,6 +51,7 @@ function encodeSnapshot(snapshot: NativeCommandMenuSnapshot) {
         subtitle: text(row.subtitle, 240),
         detail: text(row.detail, 600),
         meta: text(row.meta, 140),
+        status: text(row.status, 12),
         shortcut: text(row.shortcut, 20),
         symbol: text(row.symbol, 60),
         iconPng: menuImage(row.iconPng),

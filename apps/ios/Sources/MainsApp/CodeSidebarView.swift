@@ -93,6 +93,7 @@ struct CodeSidebarGroup<WorkspaceActions: View>: View {
                 Button { openWorkspace(workspace.id) } label: {
                     Label(workspace.name, systemImage: workspace.isReplica == true ? "lock" : workspace.pinnedAt != nil ? "pin" : "folder")
                 }
+                .disabled(workspace.isReplica == true)
                 .accessibilityIdentifier("openWorkspace-\(workspace.id)")
             }
             if session.supportsWorkspaceManagement {

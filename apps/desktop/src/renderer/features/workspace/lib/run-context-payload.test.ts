@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildRunContextPayload } from "./run-context-payload";
+import { composerAnnotationPrompt, hasComposerMessage } from "./composer-message";
 import type {
   ContextBrowserItem,
   ContextAppshotItem,
@@ -58,6 +59,28 @@ const appshot = (
 });
 
 describe("buildRunContextPayload", () => {
+  it("keeps selected reply text separate from the editable message and chat mentions", () => {
+    const item = { kind: "chat-selection", id: "selection", text: "The\n  > test <text>" } as const;
+    expect(hasComposerMessage("", 0, [item])).toBe(true);
+    expect(composerAnnotationPrompt([item])).toBe("Explain the selected text.");
+    expect(buildRunContextPayload([item]).initialContext).toEqual([{
+      kind: "selection", ref: "Selected chat text", content: item.text,
+      metadata: { source: "chat-selection", id: "selection" },
+    }]);
+  });
+
+  it("sends the exact terminal excerpt once, including indentation, even without a typed message", () => {
+    const item = { kind: "terminal", id: "excerpt", title: "Terminal 1", text: "failed\n  at index.ts:10" } as const;
+    expect(hasComposerMessage("", 0, [item])).toBe(true);
+    expect(composerAnnotationPrompt([item])).toBe("Review the selected terminal output.");
+    const payload = buildRunContextPayload([item]);
+    expect(payload.initialContext).toEqual([{
+      kind: "selection", ref: "Terminal output — Terminal 1", content: item.text,
+      metadata: { source: "terminal", id: "excerpt", title: "Terminal 1" },
+    }]);
+    expect(payload.attachments).toBeUndefined();
+  });
+
   it("omits every context field when nothing is attached", () => {
     const payload = buildRunContextPayload(undefined);
     expect(payload).toEqual({
@@ -245,4 +268,10 @@ it("persists assistant mention identities separately from skills", () => {
   const payload = buildRunContextPayload([{ kind: "assistant", id: "selection-1", assistantId: "testflight", name: "TestFlight", token: "@assistant-testflight" }]);
   expect(payload.contextSkills).toBeUndefined();
   expect(payload.initialContext).toEqual([{ kind: "note", ref: "TestFlight", metadata: { source: "assistant_mention", assistantId: "testflight", name: "TestFlight", token: "@assistant-testflight", requestId: "selection-1" } }]);
+});
+
+it("sends a mentioned chat as a pointer, without any of its text", () => {
+  expect(buildRunContextPayload([{ kind: "chat", runId: "login", title: "Fix login", providerId: "codex" }]).initialContext).toEqual([
+    { kind: "note", ref: "Fix login", metadata: { source: "chat_mention", runId: "login", title: "Fix login", providerId: "codex" } },
+  ]);
 });

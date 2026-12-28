@@ -9,6 +9,7 @@ import {
 import { extractErrorMessage } from "@/lib/extract-error-message";
 import { PanelItem, PanelCollapse, PANEL_ROW_X } from "../panel-item";
 import { CheckboxOption, GenerateButton } from "./controls";
+import { useGenerateNotice } from "./use-generate-notice";
 import type { GitActionsPanel } from "./use-git-actions-panel";
 
 /**
@@ -45,6 +46,7 @@ export function CommitSection({
   const [pushGitFlow] = usePushGitFlowMutation();
   const [generateCommitMessage, { isLoading: generatingMessage }] =
     useGenerateCommitMessageGitFlowMutation();
+  const { notice, generate } = useGenerateNotice();
 
   /**
    * The Generate button: fills the textarea with a model-written message
@@ -188,7 +190,7 @@ export function CommitSection({
               className="w-full resize-none text-xs pb-8"
             />
             <GenerateButton
-              onClick={handleGenerateMessage}
+              onClick={() => { if (providerId) generate(providerId, handleGenerateMessage); }}
               disabled={!hasChanges || busy || generatingMessage}
               generating={generatingMessage}
               tooltip="Generate a commit message from the changes"
@@ -231,6 +233,7 @@ export function CommitSection({
           </>
         )}
       </PanelCollapse>
+      {notice}
     </>
   );
 }

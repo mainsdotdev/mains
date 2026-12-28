@@ -18,6 +18,19 @@ export function registerGitFlowIpc(): void {
   );
 
   ipcMain.handle(
+    CHANNELS.gitFlow.getBranchDiff,
+    handle((workspaceId: string) => gitFlowService.getBranchDiff(workspaceId)),
+  );
+  ipcMain.handle(
+    CHANNELS.gitFlow.listCommits,
+    handle((workspaceId: string) => gitFlowService.listCommits(workspaceId)),
+  );
+  ipcMain.handle(
+    CHANNELS.gitFlow.getCommitDiff,
+    handle((workspaceId: string, sha: string) => gitFlowService.getCommitDiff(workspaceId, sha)),
+  );
+
+  ipcMain.handle(
     CHANNELS.gitFlow.commit,
     handle(
       (payload: {
@@ -26,7 +39,6 @@ export function registerGitFlowIpc(): void {
         message?: string;
         includeUnstaged?: boolean;
         providerId?: string;
-        model?: string;
         push?: boolean;
       }) => gitFlowService.commit(payload),
     ),
@@ -61,7 +73,6 @@ export function registerGitFlowIpc(): void {
         operationId?: string;
         workspaceId: string;
         providerId: string;
-        model?: string;
         includeUnstaged?: boolean;
         preview?: boolean;
       }) => gitFlowService.generateCommitMessage(payload),
@@ -75,7 +86,6 @@ export function registerGitFlowIpc(): void {
         operationId?: string;
         workspaceId: string;
         providerId: string;
-        model?: string;
         base?: string;
       }) => gitFlowService.generatePrBody(payload),
     ),
@@ -111,6 +121,9 @@ export function registerGitFlowIpc(): void {
 export function unregisterGitFlowIpc(): void {
   [
     CHANNELS.gitFlow.getStatus,
+    CHANNELS.gitFlow.getBranchDiff,
+    CHANNELS.gitFlow.listCommits,
+    CHANNELS.gitFlow.getCommitDiff,
     CHANNELS.gitFlow.commit,
     CHANNELS.gitFlow.push,
     CHANNELS.gitFlow.pull,

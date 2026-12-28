@@ -219,6 +219,17 @@ describe("provider discovery cache", () => {
     ).toBe("v2"));
   });
 
+  it("builds the next settings edit on the saved config before the refetch answers", async () => {
+    const read = store.dispatch(providersApi.endpoints.getProviderById.initiate(provider.id));
+    subscriptions.push(read);
+    await read.unwrap();
+    const saved = { binary: "/claude", textGeneration: { model: "haiku" } };
+    mocks.invoke.mockImplementation(async (handler, args) => handler === CHANNELS.providers.update
+      ? { success: true, data: { ...provider, ...args[1] } } : new Promise(() => undefined));
+    await store.dispatch(providersApi.endpoints.updateProvider.initiate({ id: provider.id, payload: { config: saved } })).unwrap();
+    expect(providersApi.endpoints.getProviderById.select(provider.id)(store.getState() as never).data?.config).toEqual(saved);
+  });
+
   it("keeps discovery after an unsuccessful account check or settings write", async () => {
     const probe = store.dispatch(providersApi.endpoints.getProviderAccountInfo.initiate(provider.id));
     subscriptions.push(probe);

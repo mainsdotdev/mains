@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import atlasReducer, { updateAtlasPageChat } from "@/lib/redux/slices/atlasSlice";
 import workspaceReducer, { addContextItem, setComposerContextKey } from "@/lib/redux/slices/workspaceSlice";
 import { clearTransientUploads } from "@/features/workspace/hooks/use-transient-uploads";
+import type { RunEvent } from "@/features/workspace/types";
 import { AtlasPageChat } from "./atlas-page-chat";
 import { CompanionContext } from "@/hooks/pane-context";
 import { useActiveSpace } from "@/hooks/use-active-space";
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   chatProvider: vi.fn(),
   chatMode: vi.fn(),
   pageRuns: [] as Array<{ id: string; accountId: string; providerId: string; spaceId: string; mode: string; status?: string; title: string; configSnapshot: Record<string, unknown> }>,
+  events: [] as RunEvent[],
   historyLoading: false,
   historyError: undefined as unknown,
   listPageRuns: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock("@/features/workspace/hooks/use-workspace-runs", () => ({
     const activeRun = !_provider || routedRun?.providerId === _provider ? routedRun : undefined;
     return { runsLoaded: true, runs: activeRun ? [activeRun] : [], activeRunId: runId, activeRun,
       setRuns: (change: (runs: typeof activeRun[]) => typeof activeRun[]) => setUpdated(change([activeRun])[0]),
-      currentEvents: [], currentTurns: [], eventsEndRef: { current: null }, history: undefined,
+      currentEvents: mocks.events, currentTurns: [], eventsEndRef: { current: null }, history: undefined,
       isLoading: false, error: null, executeRun: mocks.execute, continueRun: mocks.continue };
   },
 }));
@@ -140,6 +142,7 @@ beforeEach(() => {
   mocks.runSpaceId = "work-space";
   mocks.activeSpaceId = undefined;
   mocks.pageRuns = [];
+  mocks.events = [];
   mocks.historyLoading = false;
   mocks.historyError = undefined;
   mocks.spaces = [{ id: "work-space", accountId: "account", name: "Codex Work", mode: "work", providerId: "codex", model: "test-model" }];
@@ -320,6 +323,18 @@ describe("Atlas floating page chat", () => {
     expect(target.disabled).toBe(true);
     fireEvent.click(target);
     expect(mocks.handoff).not.toHaveBeenCalled();
+  });
+
+  it("recalls the Page chat's last instruction with the up arrow", () => {
+    mocks.events = [{ id: "prompt-1", type: "artifact", content: "Shorten the intro", timestamp: new Date(0),
+      metadata: { kind: "user-prompt", source: "user" } }];
+    existingPageChat();
+    typeInstruction("");
+    const input = screen.getByRole("textbox", { name: "Page instruction" });
+    act(() => input.focus());
+    window.getSelection()!.collapse(input, 0);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input.textContent).toBe("Shorten the intro");
   });
 
   it("restores a saved Page conversation after opening with fresh renderer state", async () => {

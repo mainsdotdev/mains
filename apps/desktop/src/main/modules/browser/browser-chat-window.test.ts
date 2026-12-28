@@ -129,6 +129,10 @@ describe("native browser chat window", () => {
     expect((post({ sender: harness.child!.webContents }, openPage) as { success: boolean }).success).toBe(true);
     expect(harness.parent.webContents.send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, openPage);
     expect((post({ sender: harness.child!.webContents }, { ...openPage, pageId: "../roadmap-1" }) as { success: boolean }).success).toBe(false);
+    const openChat = { type: "openChat", ownerKey: "run", runId: "login" };
+    expect((post({ sender: harness.child!.webContents }, openChat) as { success: boolean }).success).toBe(true);
+    expect(harness.parent.webContents.send).toHaveBeenCalledWith(CHANNELS.browser.chatAction, openChat);
+    expect((post({ sender: harness.child!.webContents }, { ...openChat, runId: "../login" }) as { success: boolean }).success).toBe(false);
   });
 
   it("relays queue actions and frozen input to the parent without starting a second consumer", () => {

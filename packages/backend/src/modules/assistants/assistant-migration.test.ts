@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as schema from "../../db/schema";
-import { createAccount, createProvider, createWorkspace } from "../../../test/factories";
+import { createAccount, createProvider } from "../../../test/factories";
 import type { DatabaseInstance } from "../../db/types";
 import { migrateDatabase } from "../../db/migrate";
 
@@ -142,15 +142,23 @@ describe("assistant execution migration", () => {
             const db = drizzle(sqlite, { schema }) as DatabaseInstance;
             createAccount(db);
             createProvider(db, { id: "codex" });
-            const workspace = createWorkspace(db, { id: "legacy-workspace", ownerBackendId: "local-backend" });
+            const workspaceId = "legacy-workspace";
+            sqlite.exec(`
+                INSERT INTO projects (id, owner_backend_id, account_id, name, root_path)
+                    VALUES ('legacy-project', 'local-backend', 'default', 'Project', '/tmp/legacy');
+            `);
+            sqlite.prepare(`
+                INSERT INTO workspaces (id, owner_backend_id, account_id, project_id, name, root_path)
+                    VALUES (?, 'local-backend', 'default', 'legacy-project', 'Workspace', '/tmp/legacy')
+            `).run(workspaceId);
             sqlite.prepare("INSERT INTO assistant_teams (id, account_id, name) VALUES ('team', 'default', 'Mains')").run();
-            sqlite.prepare("INSERT INTO assistants (id, account_id, team_id, name, instructions, space_id, provider_id, mode, model, effort, settings, space_snapshot, workspace_id) VALUES ('assistant', 'default', 'team', 'TestFlight', 'Check builds', 'codex', 'codex', 'developer', 'model', 'high', '{}', '{}', ?)").run(workspace.id);
-            insertLegacyRun(sqlite, { id: "legacy-worker", assistantId: "assistant", workspaceId: workspace.id, mode: "developer" });
+            sqlite.prepare("INSERT INTO assistants (id, account_id, team_id, name, instructions, space_id, provider_id, mode, model, effort, settings, space_snapshot, workspace_id) VALUES ('assistant', 'default', 'team', 'TestFlight', 'Check builds', 'codex', 'codex', 'developer', 'model', 'high', '{}', '{}', ?)").run(workspaceId);
+            insertLegacyRun(sqlite, { id: "legacy-worker", assistantId: "assistant", workspaceId, mode: "developer" });
             for (const [id, worker] of [["queued", null], ["running", "legacy-worker"]]) sqlite.prepare("INSERT INTO assistant_assignments (id, account_id, team_id, to_assistant_id, task_key, dedupe_key, title, prompt, worker_run_id) VALUES (?, 'default', 'team', 'assistant', ?, ?, 'Check', 'Check build', ?)").run(id, id, id, worker);
             sqlite.prepare("INSERT INTO assistant_memories (id, account_id, team_id, title, content) VALUES ('memory', 'default', 'team', 'Release', 'Build 42')").run();
             apply("0045_assistant_execution_avatar");
             const jobs = sqlite.prepare("SELECT execution FROM assistant_assignments").all() as Array<{ execution: string }>;
-            expect(jobs.map(row => JSON.parse(row.execution))).toEqual([{ mode: "developer", workspaceId: workspace.id }, { mode: "developer", workspaceId: workspace.id }]);
+            expect(jobs.map(row => JSON.parse(row.execution))).toEqual([{ mode: "developer", workspaceId }, { mode: "developer", workspaceId }]);
             expect(sqlite.prepare("SELECT count(*) as n FROM assistant_memories").get()).toEqual({ n: 1 });
             expect(sqlite.prepare("SELECT count(*) as n FROM runs WHERE id = 'legacy-worker'").get()).toEqual({ n: 1 });
             expect(JSON.parse((sqlite.prepare("SELECT avatar FROM assistants").get() as { avatar: string }).avatar)).toEqual({ shape: "circle", color: "blue" });

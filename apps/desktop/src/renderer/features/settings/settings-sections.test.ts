@@ -57,12 +57,13 @@ describe("Settings sections", () => {
       "general", "appearance", "backends", "notifications", "shortcuts",
     ]);
     expect(features.items.map((item) => item.id)).toEqual([
-      "playbooks", "atlas", "git", "lens", "dashboard", "archive",
+      "playbooks", "atlas", "lens", "dashboard", "archive",
     ]);
     expect(getSettingsSection("lens").label).toBe("Lens");
     expect(getSettingsSection("shortcuts").label).toBe("Keyboard Shortcuts");
     expect(getSettingsSection("notifications").label).toBe("Notifications");
     expect(getSettingsSection("backends").label).toBe("Connect");
+    expect(getSettingsRouteId("git")).toBe("general");
     expect(getSettingsRouteId("personalization")).toBe("general");
   });
 
@@ -80,6 +81,21 @@ describe("Settings sections", () => {
       "pi",
     ]);
     expect(providers?.items.find((item) => item.id === "antigravity")?.label).toBe("Antigravity");
+  });
+
+  it("leaves conversation mode controls out of provider settings search", async () => {
+    const { getSearchableSettings } = await import("./lib/settings-search");
+    for (const [section, control] of [
+      ["codex", "permissions"],
+      ["claude", "permission-mode"],
+      ["antigravity", "default-permission-mode"],
+      ["cursor", "mode"],
+      ["opencode", "agent"],
+    ] as const) {
+      const ids = getSearchableSettings(section).map((item) => item.searchId);
+      expect(ids).not.toContain(control);
+      expect(ids).toContain("text-generation");
+    }
   });
 
   it("keeps Connections out of the Settings navigation", async () => {

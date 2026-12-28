@@ -32,6 +32,9 @@ vi.mock("../git", () => ({
     getDiff: vi.fn(),
     getCommitPreviewDiff: vi.fn(),
     getBranchDiff: vi.fn(),
+    getMergeBase: vi.fn(),
+    listCommits: vi.fn(),
+    getCommitDiff: vi.fn(),
     getBranchLog: vi.fn(),
     pullFastForward: vi.fn(),
     getLog: vi.fn(),
@@ -81,7 +84,7 @@ vi.mock("../runs/run-session-registry", () => ({
 import { gitFlowService } from "./gitFlow.service";
 import { gitService } from "../git";
 import { projectsService } from "../projects";
-import { workspaceService } from "../workspace";
+import { recordWorkspaceDiff, workspaceService } from "../workspace";
 
 describe("gitFlowService — live branch invariants", () => {
   const gitMock = vi.mocked(gitService);
@@ -252,6 +255,73 @@ describe("gitFlowService — live branch invariants", () => {
         workspaceId: "ws-1", title: "Playbook", base: "feat/playbook",
       })).rejects.toThrow('Cannot create a pull request from "feat/playbook" to itself');
       expect(gitMock.push).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getBranchDiff", () => {
+    const snapshot = {
+      baseRef: "fork", files: ["a.ts"], untrackedFiles: [], diffText: "diff --git a/a.ts b/a.ts\n+x\n",
+      shortstat: "1 file changed, 12 insertions(+), 3 deletions(-)",
+    };
+
+    it("compares the working tree with the remote base's fork point and stores nothing", async () => {
+      gitMock.getMergeBase.mockResolvedValue("fork");
+      gitMock.captureDiffSnapshot.mockResolvedValue(snapshot);
+      await expect(gitFlowService.getBranchDiff("ws-1")).resolves.toEqual({
+        baseBranch: "main", files: ["a.ts"], diffText: snapshot.diffText, additions: 12, deletions: 3, omittedFiles: 0,
+      });
+      expect(gitMock.getMergeBase.mock.calls).toEqual([["/repo", "origin/main"]]);
+      expect(gitMock.captureDiffSnapshot).toHaveBeenCalledWith("/repo", "fork");
+      expect(workspaceMock.resyncDiff).not.toHaveBeenCalled();
+      expect(recordWorkspaceDiff).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the local base when the remote copy is missing", async () => {
+      gitMock.getMergeBase.mockRejectedValueOnce(new Error("unknown revision")).mockResolvedValueOnce("local-fork");
+      gitMock.captureDiffSnapshot.mockResolvedValue(snapshot);
+      await expect(gitFlowService.getBranchDiff("ws-1")).resolves.toMatchObject({ baseBranch: "main" });
+      expect(gitMock.captureDiffSnapshot).toHaveBeenCalledWith("/repo", "local-fork");
+    });
+
+    it("says which branch could not be compared, and when none is known", async () => {
+      gitMock.getMergeBase.mockRejectedValue(new Error("unknown revision"));
+      await expect(gitFlowService.getBranchDiff("ws-1")).rejects.toThrow('Could not compare this branch with "main"');
+      const workspace = await workspaceMock.get("ws-1");
+      workspaceMock.get.mockResolvedValue({ ...workspace!, baseBranch: null });
+      getProject.mockResolvedValue({ defaultBranch: null });
+      await expect(gitFlowService.getBranchDiff("ws-1")).rejects.toThrow("which branch to compare with");
+    });
+  });
+
+  describe("listCommits / getCommitDiff", () => {
+    const commit = { sha: "a".repeat(40), subject: "feat: a", author: "A", committedAt: "2026-01-01T00:00:00Z" };
+    // clearAllMocks keeps queued one-time results, so start each test clean.
+    beforeEach(() => { gitMock.listCommits.mockReset(); });
+
+    it("lists the branch's own commits, reading the local base when the remote copy is missing", async () => {
+      gitMock.listCommits.mockRejectedValueOnce(new Error("unknown revision")).mockResolvedValueOnce([commit]);
+      await expect(gitFlowService.listCommits("ws-1")).resolves.toEqual({ commits: [commit], baseBranch: "main" });
+      expect(gitMock.listCommits.mock.calls.map(([, options]) => options.since)).toEqual(["origin/main", "main"]);
+    });
+
+    it("falls back to recent history when the branch has no commits of its own", async () => {
+      gitMock.listCommits.mockResolvedValueOnce([]).mockResolvedValueOnce([commit]);
+      await expect(gitFlowService.listCommits("ws-1")).resolves.toEqual({ commits: [commit], baseBranch: null });
+      expect(gitMock.listCommits).toHaveBeenLastCalledWith("/repo", { limit: 100 });
+    });
+
+    it("lists nothing before the first commit", async () => {
+      gitMock.listCommits.mockRejectedValue(new Error("unknown revision"));
+      gitMock.getHeadSha.mockRejectedValue(new Error("unborn"));
+      await expect(gitFlowService.listCommits("ws-1")).resolves.toEqual({ commits: [], baseBranch: null });
+    });
+
+    it("returns one commit's diff with its totals", async () => {
+      gitMock.getCommitDiff.mockResolvedValue({ files: ["a.ts"], diffText: "diff --git a/a.ts b/a.ts\n", shortstat: "1 file changed, 4 deletions(-)" });
+      await expect(gitFlowService.getCommitDiff("ws-1", commit.sha)).resolves.toEqual({
+        files: ["a.ts"], diffText: "diff --git a/a.ts b/a.ts\n", additions: 0, deletions: 4, omittedFiles: 0,
+      });
+      expect(gitMock.getCommitDiff).toHaveBeenCalledWith("/repo", commit.sha);
     });
   });
 
@@ -565,6 +635,22 @@ describe("gitFlowService — live branch invariants", () => {
       expect(prompt).toContain("new-file-hunk");
       // No model → the driver's cheap one-shot default, not the chat model.
       expect(opts.model).toBeUndefined();
+    });
+
+    it("uses the model saved for the chat's provider for both the commit and the PR", async () => {
+      const { providersService } = await import("../providers/providers.service");
+      const saved = { displayName: "Fixture", config: { textGeneration: { model: "text-model", effort: "low" } } } as never;
+      vi.mocked(providersService.getById).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved);
+      gitMock.getCommitPreviewDiff.mockResolvedValue("some-hunk");
+      gitMock.getBranchDiff.mockResolvedValue("branch-hunk");
+      gitMock.getBranchLog.mockResolvedValue([]);
+      generateTextMock.mockResolvedValue("feat: x\n\nBody");
+
+      await gitFlowService.generateCommitMessage({ workspaceId: "ws-1", providerId: "cursor", preview: true });
+      await gitFlowService.generatePrBody({ workspaceId: "ws-1", providerId: "cursor" });
+
+      expect(generateTextMock.mock.calls.map(([, options]) => options)).toEqual(
+        Array(2).fill(expect.objectContaining({ model: "text-model", effort: "low" })));
     });
 
     it("respects the staged-only choice when generating a preview", async () => {

@@ -89,3 +89,36 @@ it("answers the correlated live permission without launching a continuation", as
   await expect(decidePlan({ ...payload, approvalRequestId: approval.requestId, approvalToken: approval.approvalToken }, operations)).resolves.toEqual({ status: "applied" });
   await expect(permission).resolves.toMatchObject({ approved: true }); expect(operations.continueRun).not.toHaveBeenCalled();
 });
+
+it.each(["Add coverage.\nKeep the file layout.", "acceptForSession"])("binds Grok revisions to the matching plan and retains feedback %j", async (feedback) => {
+  const { requestToolApproval, listPendingApprovals, cancelPendingRequests } = await import("./user-input-broker");
+  const { run, plan, payload, operations } = fixture();
+  const time = Date.now();
+  const request = { runId: run.id, toolName: "ExitPlanMode", kind: "tool_approval" as const, suppressAlwaysAllowRule: true, timestamp: time };
+  await runsRepo.updateRun(run.id, { status: "running" });
+  await runsRepo.updateToolCall(plan.id, { metadata: { planApprovalRequestId: "native-plan" } });
+  const native = requestToolApproval({ ...request, requestId: "native-plan" });
+  const unrelated = requestToolApproval({ ...request, requestId: "different-plan" });
+  try {
+    const pending = listPendingApprovals(run.id);
+    const wrong = pending.find((item) => item.requestId === "different-plan")!;
+    const correct = pending.find((item) => item.requestId === "native-plan")!;
+    const revise = { ...payload, decision: "revise" as const, feedback };
+    await expect(decidePlan({ ...revise, approvalRequestId: wrong.requestId, approvalToken: wrong.approvalToken }, operations)).rejects.toThrow("changed");
+    await expect(decidePlan({ ...revise, approvalRequestId: correct.requestId, approvalToken: "stale" }, operations)).rejects.toThrow("changed");
+    await expect(decidePlan({ ...revise, approvalRequestId: correct.requestId, approvalToken: correct.approvalToken }, operations)).resolves.toEqual({ status: "dismissed" });
+    await expect(native).resolves.toMatchObject({ approved: false, answer: revise.feedback });
+    expect((await runsRepo.findToolCallsByRun(run.id))[0].metadata).toMatchObject({ planStatus: "dismissed", planRevisionRequested: true });
+    expect(operations.continueRun).not.toHaveBeenCalled();
+  } finally {
+    cancelPendingRequests(run.id);
+    await unrelated;
+  }
+});
+
+it("keeps expired native plans out of the follow-up execution path", async () => {
+  const { payload, plan, operations } = fixture();
+  await runsRepo.updateToolCall(plan.id, { metadata: { planApprovalRequestId: "expired-plan" } });
+  await expect(decidePlan(payload, operations)).rejects.toThrow("ended");
+  expect(operations.continueRun).not.toHaveBeenCalled();
+});

@@ -11,8 +11,11 @@ import { historyAnchorLimit, historyEndAfter } from "@mains/contracts/run-histor
 import { historyEntryTurn } from "@mains/contracts/run-progress";
 import { readAsyncQuestions, type AsyncQuestionAnswer } from "@mains/contracts/async-questions";
 import { PLAN_TOOL_NAMES } from "@mains/contracts/plan-decision";
+import { mayReplaceTitle, rememberAutomaticTitle, type AutomaticTitleSource } from "./automatic-titles";
 import { historyWindow, compareHistoryCursors as compareCursor, mobileHistoryLimits } from "./run-history";
-import { forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
+import { CHAT_MENTION_SOURCE } from "@mains/contracts/chat-mentions";
+import { WORKTREE_LOG_SOURCE, type WorktreeSummary } from "@mains/contracts/workspace-intake";
+import { forkedChatMentions, forkHistory, forkMessageProviderId, restoreLegacyForkProviders, type ForkHistory } from "./run-fork";
 import type { SQLWrapper, SQL } from "drizzle-orm";
 import {
   artifactHistoryTime,
@@ -20,6 +23,7 @@ import {
   toolHistoryTime,
   chatSections,
   runs,
+  runSessionHistory,
   runContext,
   runArtifacts,
   runAttachments,
@@ -84,7 +88,7 @@ function sectionIdentity({ accountId, sectionId }: ChatSectionIdentity) {
 
 function sectionChatScope(accountId: string, backendId: string) {
   return and(eq(runs.accountId, accountId), eq(runs.ownerBackendId, backendId),
-    eq(runs.mode, "developer"), eq(runs.isArchived, false), isNull(runs.assistantId),
+    eq(runs.mode, "developer"), eq(runs.isArchived, false), isNull(runs.assistantId), isNull(runs.sideChatParentId),
     sql`exists (select 1 from ${workspaces} where ${workspaces.id} = ${runs.workspaceId}
       and ${workspaces.accountId} = ${accountId} and ${workspaces.ownerBackendId} = ${backendId}
       and ${workspaces.isArchived} = 0)`);
@@ -346,7 +350,7 @@ export const runsRepo = {
   // ─────────────────────────────────────────────────────────────
   async findAllRuns(limit = 100, includeArchived = false, hiddenProviderId?: string): Promise<RunResponse[]> {
     const rows = await getDb().select(chatColumns(hiddenProviderId)).from(runs).where(and(
-      includeArchived ? undefined : eq(runs.isArchived, false),
+      isNull(runs.sideChatParentId), includeArchived ? undefined : eq(runs.isArchived, false),
       hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined,
     )).orderBy(desc(runs.createdAt)).limit(limit);
     return rows.map(mapRunRowToResponse);
@@ -360,7 +364,7 @@ export const runsRepo = {
       })
       .from(runs)
       .leftJoin(assistants, and(eq(assistants.id, runs.assistantId), eq(assistants.accountId, runs.accountId)))
-      .where(and(eq(runs.isArchived, true), hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined))
+      .where(and(eq(runs.isArchived, true), isNull(runs.sideChatParentId), hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined))
       .orderBy(desc(runs.updatedAt));
     return rows.map(({ run, assistant }) => ({
       ...mapRunRowToResponse(run),
@@ -402,7 +406,7 @@ export const runsRepo = {
     ));
     const rows = db.select(chatColumns(hiddenProviderId)).from(runs).where(and(
       eq(runs.accountId, accountId), eq(runs.mode, "developer"), eq(runs.isArchived, false),
-      isNull(runs.assistantId), inArray(runs.workspaceId, active),
+      isNull(runs.assistantId), isNull(runs.sideChatParentId), inArray(runs.workspaceId, active),
       or(ne(runs.ownerBackendId, getLocalBackendId(db)), and(isNull(runs.pinnedAt), isNull(runs.chatSectionId))),
       hiddenProviderId ? ne(runs.providerId, hiddenProviderId) : undefined, beforeSectionChat(cursor),
     )).orderBy(desc(runs.updatedAt), desc(runs.id)).limit(CHAT_SECTION_PAGE_SIZE + 1).all();
@@ -509,7 +513,8 @@ export const runsRepo = {
           eq(runs.accountId, options.accountId),
           eq(runs.mode, options.mode),
           eq(runs.isArchived, false),
-          sql`${runs.assistantId} IS NULL`,
+          isNull(runs.assistantId),
+          options.sideChatParentId ? eq(runs.sideChatParentId, options.sideChatParentId) : isNull(runs.sideChatParentId),
           options.spaceId ? eq(runs.spaceId, options.spaceId) : undefined,
           options.atlasPageId
             ? sql`json_extract(${runs.configSnapshot}, '$.atlasPageId') = ${options.atlasPageId}`
@@ -519,7 +524,7 @@ export const runsRepo = {
       .orderBy(...(options.atlasPageId
         ? [desc(runs.updatedAt), desc(runs.createdAt), desc(runs.id)]
         : [desc(runs.pinnedAt), desc(runs.updatedAt), desc(runs.id)]))
-      .limit(options.limit ?? 50);
+      .limit(options.limit ?? (options.sideChatParentId ? -1 : 50));
     return rows.map(mapRunRowToResponse);
   },
 
@@ -534,7 +539,7 @@ export const runsRepo = {
       .from(runs)
       .where(
         and(
-          ownedHere(runs.ownerBackendId),
+          ownedHere(runs.ownerBackendId), isNull(runs.sideChatParentId),
           inArray(runs.status, ["queued", "running"]),
           eq(runs.isArchived, false),
         ),
@@ -561,7 +566,7 @@ export const runsRepo = {
     const rows = await db
       .select()
       .from(runs)
-      .where(condition)
+      .where(and(condition, isNull(runs.sideChatParentId)))
       .orderBy(desc(runs.createdAt))
       .limit(limit);
     return rows.map(mapRunRowToResponse);
@@ -574,7 +579,7 @@ export const runsRepo = {
   ): Promise<RunResponse[]> {
     const db = getDb();
     // Assistant execution may use this repo, while its conversation stays in the assistant surface.
-    const conditions = [eq(runs.workspaceId, workspaceId), isNull(runs.assistantId)];
+    const conditions = [eq(runs.workspaceId, workspaceId), isNull(runs.assistantId), isNull(runs.sideChatParentId)];
     if (!options.includeArchived) conditions.push(eq(runs.isArchived, false));
     if (options.providerId) conditions.push(eq(runs.providerId, options.providerId));
     if (hiddenProviderId) conditions.push(ne(runs.providerId, hiddenProviderId));
@@ -592,11 +597,15 @@ export const runsRepo = {
     return rows.map(mapRunRowToResponse);
   },
 
-  async findRunIdsByWorkspaceId(workspaceId: string): Promise<string[]> {
+  sideChats(parentId: string): RunResponse[] {
+    return getDb().select().from(runs).where(eq(runs.sideChatParentId, parentId)).all().map(mapRunRowToResponse);
+  },
+
+  async findRunIdsByWorkspaceId(workspaceId: string, parentsOnly = false): Promise<string[]> {
     const rows = await getDb()
       .select({ id: runs.id })
       .from(runs)
-      .where(and(ownedHere(runs.ownerBackendId), eq(runs.workspaceId, workspaceId)));
+      .where(and(ownedHere(runs.ownerBackendId), eq(runs.workspaceId, workspaceId), parentsOnly ? isNull(runs.sideChatParentId) : undefined));
     return rows.map((row) => row.id);
   },
 
@@ -639,6 +648,7 @@ export const runsRepo = {
       ownerBackendId: getLocalBackendId(db),
       id: payload.id,
       assistantId: payload.assistantId,
+      sideChatParentId: payload.sideChatParentId,
       accountId: payload.accountId,
       workspaceId: payload.workspaceId,
       collectionId: payload.collectionId,
@@ -655,7 +665,19 @@ export const runsRepo = {
         ? JSON.stringify(payload.toolPolicySnapshot)
         : null,
     };
-    if (initial && "history" in initial) {
+    if (payload.sideChatParentId) {
+      // The parent may have been archived during async provider preparation.
+      // Check it and insert on the same synchronous SQLite turn.
+      db.transaction((tx) => {
+        const parent = tx.select({ id: runs.id }).from(runs).where(and(
+          eq(runs.id, payload.sideChatParentId!), eq(runs.accountId, payload.accountId),
+          eq(runs.workspaceId, payload.workspaceId!), eq(runs.isArchived, false),
+          isNull(runs.sideChatParentId), ownedHere(runs.ownerBackendId),
+        )).get();
+        if (!parent) throw new Error("The original conversation is no longer available.");
+        tx.insert(runs).values(row).run();
+      });
+    } else if (initial && "history" in initial) {
       db.transaction((tx) => {
         tx.insert(runs).values({ ...row, sessionId: initial.sessionId }).run();
         for (const message of initial.history.messages) {
@@ -664,6 +686,10 @@ export const runsRepo = {
             content: message.content, contentHash: message.contentHash,
             createdAt: message.createdAt, metadata: JSON.stringify(message.metadata),
           }).run();
+        }
+        for (const mention of forkedChatMentions(initial.history.messages)) {
+          tx.insert(runContext).values({ runId: payload.id, kind: "note", ref: mention.title,
+            metadata: JSON.stringify({ source: CHAT_MENTION_SOURCE, ...mention }) }).run();
         }
         this.inheritAttachmentRefs(initial.sourceRunId, payload.id, initial.history.attachmentIds);
       });
@@ -692,9 +718,17 @@ export const runsRepo = {
       const updated = tx.update(runs).set({
         ...target, configSnapshot: JSON.stringify(target.configSnapshot), sessionId: null,
       }).where(and(eq(runs.id, run.id), ownedHere(runs.ownerBackendId), eq(runs.accountId, run.accountId),
-        eq(runs.providerId, run.providerId), eq(runs.status, run.status), isNull(runs.assistantId),
+        eq(runs.providerId, run.providerId), sql`${runs.sessionId} IS ${run.sessionId}`,
+        eq(runs.status, run.status), isNull(runs.assistantId),
         eq(runs.isArchived, false))).run();
       if (!updated.changes) return null;
+      // A switch can happen before the previous provider ever acquired a session.
+      // Keep real identities even for idle forks with no turns to annotate.
+      if (run.sessionId?.trim()) {
+        tx.insert(runSessionHistory).values({
+          runId: run.id, providerId: run.providerId, sessionId: run.sessionId, handedOffAt: new Date(),
+        }).onConflictDoNothing().run();
+      }
       // Usage belongs to the provider that performed the turn. Freeze that
       // fallback before the dashboard starts seeing the new run provider.
       tx.update(runTurns).set({
@@ -708,8 +742,13 @@ export const runsRepo = {
     });
   },
 
-  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean; generatedTitle?: boolean } = {}): Promise<RunResponse | null> {
+  async updateRun(id: string, payload: UpdateRunPayload, options: { preserveConversationSettings?: boolean; automaticTitle?: AutomaticTitleSource } = {}): Promise<RunResponse | null> {
     const db = getDb();
+    const titleSource = options.automaticTitle;
+    if (titleSource) {
+      const current = db.select({ title: runs.title, goal: runs.goal }).from(runs).where(eq(runs.id, id)).get();
+      if (!current || !mayReplaceTitle(id, current, titleSource)) return this.findRunById(id);
+    }
     // Remembering a composer preference is not new transcript activity.
     const settingsOnly = payload.conversationSettings !== undefined && Object.keys(payload).every((key) => key === "conversationSettings");
     const updateData: Record<string, unknown> = settingsOnly ? {} : { updatedAt: sql`(unixepoch())` };
@@ -749,11 +788,12 @@ export const runsRepo = {
 
     // A new native thread can suggest an automatic title, even long after
     // the user named this chat. Keep manual renames available after a switch.
-    const allowTitle = options.generatedTitle
+    const allowTitle = titleSource
       ? sql`NOT EXISTS (SELECT 1 FROM ${runTurns} WHERE ${runTurns.runId} = ${id}
           AND json_extract(${runTurns.metadata}, '$.handoffProviderId') IS NOT NULL)`
       : undefined;
-    await db.update(runs).set(updateData).where(and(eq(runs.id, id), allowTitle));
+    const { changes } = db.update(runs).set(updateData).where(and(eq(runs.id, id), allowTitle)).run();
+    if (titleSource && payload.title && changes) rememberAutomaticTitle(id, payload.title, titleSource);
     return this.findRunById(id);
   },
 
@@ -767,12 +807,6 @@ export const runsRepo = {
         .where(eq(runs.id, id)).run();
       return { title: current.title };
     });
-  },
-
-  setTitleIfUnchanged(id: string, title: string, expectedTitle: string | null): boolean {
-    const result = getDb().update(runs).set({ title, updatedAt: sql`(unixepoch())` })
-      .where(and(eq(runs.id, id), sql`${runs.title} IS ${expectedTitle}`)).run();
-    return result.changes > 0;
   },
 
   async deleteRun(id: string): Promise<void> {
@@ -827,7 +861,7 @@ export const runsRepo = {
     await db
       .update(runs)
       .set({ isArchived: true, updatedAt: sql`(unixepoch())` })
-      .where(eq(runs.id, id));
+      .where(or(eq(runs.id, id), eq(runs.sideChatParentId, id)));
     return this.findRunById(id);
   },
 
@@ -836,7 +870,7 @@ export const runsRepo = {
     await db
       .update(runs)
       .set({ isArchived: false, ...(options.detachCollection ? { collectionId: null } : {}), updatedAt: sql`(unixepoch())` })
-      .where(eq(runs.id, id));
+      .where(or(eq(runs.id, id), eq(runs.sideChatParentId, id)));
     return this.findRunById(id);
   },
 
@@ -978,6 +1012,19 @@ export const runsRepo = {
       .from(runArtifacts).where(and(eq(runArtifacts.runId, runId),
         sql`${runArtifacts.kind} IN ('report', 'user-prompt', 'image', 'document', 'file')`))
       .orderBy(asc(runArtifacts.id)).all().map(mapArtifactRowToResponse);
+  },
+
+  // Setup can finish after the agent. Keep the creation row's id and time
+  // unchanged across completion, cancellation and retries.
+  writeWorktreeLog(runId: string, artifactId: number | undefined, worktree: WorktreeSummary): number {
+    const metadata = JSON.stringify({ source: WORKTREE_LOG_SOURCE, worktree });
+    if (artifactId !== undefined) {
+      getDb().update(runArtifacts).set({ metadata })
+        .where(and(eq(runArtifacts.runId, runId), eq(runArtifacts.id, artifactId), eq(runArtifacts.kind, "log"))).run();
+      return artifactId;
+    }
+    return getDb().insert(runArtifacts).values({ runId, kind: "log", content: "Worktree created", metadata })
+      .returning({ id: runArtifacts.id }).get().id;
   },
 
   async insertArtifact(payload: CreateRunArtifactPayload): Promise<number> {
@@ -1570,6 +1617,7 @@ function mapRunRowToResponse(row: typeof runs.$inferSelect & { previousProviderI
     workspaceId: row.workspaceId,
     collectionId: row.collectionId,
     ...(row.chatSectionId ? { chatSectionId: row.chatSectionId } : {}),
+    ...(row.sideChatParentId ? { sideChatParentId: row.sideChatParentId } : {}),
     spaceId: row.spaceId,
     providerId: row.providerId,
     ...(previousProviderIds?.length ? { previousProviderIds } : {}),

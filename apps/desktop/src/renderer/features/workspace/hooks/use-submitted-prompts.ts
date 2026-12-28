@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UploadedFile } from "@/components/ui";
+import type { ChatWorktreeSource } from "@mains/contracts/workspace-intake";
 import type { Run, RunEvent } from "../types";
 import type { ContextItem } from "../lib/composer-context";
 import { buildRunContextPayload } from "../lib/run-context-payload";
@@ -8,21 +9,25 @@ interface SubmittedPrompt {
   id: string;
   ownerKey: string;
   viewKey: string;
+  sourceVisit?: symbol;
   runId: string | null;
   sending: boolean;
   event: RunEvent;
 }
 
 /** Local feedback only; the provider's persisted prompt remains authoritative. */
-export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, runs, historical }: {
+export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, pendingRunId, events, runs, historical }: {
   ownerKey: string;
   viewKey: string;
   activeRunId: string | null;
+  pendingRunId?: string | null;
   events: RunEvent[];
   runs: Run[];
   historical: boolean;
 }) {
   const [submitted, setSubmitted] = useState<SubmittedPrompt[]>([]);
+  // Back can revisit a draft before the worktree has finished loading.
+  const visit = useMemo(() => Symbol(viewKey), [viewKey]);
   const previewUrls = useRef(new Map<string, string[]>());
   useEffect(() => {
     const retained = new Set(submitted.map((item) => item.id));
@@ -40,7 +45,7 @@ export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, ru
     };
   }, []);
 
-  const begin = useCallback((text: string, context: readonly ContextItem[], files: readonly UploadedFile[], runId: string | null) => {
+  const begin = useCallback((text: string, context: readonly ContextItem[], files: readonly UploadedFile[], runId: string | null, worktree?: ChatWorktreeSource) => {
     const id = crypto.randomUUID();
     const payload = buildRunContextPayload(context);
     // The composer revokes its own URLs on acceptance. This message owns its
@@ -54,12 +59,15 @@ export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, ru
     previewUrls.current.set(id, previews);
     const event: RunEvent = {
       id: `pending-prompt:${id}`, type: "artifact", content: text, timestamp: new Date(),
+      ...(worktree && { worktree: { workspaceId: worktree.operationId,
+        baseBranch: worktree.expectedBranch, includeChanges: worktree.includeChanges } }),
       metadata: {
         kind: "user-prompt", source: "user", clientPromptId: id,
         issues: payload.contextIssues,
         files: payload.contextFiles, skills: payload.contextSkills,
         assistantMentions: context.flatMap(item => item.kind === "assistant" ? [{ id: item.assistantId, name: item.name, token: item.token }] : []),
         atlasPageMentions: context.flatMap(item => item.kind === "atlas-page" ? [{ pageId: item.pageId, title: item.title, icon: item.icon }] : []),
+        chatMentions: context.flatMap(item => item.kind === "chat" ? [{ runId: item.runId, title: item.title, providerId: item.providerId }] : []),
         attachments: [
           ...attachments,
           ...(payload.attachments ?? []).map(({ name, type, mimeType, sourcePath }) => ({ name, type, mimeType, sourcePath })),
@@ -70,9 +78,12 @@ export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, ru
     return id;
   }, [ownerKey, viewKey]);
 
-  const accept = useCallback((id: string, runId: string) => {
-    setSubmitted((current) => current.map((item) => item.id === id ? { ...item, runId, sending: false } : item));
-  }, []);
+  const accept = useCallback((id: string, runId: string, destinationViewKey?: string) => {
+    setSubmitted((current) => current.map((item) => item.id === id ? {
+      ...item, runId, sending: false,
+      ...(destinationViewKey && { sourceVisit: visit, viewKey: destinationViewKey }),
+    } : item));
+  }, [visit]);
   const reject = useCallback((id: string) => {
     setSubmitted((current) => current.filter((item) => item.id !== id));
   }, []);
@@ -86,9 +97,15 @@ export function useSubmittedPrompts({ ownerKey, viewKey, activeRunId, events, ru
   }, [events, activeRunId, viewKey, submitted]);
   if (outstanding.length !== submitted.length) setSubmitted(outstanding);
 
-  const visible = useMemo(() => submitted.filter((item) => item.viewKey === viewKey && (item.sending || !historical) &&
-    (item.runId === activeRunId && activeRunId !== null || item.ownerKey === ownerKey && (!item.runId || !activeRunId))),
-  [submitted, viewKey, activeRunId, ownerKey, historical]);
+  const visible = useMemo(() => submitted.filter((item) => {
+    // A worktree jump changes the route before the destination selects its run.
+    // Keep the same message on both sides of that jump, never on a later draft.
+    if (item.sourceVisit && !activeRunId && item.runId === pendingRunId) {
+      return item.sourceVisit === visit || item.viewKey === viewKey;
+    }
+    return item.viewKey === viewKey && (item.sending || !historical) &&
+      (item.runId === activeRunId && activeRunId !== null || item.ownerKey === ownerKey && (!item.runId || !activeRunId));
+  }), [submitted, viewKey, visit, activeRunId, pendingRunId, ownerKey, historical]);
   const currentEvents = useMemo(() => {
     if (!visible.length) return events;
     const merged = activeRunId ? [...events] : [];

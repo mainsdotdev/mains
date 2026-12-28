@@ -9,6 +9,9 @@ function setting(searchId: string, title: string, keywords = "", isAvailable?: (
 
 type SearchableSetting = ReturnType<typeof setting>;
 
+// Every provider page has this section.
+const textGeneration = setting("text-generation", "Text generation", "generate chat title commit message pull request PR model effort");
+
 // Pages render these titles on the same row or section that owns the search ID.
 export const SETTINGS_SEARCH = {
   general: {
@@ -52,11 +55,6 @@ export const SETTINGS_SEARCH = {
     provider: setting("provider", "Provider", "bookmarks"),
     model: setting("model", "Model", "bookmarks"),
   },
-  git: {
-    worktrees: setting("worktrees", "Worktrees", "isolated workspace branch"),
-    commitInstructions: setting("commit-instructions", "Commit Instructions", "prompt message"),
-    prInstructions: setting("pr-instructions", "PR Template Instructions", "pull request prompt"),
-  },
   lens: {
     windowCapture: setting("window-capture", "Window Capture", "screenshot appshot"),
     shortcut: setting("shortcut", "Keyboard Shortcut", "hotkey"),
@@ -64,13 +62,13 @@ export const SETTINGS_SEARCH = {
     accessibility: setting("accessibility", "Accessibility", "permission"),
   },
   claude: {
-    permissions: setting("permission-mode", "Permission Mode", "tool approval"),
     outputStyle: setting("output-style", "Output Style", "writing response"),
     structuredOutput: setting("structured-output", "Structured Output", "JSON schema"),
     mcpServers: setting("mcp-servers", "MCP Servers", "tools", () => capabilities.revealInFolder),
     skills: setting("skills", "Skills", "", () => capabilities.revealInFolder),
     agents: setting("agents", "Agents", "subagents", () => capabilities.revealInFolder),
     slashCommands: setting("slash-commands", "Slash Commands", "", () => capabilities.revealInFolder),
+    textGeneration,
   },
   codex: {
     connection: setting("connection", "Codex connection", "test CLI App Server account models diagnostics"),
@@ -81,20 +79,24 @@ export const SETTINGS_SEARCH = {
     memory: setting("memory", "Conversation memory", "saved memories"),
     hooks: setting("hooks", "Hooks"),
     approvalPolicy: setting("approval-policy", "Approval Policy", "ask confirmation"),
-    permissions: setting("permissions", "Permissions", "sandbox permission profile"),
+    approvalReviewer: setting("approval-reviewer", "Approval Reviewer", "manual auto review codex default"),
     networkAccess: setting("network-access", "Network Access", "internet sandbox"),
     webSearch: setting("web-search", "Web Search", "internet"),
     skipGitCheck: setting("skip-git-check", "Skip Git Check", "repository"),
     structuredOutput: setting("structured-output", "Structured Output", "JSON schema"),
+    textGeneration,
   },
   cursor: {
-    mode: setting("mode", "Mode", "agent run"),
+    textGeneration,
   },
   opencode: {
-    agent: setting("agent", "Agent", "session"),
+    textGeneration,
   },
   antigravity: {
-    permissions: setting("default-permission-mode", "Default permission mode", "tool approval"),
+    textGeneration,
+  },
+  pi: {
+    textGeneration,
   },
 } satisfies Partial<Record<SettingsRouteId, Record<string, SearchableSetting>>>;
 

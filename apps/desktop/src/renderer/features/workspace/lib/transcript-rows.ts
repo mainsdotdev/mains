@@ -722,7 +722,7 @@ export function buildTurnRenderRows(groups: EventGroup[], layout: TranscriptLayo
     const workId = typeof metadata?.voiceWorkId === "string" ? metadata.voiceWorkId : null;
     const speech = group.events.some((event) => event.metadata?.voice === true || event.metadata?.kind === "voice-task");
     const asyncQuestions = group.events.some((event) => event.metadata?.source === "codex_async_questions" || event.metadata?.source === "assistant_welcome" || event.metadata?.source === "assistant_assignment" || (event.metadata?.assistantTaskInput as { kind?: string } | undefined)?.kind === "request");
-    if (group.type !== "context_compaction" && !workId && !speech && !asyncQuestions) continue;
+    if (group.type !== "context_compaction" && group.type !== "worktree" && !workId && !speech && !asyncQuestions) continue;
     flushRegular(regularStart, index);
     regularStart = index + 1;
     rows.push({ kind: "flat", indices: [index] });

@@ -13,6 +13,13 @@ export interface TranscriptStream {
   timestamp: number;
 }
 
+/** The provider call ID identifies a tool row. An empty snapshot retires its progress line. */
+export function mcpProgressCallId(event: Pick<TranscriptStream, "kind" | "metadata">): string | undefined {
+  if (event.kind !== "tool_progress" || event.metadata?.source !== "codex_mcp_progress") return undefined;
+  const id = event.metadata.toolCallId;
+  return typeof id === "string" && id ? id : undefined;
+}
+
 /** Scope this owner to one backend/conversation. Acknowledgement survives a
  * paged row leaving the visible window. Terminal previews cannot be replaced
  * by late deltas; ordinary work completion does not close a voice connection. */

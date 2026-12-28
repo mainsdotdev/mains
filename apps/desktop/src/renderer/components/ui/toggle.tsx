@@ -3,6 +3,26 @@ import { cn } from "../../lib/cn";
 import { Button } from "./button";
 import Text from "./text";
 
+/** Compact indicator for a menu row that owns the click and checked state. */
+export function MenuToggleMark({ checked }: { checked: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors motion-reduce:transition-none",
+        checked ? "bg-primary-500 dark:bg-primary-400" : "bg-primary-300/60 dark:bg-primary-700",
+      )}
+    >
+      <span
+        className={cn(
+          "size-3 rounded-full bg-primary shadow-sm transition-transform motion-reduce:transition-none",
+          checked ? "translate-x-3.5" : "translate-x-0.5",
+        )}
+      />
+    </span>
+  );
+}
+
 interface ToggleBaseProps {
   id?: string;
   enabled: boolean;

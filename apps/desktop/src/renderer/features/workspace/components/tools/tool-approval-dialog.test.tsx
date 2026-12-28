@@ -117,6 +117,19 @@ describe("Tool approval presentation", () => {
     expect(screen.getByText("cd src && npm test > results.txt")).toBeTruthy();
     expect(screen.getByText("/workspace")).toBeTruthy();
     expect(screen.getByText("Needs network access")).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it.each([false, true])("opts in to remembering a Grok command only when the box is checked (%s)", async (remember) => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ toolName: "Bash", sessionApprovalScope: "command",
+      toolInput: { command: "pnpm lint", cwd: "/workspace" } })} onRespond={onRespond} variant="cursor" />);
+    const checkbox = screen.getByRole("checkbox", { name: "Allow this command in this chat" });
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+    if (remember) await user.click(checkbox);
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("tool-1", true, remember ? "acceptForSession" : undefined);
   });
 
   it("shows an actual MCP action title, owning server and input values", () => {
@@ -230,6 +243,35 @@ describe("permission prompt restrictions", () => {
     expect(screen.queryByRole("textbox", { name: "Custom answer" })).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Skip" }));
     expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true);
+  });
+
+  it("submits Grok selections and a custom answer separately through the existing form", async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ kind: "ask_user", question: "Which checks?", questionAnswerFormat: "structured", multiSelect: true,
+      options: [{ label: "Read, parse" }, { label: "Render" }] })} onRespond={onRespond} variant="cursor" />);
+
+    await user.click(screen.getByRole("button", { name: "Read, parse" }));
+    await user.click(screen.getByRole("button", { name: "Render" }));
+    await user.type(screen.getByRole("textbox", { name: "Custom answer" }), "Use the sample, too.");
+    expect(onRespond).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true, JSON.stringify({
+      type: "mains/question-answer", selectedOptions: ["Read, parse", "Render"], customAnswer: "Use the sample, too.",
+    }));
+  });
+
+  it("distinguishes skipping a Grok question from closing the interview", async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ kind: "ask_user", question: "Which account?", questionAnswerFormat: "structured" })}
+      onRespond={onRespond} variant="cursor" />);
+
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true);
+    onRespond.mockClear();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", false);
   });
 
   it("closes a permission the same way Cancel does", async () => {

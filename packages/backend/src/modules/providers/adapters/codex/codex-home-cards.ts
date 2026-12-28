@@ -116,7 +116,7 @@ function readArguments(tool: Tool, plugin: HomeCardPlugin, source: LegacySource 
     return { assignee: "me", limit: 15, includeArchived: false, orderBy: "updatedAt",
       ...(Array.isArray(fields) && { fields: issueFields.filter(field => fields.includes(field)) }) };
   }
-  if (source === "gmail") return { query: "in:inbox newer_than:14d -category:promotions -category:social", max_results: candidatesPerSource };
+  if (source === "gmail") return { query: "in:inbox newer_than:2d -category:promotions -category:social", max_results: candidatesPerSource };
 
   const start = now.toISOString();
   const end = new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString();

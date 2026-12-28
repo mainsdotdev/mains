@@ -1,4 +1,4 @@
-import type { PrActivityInput, PrPageInput, SetPrWatchInput } from "@mains/contracts/pull-requests";
+import type { PrActivityInput, PrPageInput, SetPrWatchInput, SubmitPrReviewInput } from "@mains/contracts/pull-requests";
 // ─────────────────────────────────────────────────────────────
 // Pull Requests IPC Handlers
 // ─────────────────────────────────────────────────────────────
@@ -84,6 +84,11 @@ export function registerPullRequestsIpc(): void {
   );
 
   ipcMain.handle(
+    CHANNELS.pullRequests.submitReview,
+    handle((input: SubmitPrReviewInput) => pullRequestsService.submitReview(input)),
+  );
+
+  ipcMain.handle(
     CHANNELS.pullRequests.replyToThread,
     handle((input: { provider?: string; threadId: string; body?: string }) =>
       pullRequestsService.replyToThread(input),
@@ -112,6 +117,7 @@ export function unregisterPullRequestsIpc(): void {
     CHANNELS.pullRequests.markReady,
     CHANNELS.pullRequests.addComment,
     CHANNELS.pullRequests.addReviewComment,
+    CHANNELS.pullRequests.submitReview,
     CHANNELS.pullRequests.replyToThread,
     CHANNELS.pullRequests.resolveThread,
   ].forEach((channel) => ipcMain.removeHandler(channel));

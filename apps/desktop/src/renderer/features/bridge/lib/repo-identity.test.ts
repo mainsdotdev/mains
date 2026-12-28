@@ -5,7 +5,7 @@ import { planReplicaWorkspaces, replicaBranch, repoCloneUrl, repoIdentity } from
 
 const project = (id: string, name: string, remoteOrigin: string | null, owner = "local"): Project => ({
   id, accountId: "default", name, rootPath: `/repos/${name}`, workspacesPath: null, branches: null, remoteOrigin, defaultBranch: "main",
-  setupScript: null, runScript: null, archiveScript: null, icon: null, sortOrder: 0, commitInstructions: null, prInstructions: null,
+  setupScript: null, waitForSetup: false, runScript: null, archiveScript: null, icon: null, sortOrder: 0, commitInstructions: null, prInstructions: null,
   isArchived: false, createdAt: new Date(0), updatedAt: new Date(0), ownerBackendId: owner, isReplica: owner !== "local",
 });
 const workspace = (id: string, projectId: string | null, owner: string, repoUrl: string | null = null): Workspace => ({

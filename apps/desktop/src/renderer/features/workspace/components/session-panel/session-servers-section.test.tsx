@@ -167,6 +167,9 @@ describe("session panel in the chat pane", () => {
     fireEvent.click(trigger);
     const overlay = screen.getByRole("complementary", { name: "Session panel" });
     expect(within(overlay).getByRole("button", { name: "Close session details" })).toBe(trigger);
+    // The header must not acquire its inset a frame before the panel expands.
+    expect(overlay.style.flexGrow).toBe("0");
+    expect(trigger.classList.contains("mt-1.5")).toBe(false);
     expect(within(overlay).getByRole("region", { name: "mains" })).toBeTruthy();
     expect(transcript.style.getPropertyValue("--content-inset-right")).toContain("var(--session-panel-width)");
     expect(invoke).toHaveBeenCalledWith(CHANNELS.workspace.resyncDiff, ["a"]);
@@ -174,8 +177,12 @@ describe("session panel in the chat pane", () => {
     expect(branch.getAttribute("aria-hidden")).toBe("true");
     expect(counts.getAttribute("aria-hidden")).toBe("true");
     await waitFor(() => expect(overlay.style.flexGrow).toBe("1"));
+    expect(trigger.classList.contains("mt-1.5")).toBe(true);
+    expect(trigger.style.transition).toContain("margin");
     fireEvent.click(trigger);
     expect(overlay.style.flexGrow).toBe("0");
+    expect(trigger.classList.contains("mt-1.5")).toBe(false);
+    expect(trigger.style.transition).toContain("margin");
     expect(transcript.style.getPropertyValue("--content-inset-right")).toBe("0px");
     expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open session details" })).toBe(trigger);

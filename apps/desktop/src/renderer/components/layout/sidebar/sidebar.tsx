@@ -33,7 +33,7 @@ import { useModeConfig } from "@/hooks/use-mode-config";
 import { useActiveSpace, useRememberMode } from "@/hooks/use-active-space";
 import { usePluginProviders } from "@/hooks/use-plugin-providers";
 import { useScriptNotifications } from "@/hooks/use-script-notifications";
-import { UpdateBanner } from "./update-banner";
+import { SidebarUpdateButton } from "./sidebar-update-button";
 import { BackgroundRunsDock } from "@/features/workspace/components/background-runs";
 import { Button, Text } from "@/components/ui";
 import { ResizeHandle } from "@/components/layout/resize-handle";
@@ -139,7 +139,7 @@ export default function Sidebar({ visible }: SidebarProps) {
   } = useSidebarData();
   // Picking a local folder uses a native dialog, which can't run from the web
   // client (it would open on the headless backend). Hide the folder-picker entry.
-  const { nativeDialogs } = useCapabilities();
+  const { nativeDialogs, autoUpdate } = useCapabilities();
   const isMobile = useIsMobile();
 
   const {
@@ -470,7 +470,6 @@ export default function Sidebar({ visible }: SidebarProps) {
               onCreateCollection={handleOpenCreateCollectionModal}
             />
             <BackgroundRunsDock />
-            <UpdateBanner />
             {isMobile && (
               <SidebarFooter
                 onSettingsClick={openSettings}
@@ -480,7 +479,11 @@ export default function Sidebar({ visible }: SidebarProps) {
             )}
           </div>
         )}
-        {!isMobile && !assistantsRoute && !atlasRoute && !showTasksSidebar && <SidebarBottomRow />}
+        {!isMobile && !assistantsRoute && !atlasRoute && !showTasksSidebar && (
+          <SidebarBottomRow>
+            {autoUpdate && !isSettingsOpen && <SidebarUpdateButton />}
+          </SidebarBottomRow>
+        )}
         {showResizeHandle && (
           <ResizeHandle
             edge="right"

@@ -1,4 +1,5 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import type { ChatWorktreeSource } from "@mains/contracts/workspace-intake";
 import { acknowledgeProviderLogin, closeProviderLogin, openProviderLogin, type ProviderAuthTerminalState } from "@/features/workspace/lib/provider-auth-terminal";
 export type { ProviderAuthTerminalState } from "@/features/workspace/lib/provider-auth-terminal";
 import type { FileNode, FileContentResponse } from "@/features/workspace/types/file-explorer";
@@ -21,6 +22,7 @@ import {
   providerSettingsKey,
   viewKeyBelongsToBackend,
   workspaceReviewKey,
+  type StoredReviewSource,
 } from "../../../../shared/ui-state-keys";
 
 
@@ -122,6 +124,8 @@ export interface WorkspaceState {
   composerContextReady: boolean;
   contextItemsByKey: Record<string, ContextItem[]>;
   draftTextByKey: Record<string, string>;
+  /** Session-only. A worktree is acquired when this draft is first sent. */
+  chatWorktreeByDraft: Record<string, ChatWorktreeSource>;
   /** A saved empty list overrides directories from the last turn. */
   runDirectoryDrafts: Record<string, string[]>;
   /** The conversation opened from each plugin page, scoped to backend/space/app. */
@@ -191,6 +195,7 @@ const initialState: WorkspaceState = {
   composerContextReady: false,
   contextItemsByKey: {},
   draftTextByKey: {},
+  chatWorktreeByDraft: {},
   runDirectoryDrafts: {},
   mcpAppRunIdByKey: {},
   openIssueTabs: [],
@@ -335,6 +340,10 @@ const workspaceSlice = createSlice({
       if (action.payload.text) state.draftTextByKey[action.payload.key] = action.payload.text;
       else delete state.draftTextByKey[action.payload.key];
     },
+    setChatWorktree: (state, { payload }: PayloadAction<{ key: string; source: ChatWorktreeSource | null }>) => {
+      if (payload.source) state.chatWorktreeByDraft[payload.key] = payload.source;
+      else delete state.chatWorktreeByDraft[payload.key];
+    },
     setRunDirectoryDraft: (state, { payload }: PayloadAction<{ key: string; directories: string[] }>) => {
       state.runDirectoryDrafts[payload.key] = payload.directories;
     },
@@ -371,7 +380,7 @@ const workspaceSlice = createSlice({
       for (const [key, draft] of Object.entries(state.primaryChatDraftByView)) {
         if (draft.id === draftId && isWorkspaceViewKey(key, backendId, workspaceId)) delete state.primaryChatDraftByView[key];
       }
-      for (const drafts of [state.draftTextByKey, state.contextItemsByKey, state.conversationSettingsByKey, state.runDirectoryDrafts]) {
+      for (const drafts of [state.draftTextByKey, state.contextItemsByKey, state.conversationSettingsByKey, state.runDirectoryDrafts, state.chatWorktreeByDraft]) {
         for (const key of Object.keys(drafts)) {
           if (isWorkspaceChatDraftOwnerKey(key, backendId, workspaceId, draftId)) delete drafts[key];
         }
@@ -380,6 +389,7 @@ const workspaceSlice = createSlice({
     forgetWorkspaceUiState: (state, action: PayloadAction<{ backendId: string; workspaceId: string }>) => {
       const { backendId, workspaceId } = action.payload;
       delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId)];
+      delete state.reviewFileStatesByWorkspace[workspaceReviewKey(backendId, workspaceId, "branch")];
       if (state.lastWorkspaceByBackend[backendId] === workspaceId) delete state.lastWorkspaceByBackend[backendId];
       for (const key of Object.keys(state.workspaceViews)) {
         if (isWorkspaceViewKey(key, backendId, workspaceId)) delete state.workspaceViews[key];
@@ -389,6 +399,9 @@ const workspaceSlice = createSlice({
       }
       for (const key of Object.keys(state.runDirectoryDrafts)) {
         if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.runDirectoryDrafts[key];
+      }
+      for (const key of Object.keys(state.chatWorktreeByDraft)) {
+        if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.chatWorktreeByDraft[key];
       }
       for (const key of Object.keys(state.draftTextByKey)) {
         if (isWorkspaceDraftOwnerKey(key, backendId, workspaceId)) delete state.draftTextByKey[key];
@@ -563,28 +576,28 @@ const workspaceSlice = createSlice({
       state.reviewRunId = action.payload;
     },
     setReviewFileReviewed: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; path: string; patchId: string; reviewed: boolean;
+      backendId: string | null; workspaceId: string; source?: StoredReviewSource; path: string; patchId: string; reviewed: boolean;
     }>) => {
-      const { backendId, workspaceId, path, patchId, reviewed } = action.payload;
-      const key = workspaceReviewKey(backendId, workspaceId);
+      const { backendId, workspaceId, source, path, patchId, reviewed } = action.payload;
+      const key = workspaceReviewKey(backendId, workspaceId, source);
       if (!reviewed && state.reviewFileStatesByWorkspace[key]?.[path]?.patchId !== patchId) return;
       // Collapse on the explicit check action, so manually reopening stays open.
       saveReviewFileState(state, key, path, { patchId, reviewed, collapsed: reviewed });
     },
     setReviewFileCollapsed: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; path: string; patchId: string; collapsed: boolean;
+      backendId: string | null; workspaceId: string; source?: StoredReviewSource; path: string; patchId: string; collapsed: boolean;
     }>) => {
-      const { backendId, workspaceId, path, patchId, collapsed } = action.payload;
-      const key = workspaceReviewKey(backendId, workspaceId);
+      const { backendId, workspaceId, source, path, patchId, collapsed } = action.payload;
+      const key = workspaceReviewKey(backendId, workspaceId, source);
       const previous = state.reviewFileStatesByWorkspace[key]?.[path];
       saveReviewFileState(state, key, path, { patchId, collapsed,
         reviewed: previous?.patchId === patchId && previous.reviewed });
     },
     reconcileReviewFileStates: (state, action: PayloadAction<{
-      backendId: string | null; workspaceId: string; files: readonly { path: string; patchId: string; reviewUnavailable?: boolean }[];
+      backendId: string | null; workspaceId: string; source?: StoredReviewSource; files: readonly { path: string; patchId: string; reviewUnavailable?: boolean }[];
     }>) => {
-      const { backendId, workspaceId, files } = action.payload;
-      const key = workspaceReviewKey(backendId, workspaceId);
+      const { backendId, workspaceId, source, files } = action.payload;
+      const key = workspaceReviewKey(backendId, workspaceId, source);
       const saved = state.reviewFileStatesByWorkspace[key];
       if (!saved) return;
       const current = new Map(files.map((file) => [file.path, file]));
@@ -741,6 +754,7 @@ export const {
   setRunHandoffPending,
   setComposerContextKey,
   setDraftText,
+  setChatWorktree,
   setPrimaryChatDraft,
   setRunDirectoryDraft,
   clearRunDirectoryDraft,

@@ -16,6 +16,7 @@ vi.mock("@/lib/redux/api", () => ({
     { id: "codex", displayName: "OpenAI Codex (CLI/SDK)", isEnabled: true },
     { id: "claude_code", displayName: "Claude Code (Local Agent)", isEnabled: true },
     { id: "copilot_cli", displayName: "Copilot", isEnabled: true },
+    { id: "cursor", displayName: "Cursor", isEnabled: true },
     { id: "disabled", displayName: "Disabled provider", isEnabled: false },
   ] }),
   useGetProviderModelsQuery: (id: string, options: { skip: boolean }) => {
@@ -64,13 +65,13 @@ describe("Atlas settings", () => {
     expect(mocks.save).toHaveBeenCalledWith({ accountId: "account", config: { enabled: true, providerId: "codex", model: "small-codex" } });
     expect(mocks.models).toHaveBeenCalledWith("codex", { skip: false });
   });
-  it("ignores a retired provider in settings returned by an older backend", () => {
-    mocks.config = { enabled: true, providerId: "copilot_cli", model: "legacy-model" };
+  it.each(["copilot_cli", "cursor"])("asks for a new choice when the saved provider %s is no longer offered", (providerId) => {
+    mocks.config = { enabled: true, providerId, model: "legacy-model" };
     render(<AtlasSettings />);
     expect(mocks.models).toHaveBeenCalledWith("", { skip: true });
     expect(screen.getByRole("switch", { name: "Automatically tag bookmarks" }).getAttribute("aria-checked")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "Atlas provider" }));
-    expect(screen.queryByRole("option", { name: "Copilot" })).toBeNull();
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Codex", "Claude"]);
     expect(mocks.save).not.toHaveBeenCalled();
   });
   it("clears the previous model when the provider changes", () => {

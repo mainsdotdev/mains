@@ -1,7 +1,6 @@
 /**
  * Backend identity and pairing contract — mirrors `packages/backend/src/modules/
- * backend/backend.dto.ts`. React Native
- * free by design (see ws-protocol.ts).
+ * backend/backend.dto.ts`. Shared across clients (see ws-protocol.ts).
  */
 
 /** What `backend:describe` returns — who the backend is and what it serves. */
@@ -78,8 +77,7 @@ function decodeComponent(value: string): string {
 }
 
 /**
- * Parse a scanned pairing link. Hand-rolled rather than `new URL()` because the
- * fragment carries the secret and React Native's URL implementation is partial.
+ * Parse a scanned pairing link, including repeated endpoints in its fragment.
  */
 export function parsePairingLink(value: string): PairingLink | null {
   const match = PAIRING_LINK.exec(value.trim());

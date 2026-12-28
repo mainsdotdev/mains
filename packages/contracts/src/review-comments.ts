@@ -1,3 +1,5 @@
+import { isCommitSha } from "./review-diff";
+
 /** Local diff comments carried with a user prompt. Sides use the diff renderer's names. */
 export interface ReviewComment {
   id: string;
@@ -10,6 +12,10 @@ export interface ReviewComment {
   lineText: string;
   patchId: string;
   comment: string;
+  /** Set for a comment on the whole-branch diff: the branch it was compared with. */
+  baseBranch?: string;
+  /** Set for a comment on a single commit, whose lines may have moved since. */
+  commitSha?: string;
 }
 
 /** Prompt metadata is also read from older and external provider events. */
@@ -36,6 +42,8 @@ export function readReviewComments(value: unknown): ReviewComment[] {
       lineText: record.lineText as string,
       patchId: record.patchId as string,
       comment: record.comment as string,
+      ...(typeof record.baseBranch === "string" && record.baseBranch ? { baseBranch: record.baseBranch } : {}),
+      ...(isCommitSha(record.commitSha) ? { commitSha: record.commitSha } : {}),
     }];
   });
 }

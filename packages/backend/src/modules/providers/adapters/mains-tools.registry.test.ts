@@ -113,16 +113,31 @@ describe("mains tool registry — mode dimension", () => {
   });
 
   it("work exposes app registration and Atlas Page tools to Work-capable providers", () => {
-    const tools = ["RegisterDeliverable", "RegisterApp", "AtlasReadPage", "AtlasCreatePage", "AtlasUpdatePage", "AtlasListCovers"];
+    const tools = ["RegisterDeliverable", "ReadChat", "RegisterApp", "AtlasReadPage", "AtlasCreatePage", "AtlasUpdatePage", "AtlasListCovers"];
     expect(toClaudeTools(CTX, "work").map((tool) => tool.name)).toEqual(tools);
     expect(toMcpToolDefs("work")).toHaveLength(0);
     expect(toCodexDynamicTools("work").map((tool) => tool.name)).toEqual(tools);
   });
 
-  it("chat exposes only read-only Atlas access", () => {
-    expect(toClaudeTools(CTX, "chat").map((tool) => tool.name)).toEqual(["AtlasReadPage"]);
+  it("chat exposes only the read-only chat and Atlas tools", () => {
+    expect(toClaudeTools(CTX, "chat").map((tool) => tool.name)).toEqual(["ReadChat", "AtlasReadPage"]);
     expect(toMcpToolDefs("chat")).toHaveLength(0);
-    expect(toCodexDynamicTools("chat").map((tool) => tool.name)).toEqual(["AtlasReadPage"]);
+    expect(toCodexDynamicTools("chat").map((tool) => tool.name)).toEqual(["ReadChat", "AtlasReadPage"]);
+  });
+
+  it("gives every agent ReadChat and workspace setup in Code", () => {
+    for (const provider of Object.values(PROVIDER_IDS)) {
+      const names = provider === PROVIDER_IDS.claude ? toClaudeTools(CTX).map((tool) => tool.name)
+        : provider === PROVIDER_IDS.codex ? toCodexDynamicTools().map((tool) => tool.name)
+          : toMcpToolDefs("developer", provider).map((tool) => tool.name);
+      expect(names).toContain("ReadChat");
+      expect(names).toContain("WaitForWorkspaceSetup");
+    }
+  });
+
+  it("does not allow the model to select another workspace for setup", async () => {
+    await expect(dispatchMainsTool("WaitForWorkspaceSetup", { workspaceId: "ws_2" }, CTX)).rejects.toThrow("Invalid arguments");
+    await expect(dispatchMainsTool("WaitForWorkspaceSetup", {}, { ...CTX, workspaceId: null })).rejects.toThrow("Code workspace");
   });
 
   it("every tool's modes list (when present) only names known modes", () => {

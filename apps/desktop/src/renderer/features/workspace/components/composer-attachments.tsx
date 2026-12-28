@@ -18,6 +18,8 @@ import type {
 import { ImagePreviewModal } from "./image-preview-modal";
 import { ComposerReviewComments } from "./review-comments-attachment";
 import { ComposerBrowserAnnotations } from "./composer-browser-annotations";
+import { ChatSelectionAttachment } from "./chat-selection-attachment";
+import { TerminalSelectionAttachment } from "./terminal-selection-attachment";
 import { ComposerDocumentAnnotations } from "./document-annotations-attachment";
 import { transientDocumentFiles } from "../lib/document-lifecycle";
 
@@ -121,7 +123,7 @@ export function ComposerAttachments({
   const [browserPreviewId, setBrowserPreviewId] = useState<string | null>(null);
   const [appshotPreviewId, setAppshotPreviewId] = useState<string | null>(null);
   const preview = previewIndex !== null ? files[previewIndex] : undefined;
-  const { appshots, browserSelections, reviewComments, documentAnnotations, remove: removeContext } =
+  const { appshots, browserSelections, chatSelections, terminalSelections, reviewComments, documentAnnotations, update, remove: removeContext } =
     useComposerContext();
   const browserPreview = browserSelections.find(
     (selection) => selection.id === browserPreviewId,
@@ -137,7 +139,8 @@ export function ComposerAttachments({
     : undefined;
   const { open: openDocument } = useDocumentViewer();
   const hasAttachments =
-    files.length > 0 || browserSelections.length > 0 || appshots.length > 0 || reviewComments.length > 0 || documentAnnotations.length > 0;
+    files.length > 0 || browserSelections.length > 0 || chatSelections.length > 0 || terminalSelections.length > 0 ||
+    appshots.length > 0 || reviewComments.length > 0 || documentAnnotations.length > 0;
 
   useEffect(() => {
     const release = transientDocumentFiles.hold(files);
@@ -317,6 +320,14 @@ export function ComposerAttachments({
                 </div>
               );
             })}
+            {chatSelections.length > 0 && (
+              <ChatSelectionAttachment selections={chatSelections}
+                onUpdate={(item, text) => update({ ...item, text })} onRemove={removeContext} />
+            )}
+            {terminalSelections.length > 0 && (
+              <TerminalSelectionAttachment selections={terminalSelections}
+                onUpdate={(item, text) => update({ ...item, text })} onRemove={removeContext} />
+            )}
             <ComposerBrowserAnnotations />
             <ComposerDocumentAnnotations />
             <ComposerReviewComments />

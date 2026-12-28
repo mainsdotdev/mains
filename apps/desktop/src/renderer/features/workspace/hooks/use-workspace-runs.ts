@@ -42,10 +42,10 @@ export function useWorkspaceRuns(
   /** Workspaces the user can switch to next; their run lists are fetched ahead. */
   prefetchWorkspaceIds: readonly string[] = NO_WORKSPACE_IDS,
   /** Embedded app conversations own their selection without changing workspace tabs. */
-  options: { selection?: "workspace" | "local"; retainedRunIds?: readonly string[]; operationIsCurrent?: (accountId?: string) => boolean; atlasImage?: true; routedWorkspaceId?: string } = {},
+  options: { selection?: "workspace" | "local"; retainedRunIds?: readonly string[]; operationIsCurrent?: (accountId?: string) => boolean; atlasImage?: true; sideChatParentId?: string; routedWorkspaceId?: string } = {},
 ) {
   const publishSelection = options.selection !== "local";
-  const { operationIsCurrent, routedWorkspaceId } = options;
+  const { operationIsCurrent, routedWorkspaceId, sideChatParentId } = options;
   const [runs, setRuns] = useState<Run[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [cache] = useState(createRunCache);
@@ -134,7 +134,7 @@ export function useWorkspaceRuns(
           const run = result.value.data;
           if (deletedRunIds.has(run.id)) return [];
           if (run.assistantId) { dispatch(detachAssistantRun({ backendId, runId: run.id })); return []; }
-          return !run.isReplica && !run.isArchived && run.workspaceId === workspaceId &&
+          return !run.sideChatParentId && !run.isReplica && !run.isArchived && run.workspaceId === workspaceId &&
             (!providerId || run.providerId === providerId) && (!mode || run.mode === mode) ? [run] : [];
         });
         setRuns((previous) => [...previous, ...restored.filter((run) => !previous.some((item) => item.id === run.id))]);
@@ -176,7 +176,7 @@ export function useWorkspaceRuns(
     if (operationIsCurrent && !operationIsCurrent()) return null;
     const runResult = await appApi.runs.getById(runId);
     if (operationIsCurrent && !operationIsCurrent(runResult.success ? runResult.data?.accountId : undefined)) return null;
-    if (runResult.success && runResult.data && !runResult.data.assistantId && !deletedRunIds.has(runId)) {
+    if (runResult.success && runResult.data && !runResult.data.assistantId && runResult.data.sideChatParentId === sideChatParentId && !deletedRunIds.has(runId)) {
       const newId = runResult.data.id;
       setRuns((prev) => [runResult.data, ...prev.filter((run) => run.id !== newId)]);
       setActiveRunId(newId);
@@ -188,7 +188,7 @@ export function useWorkspaceRuns(
       return newId;
     }
     return null;
-  }, [dispatch, cache, loadRunDetails, operationIsCurrent, deletedRunIds]);
+  }, [dispatch, cache, loadRunDetails, operationIsCurrent, deletedRunIds, sideChatParentId]);
 
   const loadWorkspaceRuns = useCallback(
     async (wsId: string, isCurrent: () => boolean) => {
@@ -205,7 +205,7 @@ export function useWorkspaceRuns(
           includePinned: mode === "developer",
         });
         if (result.success && result.data) {
-          filteredRuns = result.data.filter((run: Run) => !run.assistantId && !run.isReplica && !deletedRunIds.has(run.id));
+          filteredRuns = result.data.filter((run: Run) => !run.assistantId && !run.sideChatParentId && !run.isReplica && !deletedRunIds.has(run.id));
         }
       } catch (err) {
         console.error("Failed to load workspace runs:", err);
@@ -267,6 +267,7 @@ export function useWorkspaceRuns(
           !accountId ||
           run.accountId !== accountId ||
           run.assistantId ||
+          run.sideChatParentId !== sideChatParentId ||
           run.isArchived ||
           (routedWorkspaceId !== undefined && (run.isReplica || run.workspaceId !== routedWorkspaceId)) ||
           (providerId && run.providerId !== providerId) ||
@@ -288,7 +289,7 @@ export function useWorkspaceRuns(
         if (isCurrent()) setLoadedKey(`run:${runId}`);
       }
     },
-    [providerId, mode, dispatch, loadRunDetails, publishSelection, deletedRunIds, routedWorkspaceId],
+    [providerId, mode, dispatch, loadRunDetails, publishSelection, deletedRunIds, routedWorkspaceId, sideChatParentId],
   );
 
   // The render-time swap above already put the remembered list on screen;
@@ -321,7 +322,8 @@ export function useWorkspaceRuns(
         const result = await appApi.runs.getById(runId);
         if (!current || revisions.get(runId) !== revision || deletedRunIds.has(runId) || !result.success || !result.data) return;
         const run = result.data;
-        if (run.assistantId || run.isReplica || run.isArchived || (routeRunId ? run.accountId !== routedAccountId || (routedWorkspaceId !== undefined && run.workspaceId !== routedWorkspaceId) : run.workspaceId !== workspaceId) ||
+        if (run.assistantId || run.isReplica || run.isArchived || run.sideChatParentId !== sideChatParentId ||
+            (routeRunId ? run.accountId !== routedAccountId || (routedWorkspaceId !== undefined && run.workspaceId !== routedWorkspaceId) : run.workspaceId !== workspaceId) ||
             (providerId && run.providerId !== providerId) || (mode && run.mode !== mode)) return;
         setRuns((previous) => previous.some((item) => item.id === run.id)
           ? previous.map((item) => item.id === run.id ? run : item)
@@ -332,7 +334,7 @@ export function useWorkspaceRuns(
       current = false;
       offUpdated?.();
     };
-  }, [workspaceId, routeRunId, providerId, mode, loadRoutedRun, loadWorkspaceRuns, clearState, deletedRunIds, routedWorkspaceId]);
+  }, [workspaceId, routeRunId, providerId, mode, loadRoutedRun, loadWorkspaceRuns, clearState, deletedRunIds, routedWorkspaceId, sideChatParentId]);
 
   // Keep the remembered list current as runs are started, renamed, or closed.
   useEffect(() => {
@@ -350,7 +352,7 @@ export function useWorkspaceRuns(
         .getByWorkspace(id, { limit: 50, providerId, mode, includePinned: mode === "developer" })
         .then((result) => {
           if (result.success && result.data && !runLists.has(id)) {
-            runLists.set(id, result.data.filter((run: Run) => !run.assistantId && !run.isReplica && !deletedRunIds.has(run.id)));
+            runLists.set(id, result.data.filter((run: Run) => !run.assistantId && !run.sideChatParentId && !run.isReplica && !deletedRunIds.has(run.id)));
           }
         })
         .catch(() => {});
@@ -396,7 +398,7 @@ export function useWorkspaceRuns(
     forkRun,
     executeReview,
     checkCanResume,
-  } = useRunOperations({ registerNewRun, loadRunDetails, onRunUpdated, operationIsCurrent, atlasImage: options.atlasImage });
+  } = useRunOperations({ registerNewRun, loadRunDetails, onRunUpdated, operationIsCurrent, atlasImage: options.atlasImage, sideChatParentId });
 
   const continueRun = useCallback(async (...args: Parameters<typeof continueRunOperation>) => {
     const succeeded = await continueRunOperation(...args);
@@ -468,7 +470,7 @@ export function useWorkspaceRuns(
           if (!request.current() || revision !== selectionRevisionRef.current || deletedRunIds.has(runId) || !result.success || !result.data) return;
           const run = result.data;
           if (run.assistantId) { dispatch(detachAssistantRun({ backendId, runId: run.id })); return; }
-          if (run.isReplica || run.isArchived ||
+          if (run.isReplica || run.isArchived || run.sideChatParentId !== sideChatParentId ||
             (providerId && run.providerId !== providerId) ||
             (mode && run.mode !== mode) ||
             (workspaceId && run.workspaceId !== workspaceId)) return;
@@ -484,7 +486,7 @@ export function useWorkspaceRuns(
         finally { request.release(); }
       })();
     },
-    [runs, loadRunDetails, finalizeRun, workspaceId, providerId, mode, beginRunRead, backendId, dispatch, deletedRunIds],
+    [runs, loadRunDetails, finalizeRun, workspaceId, providerId, mode, beginRunRead, backendId, dispatch, deletedRunIds, sideChatParentId],
   );
 
   const activeRun = runs.find((r) => r.id === activeRunId);

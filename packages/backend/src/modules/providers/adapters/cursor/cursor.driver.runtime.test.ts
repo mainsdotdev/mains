@@ -12,13 +12,13 @@ import { createWorkRunAdapter } from "../work-run-core";
 import { projectRunDeliverables } from "../../../runs/run-deliverables";
 import type { RunArtifactResponse } from "../../../runs/runs.dto";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), updateRun: vi.fn(), approval: vi.fn(), bridgeStart: vi.fn(), bridges: [] as any[] }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), updateRun: vi.fn(), approval: vi.fn(), cancelApproval: vi.fn(), bridgeStart: vi.fn(), bridges: [] as any[] }));
 vi.mock("node:child_process", async (original) => ({
   ...await original<typeof import("node:child_process")>(), spawn: mocks.spawn,
 }));
 vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { updateRun: mocks.updateRun,
   findRunById: vi.fn(), findArtifactsByRun: vi.fn(), hasForkHistory: vi.fn() } }));
-vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval, cancelPendingRequests: vi.fn() }));
+vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval, cancelPendingRequest: mocks.cancelApproval, cancelPendingRequests: vi.fn() }));
 vi.mock("../mains-mcp-server", () => ({
   MainsMcpStdioServer: class {
     isRunning = false;
@@ -69,6 +69,7 @@ class AcpFixture extends EventEmitter {
 
 const diagnostic = "Error: RetriableError: WritableIterable is closed";
 const reports = (events: WorkRunEvent[]) => events.filter((event) => event.type === "artifact" && event.kind === "report" && !event.ephemeral);
+const forkRequest = { runId: "branch", sourceRunId: "original", accountId: "account", execution: { cwd: "/fixture", workspaceId: "workspace" } };
 
 describe("Cursor ACP transcript", () => {
   let fixture: AcpFixture;
@@ -92,10 +93,307 @@ describe("Cursor ACP transcript", () => {
     vi.restoreAllMocks(); vi.clearAllMocks();
   });
 
-  it("replays the frozen Cursor snapshot only when the first user message arrives", async () => {
+  it.each([
+    ["weekly", "Weekly usage limit"],
+    ["monthly", "Monthly usage limit"],
+  ])("reads and shares the %s account quota without opening an ACP session", async (period, label) => {
+    const resetsAt = "2027-01-04T11:30:00Z";
+    const adapter = createWorkRunAdapter(driver);
+    const first = adapter.getRateLimits!();
+    const second = adapter.getRateLimits!();
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    fixture.stdout.write(JSON.stringify({ status: "ok", period, usedPercent: 42.5, resetsAt }));
+    fixture.emit("close", 0, null);
+
+    const expected = { limitId: "cursor", primary: { label, usedPercent: 42.5, resetsAt: Date.parse(resetsAt) / 1000 } };
+    await expect(Promise.all([first, second])).resolves.toEqual([expected, expected]);
+    await expect(adapter.getRateLimits!()).resolves.toEqual(expected);
+    expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("/fixture/agent", ["usage", "--json"], expect.any(Object));
+    expect(fixture.calls).toEqual([]);
+  });
+
+  it("returns no quota for a CLI that only supports the interactive usage command", async () => {
+    const limit = driver.getRateLimits!();
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    fixture.stderr.write("Error: `grok usage` can’t show your plan’s usage here yet. Run /usage inside grok instead.");
+    fixture.emit("close", 1, null);
+    await expect(limit).resolves.toBeNull();
+  });
+
+  it("updates Grok's context window before, during, and after a prompt", async () => {
+    const snapshots = [0, 75_000, 30_000];
+    fixture.onRpc = (message) => {
+      if (message.method === "initialize") {
+        fixture.respond(message.id!, { agentCapabilities: { _meta: { "x.ai/capabilities": {} } } });
+      } else if (message.method === "_x.ai/session/info") {
+        expect(message.params).toEqual({ sessionId: "session-1" });
+        fixture.respond(message.id!, { result: { model: "grok-4.7", context: { used: snapshots.shift(), total: 256_000 } } });
+      } else {
+        return false;
+      }
+      return true;
+    };
+    const acquired = await acquire();
+    const usage: WorkRunEvent[] = [];
+    let prompt: RpcMessage | undefined;
+    fixture.onPrompt = (message) => { prompt = message; };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const running = driver.executePrompt(acquired.session, acquired.prompt, (event) => {
+        if (event.type === "context_usage") usage.push(event);
+      }, new AbortController().signal);
+      await vi.waitFor(() => {
+        expect(prompt).toBeDefined();
+        expect(usage).toMatchObject([{ totalTokens: 0, maxTokens: 256_000, percentage: 0, model: "grok-4.7" }]);
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(usage.at(-1)).toMatchObject({ totalTokens: 75_000, percentage: 29 }));
+      fixture.send({ method: "session/update", params: {
+        sessionId: acquired.sessionId, _meta: { totalTokens: 88_000 },
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OK" } },
+      } });
+      await vi.waitFor(() => expect(usage.at(-1)).toMatchObject({ totalTokens: 88_000, percentage: 34 }));
+      fixture.respond(prompt!.id!, { stopReason: "end_turn", _meta: { totalTokens: 550_000, usage: { inputTokens: 520_000 } } });
+
+      await expect(running).resolves.toMatchObject({ status: "succeeded" });
+      expect(usage.map((event) => event.type === "context_usage" && event.totalTokens)).toEqual([0, 75_000, 88_000, 30_000]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(snapshots).toEqual([]);
+      expect(fixture.calls.filter((call) => call.method === "_x.ai/session/info")).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+      await driver.cleanup?.(acquired.session);
+    }
+  });
+
+  it("accepts valid ACP context usage only for the active conversation", async () => {
+    const acquired = await acquire();
+    const usage: WorkRunEvent[] = [];
+    fixture.onPrompt = (message) => {
+      fixture.update("another-session", { sessionUpdate: "usage_update", used: 80, size: 100 });
+      fixture.update(acquired.sessionId!, { sessionUpdate: "usage_update", used: -1, size: 100 });
+      fixture.send({ method: "session/update", params: {
+        sessionId: acquired.sessionId, _meta: { isReplay: true }, update: { sessionUpdate: "usage_update", used: 95, size: 100 },
+      } });
+      fixture.update(acquired.sessionId!, { sessionUpdate: "usage_update", used: 45, size: 100 });
+      fixture.update(acquired.sessionId!, { sessionUpdate: "usage_update", used: 45, size: 100 });
+      fixture.finish(message);
+    };
+
+    await driver.executePrompt(acquired.session, acquired.prompt, (event) => {
+      if (event.type === "context_usage") usage.push(event);
+    }, new AbortController().signal);
+    expect(usage).toMatchObject([{ totalTokens: 45, maxTokens: 100, percentage: 45 }]);
+    expect(fixture.calls.some((call) => call.method === "_x.ai/session/info")).toBe(false);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("waits for a Grok plan decision and sends revision feedback and approval in the same prompt", async () => {
+    fixture.onRpc = (message) => {
+      if (message.method !== "initialize") return false;
+      fixture.respond(message.id!, { agentCapabilities: { _meta: { "x.ai/capabilities": {} } } });
+      return true;
+    };
+    const acquired = await acquire();
+    const events: WorkRunEvent[] = [];
+    const decide: ((decision: { approved: boolean; answer?: string }) => void)[] = [];
+    mocks.approval.mockImplementation(() => new Promise((resolve) => { decide.push(resolve); }));
+    let prompt: RpcMessage | undefined;
+    fixture.onPrompt = (message) => { prompt = message; };
+    const running = driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
+    await vi.waitFor(() => expect(prompt).toBeDefined());
+
+    const sendPlan = (method: string, toolCallId: string, planContent: string) => {
+      fixture.update(acquired.sessionId!, { sessionUpdate: "tool_call", toolCallId, title: "CreatePlan", status: "in_progress" });
+      fixture.send({ id: 501, method, params: { sessionId: acquired.sessionId, toolCallId, planContent } });
+    };
+    sendPlan("_x.ai/exit_plan_mode", "first", "## Original plan");
+    await vi.waitFor(() => expect(decide).toHaveLength(1));
+    const firstRequestId = mocks.approval.mock.calls[0][0].requestId;
+    expect(events.find((event) => event.type === "tool_call")).toMatchObject({ toolName: "ExitPlanMode", input: { plan: "## Original plan" },
+      metadata: { planApprovalRequestId: firstRequestId, phase: "start" } });
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+
+    decide[0]({ approved: false, answer: "Add a test.\nKeep the current API." });
+    await vi.waitFor(() => expect(fixture.calls.filter((call) => call.id === 501)).toEqual([
+      { jsonrpc: "2.0", id: 501, result: { outcome: "cancelled", feedback: "Add a test.\nKeep the current API." } },
+    ]));
+
+    sendPlan("x.ai/exit_plan_mode", "second", "## Revised plan");
+    await vi.waitFor(() => expect(decide).toHaveLength(2));
+    expect(mocks.approval.mock.calls[1][0].requestId).not.toBe(firstRequestId);
+    decide[1]({ approved: true });
+    await vi.waitFor(() => expect(fixture.calls.filter((call) => call.id === 501).at(-1)?.result).toEqual({ outcome: "approved" }));
+    fixture.finish(prompt!);
+
+    await expect(running).resolves.toMatchObject({ status: "succeeded" });
+    expect(fixture.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "tool_call").map((event) => event.metadata?.phase)).toEqual(["start", "complete", "start", "complete"]);
+    await driver.cleanup?.(acquired.session);
+    const next = await driver.resumeSession!({ runId: "run-1", accountId: "account-1", execution: { cwd: "/fixture", workspaceId: null },
+      message: "Continue", configSnapshot: { mode: "agent" } });
+    expect(fixture.calls.find((call) => call.method === "session/set_mode")?.params).toEqual({ sessionId: "session-1", modeId: "default" });
+    await driver.cleanup?.(next.session);
+  });
+
+  it("retires a pending Grok plan approval when the prompt stops", async () => {
+    const acquired = await acquire();
+    const controller = new AbortController();
+    let answer!: (result: { approved: boolean }) => void;
+    mocks.approval.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fixture.onPrompt = () => fixture.send({ id: 501, method: "_x.ai/exit_plan_mode", params: {
+      sessionId: acquired.sessionId, toolCallId: "plan", planContent: "Build the change",
+    } });
+
+    const running = driver.executePrompt(acquired.session, acquired.prompt, () => {}, controller.signal);
+    await vi.waitFor(() => expect(mocks.approval).toHaveBeenCalledOnce());
+    controller.abort();
+    expect(mocks.cancelApproval).toHaveBeenCalledWith(mocks.approval.mock.calls[0][0].requestId);
+    answer({ approved: true });
+    await expect(running).resolves.toMatchObject({ status: "canceled" });
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("answers a Grok Plan interview through the existing question broker in order", async () => {
+    const acquired = await acquire();
+    let prompt: RpcMessage | undefined;
+    const replyToQuestion: ((decision: { approved: boolean; answer?: string }) => void)[] = [];
+    mocks.approval.mockImplementation(() => new Promise((resolve) => { replyToQuestion.push(resolve); }));
+    fixture.onPrompt = (message) => {
+      prompt = message;
+      fixture.send({ id: 501, method: "_x.ai/ask_user_question", params: { sessionId: acquired.sessionId, toolCallId: "interview", mode: "plan", questions: [
+        { id: "checks", question: "Which checks?", multiSelect: true, options: [{ label: "Read, parse", description: "Parse the document" }, { label: "Render" }] },
+        { question: "Extra step?", options: [{ label: "Review" }] },
+        { id: "format", question: "Which format?", options: [{ label: "Markdown" }] },
+      ] } });
+    };
+    const running = driver.executePrompt(acquired.session, acquired.prompt, () => {}, new AbortController().signal);
+    await vi.waitFor(() => expect(replyToQuestion).toHaveLength(1));
+    expect(mocks.approval.mock.calls[0][0]).toMatchObject({ kind: "ask_user", question: "Which checks?", header: "Grok Build · 1 of 3",
+      multiSelect: true, isOther: true, questionAnswerFormat: "structured", options: [{ label: "Read, parse", description: "Parse the document" }, { label: "Render" }] });
+    replyToQuestion[0]({ approved: true, answer: JSON.stringify({ type: "mains/question-answer", selectedOptions: ["Read, parse", "Render"] }) });
+
+    await vi.waitFor(() => expect(replyToQuestion).toHaveLength(2));
+    expect(mocks.approval.mock.calls[1][0].question).toBe("Extra step?");
+    replyToQuestion[1]({ approved: true });
+    await vi.waitFor(() => expect(replyToQuestion).toHaveLength(3));
+    expect(mocks.approval.mock.calls[2][0].question).toBe("Which format?");
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+    replyToQuestion[2]({ approved: true, answer: JSON.stringify({ type: "mains/question-answer", selectedOptions: [], customAnswer: "Markdown" }) });
+    await vi.waitFor(() => expect(fixture.calls.find((call) => call.id === 501)?.result).toEqual({
+      outcome: "accepted", answers: { "Which checks?": ["Read, parse", "Render"], "Which format?": ["Other"] },
+      annotations: { "Which format?": { notes: "Markdown" } },
+    }));
+    fixture.finish(prompt!);
+
+    await expect(running).resolves.toMatchObject({ status: "succeeded" });
+    expect(fixture.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("cancels a Grok interview when its prompt stops and drops late answers", async () => {
+    const acquired = await acquire();
+    const controller = new AbortController();
+    let answer!: (result: { approved: boolean; answer?: string }) => void;
+    mocks.approval.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fixture.onPrompt = () => fixture.send({ id: 501, method: "x.ai/ask_user_question", params: {
+      sessionId: acquired.sessionId, toolCallId: "interview", questions: [{ question: "First?" }, { question: "Second?" }],
+    } });
+
+    const running = driver.executePrompt(acquired.session, acquired.prompt, () => {}, controller.signal);
+    await vi.waitFor(() => expect(mocks.approval).toHaveBeenCalledOnce());
+    controller.abort();
+    expect(mocks.cancelApproval).toHaveBeenCalledWith(mocks.approval.mock.calls[0][0].requestId);
+    answer({ approved: true, answer: "Too late" });
+
+    await expect(running).resolves.toMatchObject({ status: "canceled" });
+    expect(mocks.approval).toHaveBeenCalledOnce();
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("saves a native idle fork and loads it with its own bridge on the first message after restart", async () => {
     const { runsRepo } = await import("../../../runs/runs.repo");
-    const branch = { sessionId: null } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
-    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch);
+    type SavedRun = NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as SavedRun);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.respond(message.id!, { newSessionId: "fork-native" });
+      return true;
+    };
+
+    const fork = await driver.forkIdleSession!(forkRequest);
+    expect(fork).toEqual({ sessionId: "fork-native" });
+    expect(fixture.calls.slice(-1)).toMatchObject([{
+      method: "_x.ai/session/fork", params: { sourceSessionId: "source-native", sourceCwd: "/fixture", newCwd: "/fixture" },
+    }]);
+    expect(mocks.bridges).toHaveLength(0);
+    expect(fixture.calls.some((call) => call.method?.startsWith("session/"))).toBe(false);
+
+    await driver.shutdown!();
+    fixture = new AcpFixture();
+    driver = createCursorDriver({ binary: "/fixture/agent" });
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: fork.sessionId } as SavedRun);
+    expect(await driver.canResumeSession!(forkRequest.runId)).toBe(true);
+    const acquired = await driver.resumeSession!({ ...forkRequest, message: "First branch question", hasForkHistory: true });
+    expect(acquired).toMatchObject({ sessionId: "fork-native", prompt: "First branch question" });
+    expect(fixture.calls.filter((call) => call.method?.startsWith("session/"))).toMatchObject([{
+      method: "session/load", params: { sessionId: "fork-native", cwd: "/fixture", mcpServers: [{ name: "mains" }] },
+    }]);
+    expect(runsRepo.findArtifactsByRun).not.toHaveBeenCalled();
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("uses the new native ID when forking with a message", async () => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.respond(message.id!, { newSessionId: "fork-native" });
+      return true;
+    };
+
+    const acquired = await driver.forkSession!({ ...forkRequest, message: "Continue here", extraInstructions: "Apply the project rules" });
+    expect(acquired.sessionId).toBe("fork-native");
+    expect(acquired.prompt).toBe("<mode_instructions>\nApply the project rules\n</mode_instructions>\n\nContinue here");
+    expect(fixture.calls.filter((call) => call.method?.includes("session/"))).toMatchObject([
+      { method: "_x.ai/session/fork", params: { sourceSessionId: "source-native" } },
+      { method: "session/load", params: { sessionId: "fork-native", mcpServers: [{ name: "mains" }] } },
+    ]);
+    expect(runsRepo.findArtifactsByRun).not.toHaveBeenCalled();
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it.each([
+    [{ result: { newSessionId: "source-native" } }, "did not return an independent forked session"],
+    [{ error: { code: -32603, message: "Fork storage failed" } }, "Fork storage failed"],
+  ])("fails a native fork without replacing the conversation (%s)", async (reply, expectedError) => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.send({ id: message.id, ...reply });
+      return true;
+    };
+
+    await expect(driver.forkSession!({ ...forkRequest, message: "Continue here" })).rejects.toThrow(expectedError);
+    expect(fixture.calls.some((call) => call.method?.startsWith("session/"))).toBe(false);
+    expect(runsRepo.findArtifactsByRun).not.toHaveBeenCalled();
+    expect(mocks.bridges[0].stop).toHaveBeenCalledOnce();
+  });
+
+  it("replays the frozen Cursor snapshot on the first message when the CLI lacks native fork", async () => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    type SavedRun = NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
+    const branch = { sessionId: null } as SavedRun;
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as SavedRun)
+      .mockResolvedValueOnce(branch).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.send({ id: message.id, error: { code: -32601, message: "Method not found" } });
+      return true;
+    };
     vi.mocked(runsRepo.hasForkHistory).mockReturnValueOnce(true);
     const base = { runId: "branch", kind: "report" as const, path: null, contentHash: null,
       blobData: null, entityId: null, createdAt: new Date() };
@@ -104,11 +402,10 @@ describe("Cursor ACP transcript", () => {
       { ...base, id: 2, content: "Earlier answer", metadata: { forkHistory: true, source: "agent_message" } },
       { ...base, id: 3, content: "My question", metadata: { source: "user" } },
     ]);
-    const request = { runId: "branch", accountId: "account", execution: { cwd: "/fixture", workspaceId: null } };
-    expect(await driver.forkIdleSession!({ ...request, sourceRunId: "original" })).toEqual({ sessionId: null });
-    expect(await driver.canResumeSession!(request.runId)).toBe(true);
-    expect(fixture.calls).toEqual([]);
-    const acquired = await driver.resumeSession!({ ...request, message: "My question", hasForkHistory: true });
+    expect(await driver.forkIdleSession!(forkRequest)).toEqual({ sessionId: null });
+    expect(await driver.canResumeSession!(forkRequest.runId)).toBe(true);
+    expect(fixture.calls.some((call) => call.method?.startsWith("session/"))).toBe(false);
+    const acquired = await driver.resumeSession!({ ...forkRequest, message: "My question", hasForkHistory: true });
     expect(runsRepo.findArtifactsByRun).toHaveBeenCalledWith("branch");
     expect(acquired.prompt).toContain("Earlier question");
     expect(acquired.prompt).toContain("Earlier answer");
@@ -568,13 +865,109 @@ describe("Cursor ACP transcript", () => {
       fixture.finish(message);
     };
     await driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
-    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Hello Agent" }, { generatedTitle: true });
+    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Hello Agent" }, { automaticTitle: "native" });
     expect(events.filter((event) => event.type === "log")).toEqual([]);
+  });
+
+  describe("generateText", () => {
+    const models = { id: "model", category: "model", type: "select", currentValue: "grok", options: [{ value: "default", name: "Auto" }, { value: "grok", name: "Grok" }] };
+    const effort = { id: "reasoning_effort", name: "Reasoning Effort", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "low" }, { value: "high" }] };
+    let generation: AcpFixture;
+    let deletions: string[][];
+    let unified: boolean;
+    let promptHistory: string | undefined;
+    let written: string[];
+    beforeEach(() => {
+      unified = true; deletions = []; promptHistory = undefined; written = [];
+      mocks.spawn.mockImplementation((_binary: string, args: string[]) => {
+        const child = new AcpFixture();
+        queueMicrotask(() => child.emit("spawn"));
+        if (args[0] !== "acp") {
+          deletions.push(args);
+          queueMicrotask(() => child.emit("close", 0, null));
+          return child;
+        }
+        generation = child;
+        let model = "grok";
+        const configOptions = () => [{ ...models, currentValue: model }, ...(model === "grok" ? [effort] : [])];
+        child.onRpc = (message) => {
+          if (message.method === "initialize") child.respond(message.id!, { agentCapabilities: unified ? { _meta: { "x.ai/fs_notify": true } } : {} });
+          else if (message.method === "session/new") {
+            if (promptHistory) {
+              written.push(path.join(promptHistory, encodeURIComponent(String(message.params!.cwd))));
+              fs.mkdirSync(written[0]);
+              fs.writeFileSync(path.join(written[0], "prompt_history.jsonl"), "The diff");
+            }
+            child.respond(message.id!, { sessionId: "one-shot", configOptions: configOptions() });
+          }
+          else if (message.method === "session/set_config_option") {
+            if (message.params?.value === "retired") {
+              child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: "Invalid params" } })}\n`);
+              return true;
+            }
+            if (message.params?.configId === "model") model = String(message.params.value);
+            child.respond(message.id!, { configOptions: configOptions() });
+          } else return false;
+          return true;
+        };
+        child.onPrompt = (message) => {
+          child.update("one-shot", { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } });
+          child.text("one-shot", "Reading the diff.");
+          child.update("one-shot", { sessionUpdate: "tool_call", toolCallId: "read", title: "Read" });
+          child.text("one-shot", "fix: keep ");
+          child.text("one-shot", "signed-in users\n");
+          child.finish(message);
+        };
+        return child;
+      });
+    });
+    const sent = () => generation.calls.filter(({ method }) => method === "session/set_config_option" || method === "session/set_mode")
+      .map(({ params }) => [params?.configId ?? "mode", params?.value ?? params?.modeId]);
+
+    it("uses Auto in a read-only throwaway session, then deletes it", async () => {
+      await expect(createWorkRunAdapter(driver).generateText!("The diff", { system: "Commit rules" })).resolves.toBe("fix: keep signed-in users");
+      expect(sent()).toEqual([["model", "default"], ["mode", "ask"]]);
+      const opened = generation.calls.find(({ method }) => method === "session/new")!.params!;
+      expect(opened.mcpServers).toEqual([]);
+      expect(fs.existsSync(opened.cwd as string)).toBe(false);
+      const prompt = JSON.stringify(generation.calls.find(({ method }) => method === "session/prompt")!.params);
+      expect(prompt).toContain("Commit rules");
+      expect(prompt).toContain("The diff");
+      expect(generation.exitCode).toBe(0);
+      expect(deletions).toEqual([["sessions", "delete", "one-shot"]]);
+    });
+
+    it("removes the prompt copy the CLI keeps for the throwaway folder, and nothing else", async () => {
+      const sessions = path.join(temporary, "grok", "sessions");
+      vi.stubEnv("GROK_HOME", path.join(temporary, "grok"));
+      fs.mkdirSync(path.join(sessions, encodeURIComponent("/work/project")), { recursive: true });
+      promptHistory = sessions;
+      await driver.generateText!("The diff");
+      expect(written).toHaveLength(1);
+      expect(path.dirname(written[0])).toBe(sessions);
+      vi.unstubAllEnvs();
+      expect(fs.readdirSync(sessions)).toEqual([encodeURIComponent("/work/project")]);
+    });
+
+    it("applies the chosen model and effort", async () => {
+      await driver.generateText!("The diff", { model: "grok", effort: "low" });
+      expect(sent()).toEqual([["reasoning_effort", "low"], ["mode", "ask"]]);
+      await expect(driver.generateText!("The diff", { model: "grok", effort: "max" })).rejects.toThrow('"max" effort is unavailable');
+      expect(generation.calls.some(({ method }) => method === "session/prompt")).toBe(false);
+      expect(deletions).toHaveLength(2);
+      await expect(driver.generateText!("The diff", { model: "retired" })).rejects.toThrow('no longer offers the "retired" model');
+    });
+
+    it("never sends the delete command to an older CLI that would read it as a prompt", async () => {
+      unified = false;
+      await expect(driver.generateText!("The diff")).resolves.toBe("fix: keep signed-in users");
+      expect(deletions).toEqual([]);
+    });
   });
 
   it("removes Cursor's trailing EOS token from session title metadata", async () => {
     await replayUpdates([{ sessionUpdate: "session_info_update", title: "Refactor Hero Section<|eos|>" }]);
-    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Refactor Hero Section" }, { generatedTitle: true });
+    expect(mocks.updateRun).toHaveBeenCalledWith("run-1", { title: "Refactor Hero Section" }, { automaticTitle: "native" });
   });
 
   it("keeps presentation titles in metadata instead of generic tool parameters", async () => {
@@ -882,6 +1275,78 @@ describe("Cursor ACP transcript", () => {
     expect(mocks.approval).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-b", toolName: "Bash", toolInput: expect.objectContaining({ command: "echo from-b" }) }));
     expect(fixture.calls.find((message) => message.id === 101 && !message.method)?.result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
     expect(fixture.calls.find((message) => message.id === 102 && !message.method)?.result).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+  });
+
+  it("remembers an explicitly allowed Grok command only in its conversation and directory", async () => {
+    fixture.onRpc = (message) => {
+      if (message.method !== "initialize") return false;
+      fixture.respond(message.id!, { agentCapabilities: { _meta: { "x.ai/capabilities": {} } } });
+      return true;
+    };
+    let permissionId = 100;
+    async function withPrompt(session: Awaited<ReturnType<typeof acquire>>, check: () => Promise<void>) {
+      let prompt: RpcMessage | undefined;
+      fixture.onPrompt = (message) => { prompt = message; };
+      const turn = driver.executePrompt(session.session, session.prompt, () => {}, new AbortController().signal);
+      try {
+        await vi.waitFor(() => expect(prompt).toBeDefined());
+        await check();
+      } finally {
+        if (prompt) fixture.finish(prompt);
+        await turn;
+        await driver.cleanup!(session.session);
+      }
+    }
+    async function request(sessionId: string, input: Record<string, unknown> = {}, requester = sessionId) {
+      const id = ++permissionId;
+      fixture.send({ id, method: "session/request_permission", params: { sessionId, toolCall: {
+        kind: "execute", title: "Execute `pnpm lint`",
+        rawInput: { variant: "Bash", command: "pnpm lint", description: "Run ESLint", is_background: false, ...input },
+        _meta: { "x.ai/requestingSessionId": requester },
+      }, options: [
+        { kind: "allow_always", optionId: "all-bash" },
+        { kind: "allow_once", optionId: `once-${id}` },
+        { kind: "reject_once", optionId: "reject" },
+      ] } });
+      await vi.waitFor(() => expect(fixture.calls.find((call) => call.id === id && !call.method)?.result)
+        .toEqual({ outcome: { outcome: "selected", optionId: `once-${id}` } }));
+    }
+
+    const first = await acquire();
+    await withPrompt(first, async () => {
+      await request(first.sessionId!);
+      expect(mocks.approval).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        sessionApprovalScope: "command", toolInput: expect.objectContaining({ command: "pnpm lint", cwd: "/fixture" }),
+      }));
+      // The ordinary Allow above did not remember anything.
+      mocks.approval.mockResolvedValueOnce({ approved: true, answer: "acceptForSession" });
+      await request(first.sessionId!);
+      expect(mocks.approval).toHaveBeenCalledTimes(2);
+      await request(first.sessionId!, { description: "Recheck lint" });
+      expect(mocks.approval).toHaveBeenCalledTimes(2);
+    });
+
+    const resumed = await driver.resumeSession!({
+      runId: "run-1", accountId: "account-1", execution: { cwd: "/fixture", workspaceId: null }, message: "Continue",
+    });
+    await withPrompt(resumed, async () => {
+      await request(resumed.sessionId!);
+      expect(mocks.approval).toHaveBeenCalledTimes(2);
+      await request(resumed.sessionId!, { command: "pnpm lint && pnpm build" });
+      await request(resumed.sessionId!, { cwd: "/other" });
+      expect(mocks.approval).toHaveBeenCalledTimes(4);
+      expect(mocks.approval.mock.lastCall?.[0].toolInput.cwd).toBe("/other");
+      mocks.approval.mockResolvedValueOnce({ approved: true, answer: "acceptForSession" });
+      await request(resumed.sessionId!, {}, "delegated-session");
+      expect(mocks.approval.mock.lastCall?.[0].sessionApprovalScope).toBeUndefined();
+    });
+
+    const other = await acquire("other-run");
+    await withPrompt(other, async () => {
+      await request(other.sessionId!);
+      expect(mocks.approval.mock.lastCall?.[0].runId).toBe("other-run");
+      expect(mocks.approval).toHaveBeenCalledTimes(6);
+    });
   });
 
   it("does not send an already canceled prompt", async () => {

@@ -1,150 +1,5 @@
 import SwiftUI
 
-struct TargetComposerView: View {
-    #if DEBUG && targetEnvironment(simulator)
-    @ObserveHotReload private var hotReload
-    #endif
-    let session: BackendSession
-    enum Target {
-        case workspace(String)
-        case project(String)
-    }
-    let target: Target
-    let onCreated: (String) -> Void
-    let isCurrentTarget: () -> Bool
-    @State private var composerFocused = false
-    @State private var visible = false
-    @State private var modelSheet = false
-    @State private var optionsSheet = false
-    @State private var consent: ConsentContext?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    #if MAINS_GPT_LIVE
-    private var preparingVoice: Bool {
-        guard isWorkspace, let space = composerSpace, isCurrentTarget() else { return false }
-        return session.voice.ownsCall && session.voice.runID == nil && session.voiceMate == nil && session.voiceSpaceID == space.id
-    }
-    #endif
-    private var workspace: Workspace? {
-        guard case .workspace(let id) = target else { return nil }
-        return session.workspaces.first { $0.id == id }
-    }
-    private var project: ProjectCollection? {
-        guard case .project(let id) = target else { return nil }
-        return session.collections.first { $0.id == id }
-    }
-    private var gitState: WorkspaceGitState? {
-        guard let workspace else { return nil }
-        return session.gitStates.first { $0.workspaceId == workspace.id }
-    }
-    private var isWorkspace: Bool {
-        if case .workspace = target { return true }
-        return false
-    }
-    private var title: LocalizedStringKey {
-        if let name = workspace?.name ?? project?.name { return "\(name)" }
-        return isWorkspace ? "Workspace" : "Project"
-    }
-    private var targetSpace: Space? {
-        guard var space = session.selectedSpace else { return nil }
-        if isWorkspace { space.mode = "developer" }
-        return space
-    }
-    private var composerSpace: Space? {
-        guard let space = targetSpace else { return nil }
-        switch target {
-        case .workspace:
-            guard let workspace, workspace.isReplica != true else { return nil }
-            return space
-        case .project:
-            return project != nil && (space.mode == "work" || space.mode == "chat") ? space : nil
-        }
-    }
-    var body: some View {
-        let space = composerSpace
-        targetScreen
-        #if MAINS_GPT_LIVE
-        .opacity(preparingVoice ? 0 : 1)
-        .allowsHitTesting(!preparingVoice)
-        .accessibilityHidden(preparingVoice)
-        #endif
-        .composerInset(composerFocused: space == nil ? nil : composerFocused) { editorExpanded in
-            if let space {
-                HomeComposerArea(session: session, space: space, targetPicker: .constant(false),
-                                 modelSheet: $modelSheet, optionsSheet: $optionsSheet, consent: $consent,
-                                 editorExpanded: editorExpanded, fixedWorkspace: workspace, fixedProject: project,
-                                 focusChanged: { composerFocused = $0 },
-                                 isCurrent: { visible && composerSpace?.id == space.id && isCurrentTarget() },
-                                 onCreated: onCreated)
-                    .id(space.id)
-                    .onDisappear { composerFocused = false }
-            }
-        }
-        .composerPickers(model: $modelSheet, options: $optionsSheet, session: session,
-                         context: space.map { ComposerContext(space: $0, workspace: workspace, project: project) })
-        .task(id: "\(space?.providerId ?? ""):\(session.isConnected)") {
-            if let space { await session.loadModels(space.providerId) }
-        }
-        #if MAINS_GPT_LIVE
-        .modifier(VoicePresentationLayer(voice: session.voice, presented: preparingVoice))
-        .toolbar {
-            if let space, let workspace {
-                ToolbarItem(placement: .topBarTrailing) {
-                    VoiceStartButton(session: session, context: ComposerContext(space: space, workspace: workspace),
-                                     workspaceRequired: {
-                        session.homeDraft(for: space.id, workspaceID: workspace.id)
-                            .showFailure("This workspace’s folder is unavailable on your computer.", title: "Workspace unavailable")
-                    }, onCreated: { id in
-                        if visible && isCurrentTarget() { onCreated(id) }
-                    })
-                }
-            }
-        }
-        #endif
-        .onAppear { visible = true }
-        .onDisappear { visible = false; composerFocused = false }
-    }
-
-    private var targetScreen: some View {
-        ZStack {
-            if isWorkspace || !composerFocused {
-                targetHeader.padding(.horizontal, 16).padding(.top, 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeInOut(duration: 0.2), value: composerFocused)
-        .allowsHitTesting(isWorkspace || !composerFocused)
-        .accessibilityHidden(!isWorkspace && composerFocused)
-        .overlay {
-            if composerFocused { KeyboardDismissBackground() }
-        }
-        .background(Color(.systemBackground))
-        .navigationHeaderFade()
-        .scrollDismissesKeyboard(.interactively)
-        .scrollingNavigationTitle(title, hidden: composerFocused)
-        .toolbar(.visible, for: .navigationBar)
-    }
-
-    private var targetHeader: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                PageTitle(title).fixedSize(horizontal: false, vertical: true)
-                if let branch = gitState?.branch {
-                    Text(branch).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.bottom, 16)
-            if workspace?.isReplica == true {
-                BridgeReadOnlyNotice(text: "Read-only · this workspace runs on another computer")
-                    .padding(.bottom, 12)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-}
-
 struct ConversationListRow: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
@@ -178,9 +33,13 @@ struct SearchView: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
     #endif
+    enum Destination {
+        case route(AppRoute)
+        case workspace(String)
+    }
     let session: BackendSession
     let isPresented: Bool
-    let finish: (AppRoute?, Animation) -> Void
+    let finish: (Destination?, Animation) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @FocusState private var searching: Bool
@@ -189,7 +48,7 @@ struct SearchView: View {
     @State private var dismissal: Dismissal?
     @State private var followsKeyboardOnClose = false
 
-    private struct Dismissal { let route: AppRoute? }
+    private struct Dismissal { let destination: Destination? }
     private var addsSlide: Bool { !isPresented && !reduceMotion && !followsKeyboardOnClose }
     private var needle: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var conversations: [Conversation] {
@@ -200,7 +59,8 @@ struct SearchView: View {
     }
     private var workspaces: [Workspace] {
         guard !needle.isEmpty else { return [] }
-        return session.workspaces.filter { workspace in
+        // A new chat can't start in a workspace that runs on another computer.
+        return session.workspaces.filter { $0.isReplica != true }.filter { workspace in
             workspace.name.localizedCaseInsensitiveContains(needle) || session.gitStates.first { $0.workspaceId == workspace.id }?.branch?.localizedCaseInsensitiveContains(needle) == true
         }
     }
@@ -284,7 +144,7 @@ struct SearchView: View {
                                 if visibleError != nil { Button("Try again") { Task { await search() } }.disabled(!session.isConnected || loading) }
                                 if !conversations.isEmpty { sectionTitle("Saved chats") }
                                 ForEach(conversations.filter { run in !visibleHits.contains { $0.runId == run.id } }) { run in
-                                    Button { dismiss(to: .conversation(run.id)) } label: {
+                                    Button { dismiss(to: .route(.conversation(run.id))) } label: {
                                         resultRow(title: run.displayTitle, context: place(of: run), snippet: nil, date: run.updatedAt, now: clock.date)
                                     }.buttonStyle(ChatPressStyle()).accessibilityIdentifier("search-run-\(run.id)")
                                 }
@@ -295,8 +155,8 @@ struct SearchView: View {
                             if !visibleHits.isEmpty { sectionTitle(savedOnly ? "Saved messages" : "Chats and messages") }
                             ForEach(visibleHits) { hit in
                                 Button {
-                                    if let cursor = hit.messageCursor { dismiss(to: .searchMessage(hit.runId, cursor)) }
-                                    else { dismiss(to: .conversation(hit.runId)) }
+                                    if let cursor = hit.messageCursor { dismiss(to: .route(.searchMessage(hit.runId, cursor))) }
+                                    else { dismiss(to: .route(.conversation(hit.runId))) }
                                 } label: {
                                     resultRow(title: hit.title, context: [hit.context, Experience.label(hit.mode)].compactMap { $0 }.joined(separator: " · "),
                                               snippet: hit.snippet, date: Date(timeIntervalSince1970: hit.updatedAt / 1000), now: clock.date)
@@ -330,9 +190,9 @@ struct SearchView: View {
         }
     }
 
-    private func dismiss(to route: AppRoute? = nil) {
+    private func dismiss(to destination: Destination? = nil) {
         guard isPresented, dismissal == nil else { return }
-        dismissal = Dismissal(route: route)
+        dismissal = Dismissal(destination: destination)
         searching = false
         if keyboardInset == 0 { finishDismissal() }
     }
@@ -342,7 +202,7 @@ struct SearchView: View {
         self.dismissal = nil
         followsKeyboardOnClose = keyboardDuration != nil
         let duration = reduceMotion ? 0.18 : keyboardDuration ?? 0.32
-        finish(dismissal.route, .easeInOut(duration: duration > 0 ? duration : 0.32))
+        finish(dismissal.destination, .easeInOut(duration: duration > 0 ? duration : 0.32))
     }
 
     private func overlap(with screenFrame: CGRect, in viewport: CGRect) -> CGFloat {

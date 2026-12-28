@@ -36,7 +36,6 @@ apps/ios/           # Native SwiftUI iPhone app
 apps/bridge/        # Ciphertext-only Bridge hub (Cloudflare Worker)
 packages/backend/   # Shared Electron-free backend
 packages/contracts/ # Shared wire contract: channels, WebSocket protocol, provider ids
-packages/icons/     # Shared icon shapes for desktop and iPhone
 ```
 
 Each domain module in `packages/backend/src/modules/` follows **IPC → Service → Repository → DTO**. All layers are plain object literals: no classes, no dependency injection. A module that owns no tables skips `repo` and `dto`. Electron-only adapters stay in `apps/desktop/src/main/modules/`.

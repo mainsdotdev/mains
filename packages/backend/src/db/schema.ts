@@ -162,10 +162,7 @@ export const appSettings = sqliteTable("app_settings", {
     onDelete: "set null",
   }),
 
-  // Off for fresh installs: most people start on one repo and one branch, and
-  // the isolated copy only earns its keep once several tasks run at once. The
-  // default is read at insert time only, so installs that already carry a
-  // value — including everyone seeded before this flipped — keep theirs.
+  // Legacy column retained for existing databases. Project intake ignores it.
   enableWorktrees: integer("enable_worktrees", { mode: "boolean" })
     .notNull()
     .default(false),
@@ -385,6 +382,7 @@ export const projects = sqliteTable(
     remoteOrigin: text("remote_origin"), // normalized origin URL — null for local-only projects
     defaultBranch: text("default_branch"),
     setupScript: text("setup_script"),
+    waitForSetup: integer("wait_for_setup", { mode: "boolean" }).notNull().default(false),
     runScript: text("run_script"),
     archiveScript: text("archive_script"),
     icon: text("icon"), // "icon:rocket", "emoji:🚀", or null
@@ -573,6 +571,11 @@ export const runs = sqliteTable(
       onDelete: "set null",
     }),
 
+    // A side chat has its own session and history. Only the parent is a sidebar chat.
+    sideChatParentId: text("side_chat_parent_id").references((): AnySQLiteColumn => runs.id, {
+      onDelete: "cascade",
+    }),
+
     chatSectionId: text("chat_section_id").references(() => chatSections.id, {
       onDelete: "set null",
     }),
@@ -631,6 +634,7 @@ export const runs = sqliteTable(
   },
   (t) => [
     index("idx_runs_account_created").on(t.accountId, t.createdAt),
+    index("idx_runs_side_chat_parent").on(t.sideChatParentId, t.updatedAt),
     index("idx_runs_chat_section_activity").on(t.chatSectionId, t.providerId, t.updatedAt, t.id),
     index("idx_runs_account_status").on(t.accountId, t.status),
     index("idx_runs_provider").on(t.providerId),
@@ -648,6 +652,22 @@ export const runs = sqliteTable(
       "check_runs_tool_policy_snapshot_json",
       sql`json_valid(${t.toolPolicySnapshot}) OR ${t.toolPolicySnapshot} IS NULL`,
     ),
+  ],
+);
+
+/** Native sessions left behind by in-place handoffs. Only runs.session_id can resume. */
+export const runSessionHistory = sqliteTable(
+  "run_session_history",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    runId: text("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+    providerId: text("provider_id").notNull().references(() => providers.id, { onDelete: "restrict" }),
+    sessionId: text("session_id").notNull(),
+    handedOffAt: integer("handed_off_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    index("idx_run_session_history_run").on(t.runId, t.handedOffAt),
+    uniqueIndex("uniq_run_session_history_session").on(t.providerId, t.sessionId, t.runId),
   ],
 );
 

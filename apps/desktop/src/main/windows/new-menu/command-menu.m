@@ -693,7 +693,11 @@ static MainsCommandMenu *activeMenu;
     NSTextField *detail = Text(item[@"detail"], 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
     NSString *metadata = [[@[item[@"meta"] ?: @"", item[@"shortcut"] ?: @""] filteredArrayUsingPredicate:
         [NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@"   "];
-    NSTextField *meta = Text(metadata, 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
+    static NSDictionary<NSString *, NSColor *> *statusColors;
+    if (!statusColors) statusColors = @{@"waiting": NSColor.systemOrangeColor, @"running": NSColor.systemBlueColor, @"failed": NSColor.systemRedColor};
+    NSString *status = item[@"status"] ?: @"";
+    NSColor *metaColor = statusColors[status] ?: NSColor.secondaryLabelColor;
+    NSTextField *meta = Text(metadata, 11, NSFontWeightRegular, metaColor);
     NSStackView *headline = [NSStackView stackViewWithViews:subtitle.stringValue.length ? @[title, subtitle] : @[title]];
     headline.spacing = 8;
     [subtitle setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
@@ -703,10 +707,18 @@ static MainsCommandMenu *activeMenu;
     labels.alignment = NSLayoutAttributeLeading;
     labels.spacing = 1;
     NSMutableArray<NSView *> *parts = [NSMutableArray arrayWithArray:@[badge, labels]];
+    NSString *markSymbol = @{@"waiting": @"circle.fill", @"running": @"circle"}[status];
+    NSImageView *mark = markSymbol ? [NSImageView imageViewWithImage:Symbol(markSymbol, 6)] : nil;
+    if (mark) {
+        mark.contentTintColor = metaColor;
+        [mark setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [parts addObject:mark];
+    }
     if (metadata.length) [parts addObject:meta];
     NSStackView *line = [NSStackView stackViewWithViews:parts];
     line.alignment = NSLayoutAttributeCenterY;
     line.spacing = 10;
+    if (mark) [line setCustomSpacing:5 afterView:mark];
     line.translatesAutoresizingMaskIntoConstraints = NO;
     [meta setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     [meta setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];

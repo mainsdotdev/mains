@@ -10,8 +10,9 @@ function isConversationEvent(event: RunEvent): boolean {
     const taskInput = readAssistantTaskInput(event.metadata?.assistantTaskInput);
     return !taskInput || taskInput.kind === "request";
   }
-  // Keep failures actionable while omitting provider lifecycle diagnostics.
-  if (event.type === "log") return event.metadata?.level === "warn" || event.metadata?.level === "error";
+  // Keep failures and changes to the answering model visible.
+  if (event.type === "log") return event.metadata?.level === "warn" || event.metadata?.level === "error" ||
+    event.metadata?.source === "model_refusal_fallback";
   return event.type === "tool_call" && !!event.metadata?.mcpApp;
 }
 

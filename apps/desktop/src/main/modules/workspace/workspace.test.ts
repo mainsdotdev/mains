@@ -89,7 +89,6 @@ vi.mock("../../../../../../packages/backend/src/modules/git/git.service", () => 
     isGitRepo: vi.fn(),
     importLocalRepo: vi.fn(),
     importLocalRepoDirect: vi.fn(),
-    getRemotes: vi.fn(),
     getCurrentBranch: vi.fn(),
     getDefaultBranch: vi.fn(),
     getGitDirectory: vi.fn(),
@@ -103,13 +102,6 @@ vi.mock("../../../../../../packages/backend/src/modules/git/git.service", () => 
   },
 }));
 
-vi.mock(
-  "../../../../../../packages/backend/src/modules/appSettings/appSettings.service",
-  () => ({
-  appSettingsService: { ensureSettings: vi.fn() },
-  }),
-);
-
 import {
   workspaceService,
   workspacePathExists,
@@ -118,7 +110,6 @@ import {
 import { workspaceRepo } from "../../../../../../packages/backend/src/modules/workspace/workspace.repo";
 import { projectsRepo } from "../../../../../../packages/backend/src/modules/projects/projects.repo";
 import { gitService } from "../../../../../../packages/backend/src/modules/git/git.service";
-import { appSettingsService } from "../../../../../../packages/backend/src/modules/appSettings/appSettings.service";
 import { BrowserWindow } from "electron";
 import { execFile } from "child_process";
 
@@ -1376,21 +1367,11 @@ describe("workspaceService — diffs", () => {
 // ════════════════════════════════════════════════════════════════
 // 3. Workspace intake (createFromSource)
 //
-// The intake's collaborators (git, settings) are stubbed; projects + the
-// workspace row are real against the test db. This is the locality win: the
-// worktree-vs-direct ordering, project dedup, and error mapping that used to
-// live (untestable) in the sidebar hook are now exercised through one seam.
+// Git is stubbed. Project deduplication and workspace registration use the test DB.
 // ════════════════════════════════════════════════════════════════
 
 describe("workspaceService — createFromSource (workspace intake)", () => {
   const gitMock = vi.mocked(gitService);
-  const settingsMock = vi.mocked(appSettingsService);
-
-  function setWorktrees(enabled: boolean) {
-    settingsMock.ensureSettings.mockResolvedValue({
-      enableWorktrees: enabled,
-    } as any);
-  }
 
   beforeEach(() => {
     ({ db, sqlite: _sqlite, cleanup } = createTestDb());
@@ -1413,51 +1394,7 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
     cleanup();
   });
 
-  it("folder + worktree: creates the project before the import, lands a worktree workspace", async () => {
-    setWorktrees(true);
-    gitMock.getRemotes.mockResolvedValue([
-      {
-        name: "origin",
-        fetchUrl: "https://github.com/foo/bar.git",
-        pushUrl: undefined,
-      },
-    ]);
-    gitMock.getDefaultBranch.mockResolvedValue("main");
-    gitMock.importLocalRepo.mockResolvedValue({
-      branchName: "feature/x",
-      worktreePath: "/work/worktrees/bar/apple",
-      worktreeName: "apple",
-      baseBranch: "main",
-      tracking: null,
-      ahead: 0,
-      behind: 0,
-      originUrl: "https://github.com/foo/bar.git",
-    });
-
-    const result = await workspaceService.createFromSource({
-      accountId: "default",
-      source: { kind: "folder", path: "/repos/bar" },
-    });
-    // Ordering: project resolved first, so the worktree could be named after it.
-    expect(gitMock.importLocalRepo).toHaveBeenCalledWith("/repos/bar", {
-      projectName: "bar",
-      baseBranch: "main",
-    });
-    const projects = await projectsRepo.findAll();
-    expect(projects).toHaveLength(1);
-    expect(projects[0].workspacesPath).toBe("/work/worktrees/bar");
-    expect(result.rootPath).toBe("/work/worktrees/bar/apple");
-    expect(result.projectId).toBe(projects[0].id);
-    expect(result.metadata?.worktree).toEqual({
-      enabled: true,
-      name: "apple",
-      path: "/work/worktrees/bar/apple",
-      sourcePath: "/repos/bar",
-    });
-  });
-
-  it("folder + direct: imports in place, no worktree, no workspacesPath", async () => {
-    setWorktrees(false);
+  it("folder: imports the checkout in place without a worktree", async () => {
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "main",
       sourcePath: "/repos/baz",
@@ -1486,7 +1423,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
     ["/Users/okanbalci/Desktop/og/", "og"],
     ["/Users/okanbalci/Desktop/og\\legacy", "og\\legacy"],
   ])("names an imported project after its folder: %s", async (rootPath, name) => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "master", sourcePath: rootPath, baseBranch: "master",
       tracking: null, ahead: 0, behind: 0, originUrl: null,
@@ -1503,7 +1439,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("names a Windows clone after the cloned folder", async () => {
-    setWorktrees(false);
     const rootPath = "C:\\Users\\okanbalci\\Desktop\\og";
     gitMock.cloneRepo.mockResolvedValue({
       clonedPath: rootPath, defaultBranch: "main", originUrl: "https://github.com/team/og.git",
@@ -1521,8 +1456,11 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("uses the Windows project name and worktree parent directory", async () => {
-    setWorktrees(true);
-    gitMock.getRemotes.mockResolvedValue([]);
+    const project = createProject(db, {
+      name: "og",
+      rootPath: "C:\\Users\\okanbalci\\Desktop\\og",
+      defaultBranch: null,
+    });
     gitMock.getDefaultBranch.mockResolvedValue("master");
     gitMock.importLocalRepo.mockResolvedValue({
       branchName: "feature/x", worktreePath: "C:\\Mains\\worktrees\\og\\apple",
@@ -1530,17 +1468,19 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
       ahead: 0, behind: 0, originUrl: null,
     });
     const workspace = await workspaceService.createFromSource({
-      accountId: "default", source: { kind: "folder", path: "C:\\Users\\okanbalci\\Desktop\\og" },
+      accountId: "default", source: { kind: "worktree", projectId: project.id },
     });
     expect(gitMock.importLocalRepo).toHaveBeenCalledWith("C:\\Users\\okanbalci\\Desktop\\og", {
       projectName: "og", baseBranch: "master",
     });
     expect(workspace.name).toBe("og");
-    expect((await projectsRepo.findById(workspace.projectId!))?.workspacesPath).toBe("C:\\Mains\\worktrees\\og");
+    expect(await projectsRepo.findById(project.id)).toMatchObject({
+      defaultBranch: "master",
+      workspacesPath: "C:\\Mains\\worktrees\\og",
+    });
   });
 
-  it("clone + direct: clones first, then imports the cloned path", async () => {
-    setWorktrees(false);
+  it("clone: clones first, then imports the cloned path", async () => {
     gitMock.cloneRepo.mockResolvedValue({
       clonedPath: "/clones/qux",
       defaultBranch: "main",
@@ -1570,12 +1510,13 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
       expect.any(AbortSignal),
     );
     expect(gitMock.importLocalRepoDirect).toHaveBeenCalledWith("/clones/qux");
+    expect(gitMock.importLocalRepo).not.toHaveBeenCalled();
+    expect(result.metadata?.worktree).toEqual({ enabled: false });
     expect(result.name).toBe("qux");
     expect(result.rootPath).toBe("/clones/qux");
   });
 
   it("init: fresh repo — always direct, no import, no origin", async () => {
-    setWorktrees(true); // ignored for init
     gitMock.initRepo.mockResolvedValue({
       rootPath: "/projects/newproj",
       defaultBranch: "main",
@@ -1601,7 +1542,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("dedups the project by normalized origin across two intakes", async () => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "main",
       sourcePath: "/repos/dup",
@@ -1628,7 +1568,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   it("names a deduped intake after the existing project, not its folder", async () => {
     // Importing a worktree folder of an already-imported repo: the project
     // resolves to the existing one, and the workspace should carry its name.
-    setWorktrees(false);
     gitMock.importLocalRepoDirect
       .mockResolvedValueOnce({
         branchName: "main",
@@ -1664,46 +1603,7 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
     expect(second.rootPath).toBe("/worktrees/mains/avocado-0k55");
   });
 
-  it("folder + worktree: a deduped intake is also named after the project", async () => {
-    setWorktrees(true);
-    createProject(db, {
-      id: "proj-mains",
-      accountId: "default",
-      name: "mains",
-      rootPath: "/repos/mains",
-      remoteOrigin: "github.com/foo/mains",
-      defaultBranch: "main",
-    });
-    gitMock.getRemotes.mockResolvedValue([
-      {
-        name: "origin",
-        fetchUrl: "git@github.com:foo/mains.git",
-        pushUrl: undefined,
-      },
-    ]);
-    gitMock.getDefaultBranch.mockResolvedValue("main");
-    gitMock.importLocalRepo.mockResolvedValue({
-      branchName: "feature/y",
-      worktreePath: "/work/worktrees/mains/pear",
-      worktreeName: "pear",
-      baseBranch: "main",
-      tracking: null,
-      ahead: 0,
-      behind: 0,
-      originUrl: "git@github.com:foo/mains.git",
-    });
-
-    const result = await workspaceService.createFromSource({
-      accountId: "default",
-      source: { kind: "folder", path: "/worktrees/mains/avocado-0k55" },
-    });
-
-    expect(result.projectId).toBe("proj-mains");
-    expect(result.name).toBe("mains");
-  });
-
   it("keeps the project's canonical default branch across direct intakes", async () => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect
       .mockResolvedValueOnce({
         branchName: "feature/first",
@@ -1740,8 +1640,7 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
     expect(second.baseBranch).toBe("main");
   });
 
-  it("folder + worktree: rejects a non-git folder before any DB write (no orphan project)", async () => {
-    setWorktrees(true);
+  it("folder: rejects a non-git folder before any DB write", async () => {
     gitMock.isGitRepo.mockResolvedValue(false);
 
     await expect(
@@ -1750,13 +1649,13 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
         source: { kind: "folder", path: "/repos/not-a-repo" },
       }),
     ).rejects.toThrow("Not a git repository");
+    expect(gitMock.importLocalRepoDirect).not.toHaveBeenCalled();
     expect(gitMock.importLocalRepo).not.toHaveBeenCalled();
     const projects = await projectsRepo.findAll();
     expect(projects).toHaveLength(0);
   });
 
   it("clone: skips the repo check — a fresh clone is a repo by construction", async () => {
-    setWorktrees(false);
     gitMock.cloneRepo.mockResolvedValue({
       clonedPath: "/clones/fresh",
       defaultBranch: "main",
@@ -1784,7 +1683,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("surfaces the git error message when the import fails", async () => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect.mockRejectedValue(
       new Error("Not a git repository"),
     );
@@ -1798,7 +1696,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("worktree: an additional worktree workspace for an existing project", async () => {
-    setWorktrees(false); // ignored — worktree source is always a worktree
     const project = createProject(db, {
       id: "p-wt",
       name: "bar",
@@ -1826,6 +1723,7 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
       baseBranch: "main",
     });
     expect(result.projectId).toBe("p-wt");
+    expect(result.name).toBe("bar");
     expect(result.rootPath).toBe("/work/worktrees/bar/cherry-ab12");
     expect(result.metadata?.worktree).toEqual({
       enabled: true,
@@ -1848,7 +1746,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   // exists — it must never be able to fail the import.
 
   it("records the repo's starting diff against the imported workspace", async () => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "main",
       sourcePath: "/repos/dirty",
@@ -1882,7 +1779,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("writes no diff row when the imported repo is clean", async () => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "main",
       sourcePath: "/repos/clean",
@@ -1904,7 +1800,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
   });
 
   it("still imports the repo when the diff capture fails", async () => {
-    setWorktrees(false);
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "main",
       sourcePath: "/repos/nodiff",
@@ -1930,7 +1825,6 @@ describe("workspaceService — createFromSource (workspace intake)", () => {
 
   // A fresh `init` has no commits, so there is no HEAD to anchor a diff to.
   it("still imports the repo when the repo has no HEAD to anchor to", async () => {
-    setWorktrees(false);
     gitMock.getHeadSha.mockRejectedValue(new Error("no HEAD"));
     gitMock.importLocalRepoDirect.mockResolvedValue({
       branchName: "main",

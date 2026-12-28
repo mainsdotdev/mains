@@ -2,6 +2,18 @@ import { getTableConfig, type SQLiteTable } from "drizzle-orm/sqlite-core";
 import { getTableName, is, Table } from "drizzle-orm";
 import * as schema from "../../db/schema";
 
+/** Only side chat roots require this version. Main chats keep the original row shape. */
+export const SIDE_CHAT_SCHEMA_VERSION = 6;
+export const RUN_SESSION_HISTORY_SCHEMA_VERSION = 7;
+export const BRIDGE_SCHEMA_VERSION = RUN_SESSION_HISTORY_SCHEMA_VERSION;
+
+/** Capture before migration 0062 and run records from earlier peers share the
+ * original column set. Keep exact register checks for both shapes. */
+export function bridgeRegisterColumns(table: string, register: string, hasSideChats: boolean) {
+  const columns = BRIDGE_TABLES[table].registers[register];
+  return table === "runs" && !hasSideChats ? columns?.filter(column => column !== "side_chat_parent_id") : columns;
+}
+
 export type BridgeReferenceClass = "required" | "optional" | "seeded" | "local";
 export type BridgeNaturalKeyRule = "atlas-source" | "tag-name" | "local-ordinal" | "content-hash" | "owner-scoped" | "immutable-identity" | "single-writer";
 export interface BridgeTableDefinition {
@@ -208,7 +220,8 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "projects", primaryRegister: "row",
     registers: {"row": ["id", "owner_backend_id", "account_id", "name", "root_path", "workspaces_path", "branches", "remote_origin", "default_branch", "setup_script", "run_script", "archive_script", "icon", "sort_order", "commit_instructions", "pr_instructions", "is_archived", "created_at", "updated_at"]},
-    localColumns: [], references: {"account_id": {"table": "accounts", "class": "required"}},
+    // Only the owning backend can launch the project setup script.
+    localColumns: ["wait_for_setup"], references: {"account_id": {"table": "accounts", "class": "required"}},
     uniqueIndexes: {"uniq_projects_account_origin": "owner-scoped", "uniq_projects_account_root": "owner-scoped"}, blobColumns: [],
   },
   "providers": {
@@ -265,6 +278,13 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
     localColumns: [], references: {"run_id": {"table": "runs", "class": "required"}, "entity_id": {"table": "entities", "class": "local"}},
     uniqueIndexes: {}, blobColumns: [],
   },
+  "run_session_history": {
+    class: "backend-owned", primaryKey: ["id"], idKind: "run-integer", stream: "run",
+    ownerRoot: "runs", primaryRegister: "row",
+    registers: {"row": ["id", "run_id", "provider_id", "session_id", "handed_off_at"]},
+    localColumns: [], references: {"run_id": {"table": "runs", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}},
+    uniqueIndexes: {"uniq_run_session_history_session": "single-writer"}, blobColumns: [],
+  },
   "run_turn_changes": {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "run",
     ownerRoot: "runs", primaryRegister: "row",
@@ -282,8 +302,8 @@ export const BRIDGE_TABLES: Readonly<Record<string, BridgeTableDefinition>> = {
   "runs": {
     class: "backend-owned", primaryKey: ["id"], idKind: "text", stream: "account",
     ownerRoot: "runs", primaryRegister: "row",
-    registers: {"row": ["id", "owner_backend_id", "account_id", "workspace_id", "collection_id", "space_id", "provider_id", "mode", "model", "title", "goal", "status", "system_prompt", "config_snapshot", "tool_policy_snapshot", "started_at", "ended_at", "last_error", "stop_reason", "session_id", "is_archived", "pinned_at", "created_at", "updated_at"]},
-    localColumns: ["assistant_id", "chat_section_id"], references: {"account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "chat_section_id": {"table": "chat_sections", "class": "local"}},
+    registers: {"row": ["id", "owner_backend_id", "account_id", "workspace_id", "collection_id", "space_id", "provider_id", "mode", "model", "title", "goal", "status", "system_prompt", "config_snapshot", "tool_policy_snapshot", "started_at", "ended_at", "last_error", "stop_reason", "session_id", "is_archived", "pinned_at", "created_at", "updated_at", "side_chat_parent_id"]},
+    localColumns: ["assistant_id", "chat_section_id"], references: {"side_chat_parent_id": {"table": "runs", "class": "required"}, "account_id": {"table": "accounts", "class": "required"}, "workspace_id": {"table": "workspaces", "class": "required"}, "collection_id": {"table": "collections", "class": "required"}, "space_id": {"table": "spaces", "class": "required"}, "provider_id": {"table": "providers", "class": "seeded"}, "chat_section_id": {"table": "chat_sections", "class": "local"}},
     uniqueIndexes: {}, blobColumns: [],
   },
   "spaces": {

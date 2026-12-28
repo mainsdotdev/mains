@@ -411,6 +411,18 @@ describe("reviewed workspace files", () => {
     expect(state.reviewFileStatesByWorkspace).toEqual({ [workspaceReviewKey("remote", "ws-a")]: { "a.ts": { patchId: "remote", reviewed: true, collapsed: true } } });
   });
 
+  it("keeps branch marks apart from uncommitted ones and clears both with the workspace", () => {
+    const branchKey = workspaceReviewKey(null, "ws-a", "branch");
+    expect(key).toBe(JSON.stringify(["local", "review-workspace", "ws-a"]));
+    let state = reducer(undefined, mark("a.ts"));
+    state = reducer(state, setReviewFileReviewed({ backendId: null, workspaceId: "ws-a", source: "branch", path: "b.ts", patchId: "patch-b", reviewed: true }));
+    state = reducer(state, reconcileReviewFileStates({ backendId: null, workspaceId: "ws-a", files: [] }));
+    expect(Object.keys(state.reviewFileStatesByWorkspace)).toEqual([branchKey]);
+    state = reducer(state, mark("a.ts"));
+    state = reducer(state, forgetWorkspaceUiState({ backendId: "local", workspaceId: "ws-a" }));
+    expect(state.reviewFileStatesByWorkspace).toEqual({});
+  });
+
   it("supports special file names and does not let a stale uncheck remove a newer reviewed patch", () => {
     let state = reducer(undefined, mark("__proto__"));
     state = reducer(state, mark("__proto__", "new-patch"));

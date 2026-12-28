@@ -148,5 +148,16 @@ export function useTranscriptScroll(
     if (movement < 0 && top < 200 && !atEnd && history?.hasOlder) void page("older");
     else if (movement > 0 && atEnd && history?.hasNewer) void page("newer");
   }, [container, runId, history, page, view, intent, paging]);
-  return { container, onScroll, page, onResize };
+  const landOnMessage = useCallback((target: DOMRect) => {
+    const element = container.current;
+    if (!element || scope.current !== runId) return;
+    intent.pause();
+    paging.clearAnchor();
+    element.scrollTop += target.top - element.getBoundingClientRect().top - element.clientHeight / 3;
+    offset.current = element.scrollTop;
+    if (view) rememberTranscriptPosition(view, { scrollOffset: element.scrollTop, followTail: false });
+    history?.setFollowing(false);
+  }, [history, intent, paging, runId, view]);
+
+  return { container, onScroll, page, onResize, landOnMessage };
 }

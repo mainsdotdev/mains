@@ -13,7 +13,7 @@ public struct TranscriptGeometry: Equatable, Sendable {
         self.topInset = topInset; self.bottomInset = bottomInset
     }
     /// SwiftUI's containerSize excludes its safe-area insets. The shared scroll
-    /// rules use the full scroll frame, as UIKit/React Native do.
+    /// rules use the full UIKit scroll frame.
     public init(offset: Double, content: Double, visibleFrame: Double, topInset: Double, bottomInset: Double) {
         self.init(offset: offset, content: content, frame: visibleFrame + topInset + bottomInset,
                   topInset: topInset, bottomInset: bottomInset)

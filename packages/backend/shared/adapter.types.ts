@@ -3,11 +3,12 @@
 // Agent/work runtime oriented interfaces for code-writing flows
 // ─────────────────────────────────────────────────────────────
 
-import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import type { CodexApprovalReviewer, CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
 import type { CodexConnectionResult } from "@mains/contracts/codex-connection";
 import type { CodexHookCatalog, SetCodexHookEnabledInput } from "@mains/contracts/codex-hooks";
 import type { ClaudePermissionMode } from "@mains/contracts/claude-permission-modes";
 import type { EffortLevel } from "@mains/contracts/effort-levels";
+import type { TextGenerationChoice } from "@mains/contracts/text-generation";
 import type { ModeId } from "@mains/contracts/modes";
 import type { AntigravityPermissionMode, ModelServiceTier, PiPermissionMode } from "@mains/contracts/run-settings";
 import type { StoredAttachment } from "@mains/contracts/runs";
@@ -319,7 +320,7 @@ export interface WorkRunPromptSuggestionEvent {
 }
 
 /**
- * Context-window usage snapshot, emitted at turn boundaries. Renderer-only
+ * Context-window usage snapshot, emitted during a turn or at its boundaries. Renderer-only
  * (ephemeral): used to drive a live context-fill indicator. Not persisted.
  */
 export interface WorkRunContextUsageEvent {
@@ -328,7 +329,7 @@ export interface WorkRunContextUsageEvent {
   totalTokens: number;
   /** Effective context window size for the active model. */
   maxTokens: number;
-  /** 0–100 fill percentage (as reported by the SDK). */
+  /** 0–100 fill percentage. */
   percentage: number;
   /** Model the snapshot was computed for. */
   model?: string;
@@ -590,7 +591,7 @@ export type IdleForkRequest = Omit<WorkRunForkRequest, "message" | "context" | "
 };
 
 export interface IdleForkSession {
-  /** Cursor replays the saved history on the first user message. */
+  /** A legacy Cursor fork can defer native session creation to the first message. */
   sessionId: string | null;
   model?: string | null;
 }
@@ -785,27 +786,17 @@ export interface WorkRunAdapter extends RealtimeAdapterControls {
    */
   listSkills?(workspacePath?: string): Promise<SkillInfo[]>;
 
-  /**
-   * Generate a short title for a run based on its goal and context.
-   * Used to produce a human-readable tab title instead of truncated goal text.
-   * @param goal - The user's goal/prompt for the run
-   * @param context - Optional context items provided to the run
-   * @returns Promise resolving to a short title string (3-6 words)
-   */
-  generateTitle?(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string>;
+  /** The provider names its own chats, so an automatic title waits for that name first. */
+  nativeTitles?: boolean;
 
   /**
    * Generate freeform text from a one-shot, headless prompt (single turn, no
    * tools). Used for deterministic flows that need a model-written string —
-   * e.g. a commit message or PR body — without spinning up an interactive run.
-   * @param prompt - The user prompt to complete.
-   * @param opts - Optional system instruction and model override.
+   * e.g. a chat title, commit message or PR body — without an interactive run.
+   * Drivers leave no saved chat behind when their CLI allows it.
    * @returns Promise resolving to the trimmed assistant text.
    */
-  generateText?(
-    prompt: string,
-    opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
-  ): Promise<string>;
+  generateText?(prompt: string, opts?: GenerateTextOptions): Promise<string>;
   generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
 
   /**
@@ -1068,11 +1059,8 @@ export interface ProviderDriver extends RealtimeAdapterControls {
   listModels?(): Promise<ModelInfo[]>;
   listCommands?(workspacePath?: string): Promise<CommandInfo[]>;
   listSkills?(workspacePath?: string): Promise<SkillInfo[]>;
-  generateTitle?(goal: string, context?: WorkRunContextItem[], signal?: AbortSignal): Promise<string>;
-  generateText?(
-    prompt: string,
-    opts?: { system?: string; model?: string; effort?: string; signal?: AbortSignal; isolated?: boolean },
-  ): Promise<string>;
+  readonly nativeTitles?: boolean;
+  generateText?(prompt: string, opts?: GenerateTextOptions): Promise<string>;
   generateHomeCardImage?(subject: string, model: string, signal: AbortSignal): Promise<Buffer | undefined>;
   getRateLimits?(mode?: RateLimitReadMode): Promise<RateLimitInfo | null>;
   listRealtimeVoices?(): Promise<RealtimeVoiceCatalog>;
@@ -1227,10 +1215,29 @@ export interface RateLimitWindow {
   total?: number;
 }
 
+export interface GenerateTextOptions {
+  system?: string;
+  /** Omitted: the driver's light default. A named model that fails is an error, never swapped. */
+  model?: string;
+  /** Omitted: the driver's light default for the model. */
+  effort?: EffortLevel;
+  signal?: AbortSignal;
+  /** Drop the user's own settings, tools and memory from the call. */
+  isolated?: boolean;
+  /** Longest wait for the text. Defaults to 30 seconds where the driver sets a limit. */
+  timeoutMs?: number;
+}
+
+/** Settings every provider shares. */
+export interface TextGenerationConfig {
+  /** Model and effort for chat titles, commit messages and pull requests. */
+  textGeneration?: TextGenerationChoice;
+}
+
 /**
  * Configuration for OpenAI Codex adapter
  */
-export interface CodexAdapterConfig {
+export interface CodexAdapterConfig extends TextGenerationConfig {
   /** Path to codex CLI binary (defaults to "codex" from PATH) */
   binary?: string;
   /** Optional API key. If omitted, the Codex CLI uses cached auth from ~/.codex/auth.json (via `codex` login or `codex login --device-auth`), or OPENAI_API_KEY / CODEX_API_KEY env vars */
@@ -1247,8 +1254,10 @@ export interface CodexAdapterConfig {
   voiceOrbStyle?: VoiceOrbStyle;
   /** Timeout in milliseconds */
   timeout?: number;
-  /** Approval policy passed to Codex CLI (no interactive hooks — CLI handles internally) */
+  /** When Codex requests approval. */
   approvalMode?: "untrusted" | "on-request" | "never";
+  /** Who reviews eligible requests. Omit to use the native Codex default. */
+  approvalsReviewer?: CodexApprovalReviewer;
   /** Sandbox mode for file/network isolation */
   sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
   permissionProfile?: string;
@@ -1294,7 +1303,7 @@ export interface CodexAdapterConfig {
 /**
  * Configuration for Claude Code adapter
  */
-export interface ClaudeCodeAdapterConfig {
+export interface ClaudeCodeAdapterConfig extends TextGenerationConfig {
   /** Path to claude CLI binary */
   binary?: string;
   /** API key (if not using CLI auth) */
@@ -1402,7 +1411,7 @@ export interface ClaudeCodeAdapterConfig {
 /**
  * Configuration for Cursor adapter (ACP protocol)
  */
-export interface CursorAdapterConfig {
+export interface CursorAdapterConfig extends TextGenerationConfig {
   /** Path to cursor CLI binary (defaults to "cursor" from PATH) */
   binary?: string;
   /** Optional API key. If omitted, uses cached auth from `cursor login` or CURSOR_API_KEY env var */
@@ -1430,7 +1439,7 @@ export interface CursorAdapterConfig {
  * OpenCode 2 only. The `agent` value is OpenCode's primary agent
  * (`build` or `plan`), sent as the ACP `mode` config option.
  */
-export interface OpenCodeAdapterConfig {
+export interface OpenCodeAdapterConfig extends TextGenerationConfig {
   /** Path to the opencode binary. Empty uses PATH, then ~/.opencode/bin. */
   binary?: string;
   /** Default model slug (`provider/model`), pinned by the user. */
@@ -1447,7 +1456,7 @@ export interface OpenCodeAdapterConfig {
 }
 
 /** Configuration for the Google Antigravity CLI (`agy acp`). */
-export interface AntigravityAdapterConfig {
+export interface AntigravityAdapterConfig extends TextGenerationConfig {
   binary?: string;
   defaultModel?: string;
   timeout?: number;
@@ -1456,7 +1465,7 @@ export interface AntigravityAdapterConfig {
 }
 
 /** Pi uses the CLI's own model credentials and settings. */
-export interface PiAdapterConfig {
+export interface PiAdapterConfig extends TextGenerationConfig {
   /** Native Pi thinking level. An empty preference leaves Pi in control. */
   effortLevel?: string;
   permissionMode?: PiPermissionMode;
@@ -1499,6 +1508,8 @@ export interface ModelInfo {
   version?: string;
   /** Whether this is the default model for the provider */
   isDefault?: boolean;
+  /** Writes titles, commit messages and pull requests while their model is Automatic. */
+  isTextDefault?: boolean;
   /** Model capabilities */
   capabilities?: {
     streaming?: boolean;
@@ -2204,6 +2215,8 @@ export interface PluginAppSummary {
   installed?: boolean;
   runtimeEnabled?: boolean;
   callable?: boolean;
+  /** Display-only profiles from a hosted app. Connection identifiers stay on the backend. */
+  connectedAccounts?: Array<{ displayName: string; label?: string }>;
 }
 
 export interface PluginDetail {

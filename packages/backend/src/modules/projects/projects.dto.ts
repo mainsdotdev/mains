@@ -13,6 +13,7 @@ export interface ProjectResponse extends BackendOwnership {
   remoteOrigin: string | null;
   defaultBranch: string | null;
   setupScript: string | null;
+  waitForSetup: boolean;
   runScript: string | null;
   archiveScript: string | null;
   icon: string | null;
@@ -34,6 +35,7 @@ export interface CreateProjectPayload {
   branches?: string[];
   defaultBranch?: string;
   setupScript?: string;
+  waitForSetup?: boolean;
   runScript?: string;
   archiveScript?: string;
   icon?: string;
@@ -48,7 +50,8 @@ export interface UpdateProjectPayload {
   branches?: string[];
   remoteOrigin?: string | null;
   defaultBranch?: string;
-  setupScript?: string;
+  setupScript?: string | null;
+  waitForSetup?: boolean;
   runScript?: string;
   archiveScript?: string;
   icon?: string | null;

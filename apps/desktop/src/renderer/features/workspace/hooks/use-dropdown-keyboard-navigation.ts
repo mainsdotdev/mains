@@ -5,6 +5,8 @@ interface UseDropdownKeyboardNavigationArgs {
   itemCount: number;
   disabled?: boolean;
   resetKey?: string;
+  /** Row Enter picks until the user moves. It follows rows that load later. */
+  defaultIndex?: number;
   onSelectActive: (index: number) => void;
 }
 
@@ -24,25 +26,27 @@ export function useDropdownKeyboardNavigation({
   itemCount,
   disabled = false,
   resetKey = "",
+  defaultIndex = 0,
   onSelectActive,
 }: UseDropdownKeyboardNavigationArgs) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [chosenIndex, setActiveIndex] = useState<number | null>(null);
   const [openEpoch, setOpenEpoch] = useState({ isOpen, resetKey });
 
   const maxIndex = Math.max(itemCount - 1, 0);
-  let nextIndex = activeIndex;
+  let nextIndex = chosenIndex;
 
   if (openEpoch.isOpen !== isOpen || openEpoch.resetKey !== resetKey) {
     setOpenEpoch({ isOpen, resetKey });
     if (isOpen && (!openEpoch.isOpen || openEpoch.resetKey !== resetKey)) {
-      nextIndex = 0;
+      nextIndex = null;
     }
   }
 
-  nextIndex = Math.min(nextIndex, maxIndex);
-  if (nextIndex !== activeIndex) {
+  if (nextIndex !== null) nextIndex = Math.min(nextIndex, maxIndex);
+  if (nextIndex !== chosenIndex) {
     setActiveIndex(nextIndex);
   }
+  const activeIndex = nextIndex ?? Math.min(defaultIndex, maxIndex);
 
   useEffect(() => {
     if (!isOpen || disabled || itemCount === 0) return;
@@ -52,7 +56,7 @@ export function useDropdownKeyboardNavigation({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        setActiveIndex((current) => (current + 1) % itemCount);
+        setActiveIndex((current) => ((current ?? activeIndex) + 1) % itemCount);
         return;
       }
 
@@ -60,7 +64,7 @@ export function useDropdownKeyboardNavigation({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
-        setActiveIndex((current) => (current - 1 + itemCount) % itemCount);
+        setActiveIndex((current) => ((current ?? activeIndex) - 1 + itemCount) % itemCount);
         return;
       }
 

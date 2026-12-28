@@ -28,7 +28,7 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
   const [showRemoveAlert, setShowRemoveAlert] = useState(false);
 
   const [state, dispatch] = useReducer(formReducer, initialFormState);
-  const { defaultBranch, setupScript, runScript, archiveScript, commitInstructions, prInstructions, icon, iconMode, iconColor, isIconPickerOpen, isDirty } = state;
+  const { defaultBranch, setupScript, waitForSetup, runScript, archiveScript, commitInstructions, prInstructions, icon, iconMode, iconColor, isIconPickerOpen, isDirty } = state;
 
   // Sync form state when project data loads
   if (project !== state.prevProject) {
@@ -57,7 +57,8 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
         id: project.id,
         payload: {
           defaultBranch: defaultBranch || undefined,
-          setupScript: setupScript || undefined,
+          setupScript: setupScript.trim() ? setupScript : null,
+          ...(project.waitForSetup === undefined ? {} : { waitForSetup }),
           runScript: runScript || undefined,
           archiveScript: archiveScript || undefined,
           commitInstructions: commitInstructions || undefined,
@@ -70,7 +71,7 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
     } catch (err: any) {
       toast.error(extractErrorMessage(err, "Failed to save project settings"));
     }
-  }, [saving, project, icon, iconColor, defaultBranch, setupScript, runScript, archiveScript, commitInstructions, prInstructions, updateProject]);
+  }, [saving, project, icon, iconColor, defaultBranch, setupScript, waitForSetup, runScript, archiveScript, commitInstructions, prInstructions, updateProject]);
 
   const handleImportedPrTemplate = useCallback(async (value: string) => {
     dispatch({ type: "SET_FIELD", field: "prInstructions", value });
@@ -212,6 +213,8 @@ export default function ProjectDetail({ id }: ProjectDetailProps) {
 
       <ProjectScriptsSection
         setupScript={setupScript}
+        waitForSetup={project.waitForSetup === undefined ? undefined : waitForSetup}
+        onWaitForSetupChange={(value) => dispatch({ type: "SET_WAIT_FOR_SETUP", value })}
         archiveScript={archiveScript}
         onFieldChange={setField}
       />

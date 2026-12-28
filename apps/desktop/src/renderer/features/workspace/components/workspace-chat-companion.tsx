@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Muted, Text, toast } from "@/components/ui";
+import { Muted, Text, Tooltip, toast } from "@/components/ui";
 import { chatLabel } from "@/components/layout/sidebar/chat-item";
 import { EditorToolbarHost } from "@/components/layout/split/editor-toolbar-host";
 import type { WorkspaceChatPane } from "@/components/layout/split/layout";
@@ -52,8 +52,9 @@ export function WorkspaceChatCompanion(props: Props) {
 function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace, isCurrent, onDraftBusy, providerId, visible }: Props & { providerId: string }) {
   const ws = useWorkspacePage(providerId, false, undefined, { pane, selectRun, selectSpace, isCurrent, onDraftBusy });
   const host = useContext(EditorToolbarHost);
-  const project = useSessionProject(visible ? ws.currentWorkspace ?? undefined : undefined);
-  const servers = useRunningServerSessions(visible, pane.workspaceId);
+  const sideChat = !!(pane.sideChatParentId || ws.activeRun?.sideChatParentId);
+  const project = useSessionProject(visible && !sideChat ? ws.currentWorkspace ?? undefined : undefined);
+  const servers = useRunningServerSessions(visible && !sideChat, pane.workspaceId);
   const [abort] = useAbortRunMutation();
   const { pendingApprovals, respond } = useToolApproval(ws.runs);
   const run = ws.activeRun;
@@ -62,7 +63,7 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
   useEffect(() => onTitle(title), [onTitle, title]);
   useVoiceChatPresence(visible && run?.providerId === "codex" ? run.id : null);
   const approval = pendingApprovals.find(item => item.runId === run?.id);
-  const { blockingApproval, planApproval, apply, dismiss } = usePlanApproval({
+  const { blockingApproval, planApproval, apply, dismiss, revise } = usePlanApproval({
     ws, approval, accountId, planExit: provider?.planExit,
   });
   const [followUpAnchor, setFollowUpAnchor] = useState<FollowUpAnchor | null>(null);
@@ -72,13 +73,19 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
   if (pane.runId && !run) {
     return <Muted className="p-4">{ws.runsLoaded ? "Chat unavailable." : "Opening chat…"}</Muted>;
   }
-  const canChooseProvider = ws.providerSpaces.length > 0 && (!run || supportsHandoff(run));
+  const canChooseProvider = !sideChat && ws.providerSpaces.length > 0 && (!run || supportsHandoff(run));
   const providerDisabled = ws.isLoading || ws.handoffDisabled || run?.status === "running" || run?.status === "queued";
   const showTranscript = !!run || ws.isSubmitting;
   return <ComposerOwnerContext.Provider value={ws.ownerKey}>
-    {host && createPortal(<Text as="span" size="s" weight="medium" className="flex min-w-0 select-none items-center gap-1.5 px-2" title={title}>
+    {host && createPortal(<Text as="span" size="s" weight="medium" className="flex min-w-0 select-none items-center gap-1.5 px-2">
       <RunProviderIcons provider={provider} />
-      <span className="truncate">{title}</span>
+      <span className="truncate" title={title}>{title}</span>
+      {sideChat && (
+        <Tooltip position="bottom" constrainToViewport className="max-w-60 whitespace-normal"
+          content="You can ask questions here. The agent can read project files without changing them.">
+          <Text as="span" size="xs" tone="faint" className="shrink-0">No file edits</Text>
+        </Tooltip>
+      )}
     </Text>, host)}
     <PluginLogoProvider providerId={provider.providerId}>
       <AsyncQuestionDialogProvider ownerKey={ws.ownerKey} runId={ws.activeRunId} runStatus={run?.status}
@@ -99,12 +106,14 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
               history={ws.history} issueTabs={[]} turns={ws.currentTurns} variant={provider.variant}
               onSuggestionSelect={provider.enableSuggestions ? ws.setGoal : undefined}
               onFollowUpAnchorChange={!ws.history.historical && !planApproval ? setFollowUpAnchor : undefined}
-              onApplyPlan={apply} onDismissPlan={dismiss} hasPendingPlanApproval={!!planApproval} hasPendingUserInput={!!blockingApproval} />
+              onApplyPlan={apply} onDismissPlan={dismiss} onRevisePlan={revise} pendingPlanApprovalId={planApproval?.requestId}
+              hasPendingUserInput={!!blockingApproval} />
           </div>}
           <div className={showTranscript ? CONTENT_COLUMN_GUTTER : `flex-1 ${CENTERED_COMPOSER_COLUMN}`}>
             {!showTranscript && <WorkspaceEmptyState />}
             <ComposerSlot request={blockingApproval} onRespond={respond} variant={provider.variant}>
-              <WorkspaceInput goal={ws.goal} onGoalChange={ws.setGoal} onSubmit={async (message, options) => {
+              <WorkspaceInput mode={sideChat ? "chat" : undefined} allowVoice={!sideChat} showGoalButton={!sideChat}
+                goal={ws.goal} onGoalChange={ws.setGoal} sentPrompts={ws.sentPrompts} onSubmit={async (message, options) => {
                 try { await ws.handleExecute(message, options); }
                 catch (error) {
                   if (isCurrent()) toast.error(extractErrorMessage(error, "Could not send the message."));
@@ -122,14 +131,15 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
                 workspacePath={ws.currentWorkspace.rootPath} settingsConfig={ws.conversationSettings.config}
                 settingsReady={ws.conversationSettingsReady} onSettingsConfigChange={ws.handleSettingsConfigChange}
                 uploadedFiles={ws.uploadedFiles} onUploadedFilesChange={ws.setUploadedFiles}
-                additionalDirectories={ws.additionalDirectories} onAdditionalDirectoriesChange={ws.setAdditionalDirectories}
+                additionalDirectories={sideChat ? undefined : ws.additionalDirectories}
+                onAdditionalDirectoriesChange={sideChat ? undefined : ws.setAdditionalDirectories}
                 onStop={() => { if (run) void abort(run.id); }} runQueue={ws.runQueue}
                 isNewRunTabActive={ws.showNewRunTab} layout={showTranscript ? undefined : "centered"}
                 followUpAnchor={followUpAnchor}
                 followUpTurn={provider.supportsFollowUpSuggestions && !ws.history.historical && !planApproval ? ws.currentTurns.at(-1) : undefined} />
             </ComposerSlot>
           </div>
-          {visible && <div className="pointer-events-none absolute inset-0">
+          {visible && !sideChat && <div className="pointer-events-none absolute inset-0">
             <SessionPanel inCompanionPane allowSessionDetails providerId={provider.providerId}
               runId={run?.id ?? null} project={project} serverSessions={servers} />
           </div>}

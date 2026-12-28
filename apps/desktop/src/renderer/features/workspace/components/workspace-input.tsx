@@ -3,8 +3,10 @@ import { useGetAccountQuery } from "@/lib/redux/api";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { useAssistantOverviewQuery } from "@/lib/redux/api/assistantsApi";
 import { useAtlasLibraryQuery } from "@/lib/redux/api/atlasApi";
+import { useListMentionableChatsQuery } from "@/lib/redux/api/runsApi";
 import { allowsAssistantMentions, type Assistant } from "@mains/contracts/assistants";
 import { atlasPageMentionToken, type AtlasPageMention } from "@mains/contracts/atlas";
+import { CHAT_MENTION_LIMIT_ERROR, chatMentionToken, MAX_CHAT_MENTIONS, type ChatMention, type MentionableChat } from "@mains/contracts/chat-mentions";
 import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
 import { useOpenAtlasPage } from "@/features/atlas/hooks/use-open-atlas-page";
 import { AssistantAvatar, assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
@@ -33,8 +35,11 @@ import type { ContextCodeSelection } from "@/features/workspace/lib/composer-con
 import { useComposerContext } from "../hooks/use-composer-context";
 import { useRegisterCurrentChatDraft } from "../hooks/use-current-chat-draft";
 import { useOpenFileInEditor } from "../hooks/use-open-file-in-editor";
+import { useOpenChatMention } from "../hooks/use-open-chat-mention";
 import { useOpenComposerMention } from "../hooks/use-open-composer-mention";
-import { composerSkillDestination } from "../lib/composer-mention";
+import { usePromptRecall } from "../hooks/use-prompt-recall";
+import { chatMentionLabel, composerSkillDestination, skillMentionToken } from "../lib/composer-mention";
+import type { SentPrompt } from "../lib/sent-prompts";
 import {
   AsciiSpinner,
   Button,
@@ -60,6 +65,7 @@ import {
   UnifiedContextDropdown,
   type UnifiedContextTrigger,
 } from "@/features/workspace/components/unified-context-dropdown";
+import { ChatMentionIcon } from "./chat-mention-icon";
 import { ContextChips } from "./context-chips";
 import { ComposerQueueCard } from "./composer-run-queue";
 import type { ComposerRunQueue } from "../hooks/use-composer-run-queue";
@@ -71,6 +77,7 @@ import { InputToolbar } from "./input-toolbar";
 import { useHandoffPicker, type HandoffTargets } from "./handoff-model-select";
 import type { ComposerHandoff } from "../lib/run-handoff";
 import { ContextUsageRing } from "./context-usage-meter";
+import { ProviderUsageContent } from "@/features/settings/components/provider-usage-tooltip";
 import {
   ProviderAuthNotice,
   ProviderCliUpdateNotice,
@@ -96,7 +103,11 @@ import { CONTENT_COLUMN_WIDTH } from "../lib/content-column";
 
 const EMPTY_UPLOADED_FILES: UploadedFile[] = [];
 const EMPTY_DIRECTORIES: string[] = [];
-const ATLAS_MENTION_SEARCH_DELAY_MS = 180;
+const NO_SENT_PROMPTS: readonly SentPrompt[] = [];
+const MENTION_SEARCH_DELAY_MS = 180;
+const RECENT_CHAT_SUGGESTIONS = 3;
+const MATCHING_CHAT_SUGGESTIONS = 5;
+const NO_CHATS: readonly MentionableChat[] = [];
 
 function assistantChip(token: string, name: string, id: string, avatar?: Assistant["avatar"]): RichSkillChipData {
   return { name: token, displayName: name, token, clickable: false, scope: "assistant", iconSize: "md",
@@ -113,6 +124,12 @@ function atlasPageChip(page: AtlasPageMention): RichSkillChipData {
     clickable: true,
     icon: <AtlasPageIcon icon={page.icon} className="size-3.5 text-sm" />,
   };
+}
+
+function chatChip(chat: ChatMention): RichSkillChipData {
+  const token = chatMentionToken(chat.runId);
+  return { name: token, token, displayName: chatMentionLabel(chat.title), clickable: true,
+    icon: <ChatMentionIcon providerId={chat.providerId} /> };
 }
 
 function directoryName(folderPath: string): string {
@@ -154,12 +171,6 @@ function codeSelectionChipLabel(sel: ContextCodeSelection): string {
     : `${sel.fileName}:${sel.startLine}-${sel.endLine}`;
 }
 
-function skillMentionToken(skill: { name: string; displayName?: string; scope?: string }): string {
-  return skill.scope === "computer"
-    ? `@${skill.displayName || skill.name}`
-    : `$${skill.name}`;
-}
-
 interface UnifiedMenuState {
   visible: boolean;
   filter: string;
@@ -175,6 +186,8 @@ interface WorkspaceInputProps {
   runQueue?: ComposerRunQueue;
   goal: string;
   onGoalChange: (value: string) => void;
+  /** The target chat's typed prompts, oldest first. ↑ and ↓ step through them. */
+  sentPrompts?: readonly SentPrompt[];
   onSubmit: (message?: string, options?: { handoff: ComposerHandoff }) => void | Promise<unknown>;
   handoffTargets?: HandoffTargets;
   disabled?: boolean;
@@ -234,6 +247,7 @@ export function WorkspaceInput({
   runQueue,
   goal,
   onGoalChange,
+  sentPrompts = NO_SENT_PROMPTS,
   onSubmit,
   disabled = false,
   suspended = false,
@@ -309,6 +323,8 @@ export function WorkspaceInput({
     skills: contextSkills,
     assistants: contextAssistants,
     atlasPages: contextAtlasPages,
+    chats: contextChats,
+    chatSelections,
     codeSelections: contextCodeSelections,
     browserSelections: contextBrowserSelections,
     add: addContext,
@@ -330,13 +346,16 @@ export function WorkspaceInput({
   const openFile = useOpenFileInEditor();
   const openSkillMention = useOpenComposerMention(contextSkills, activeProviderId);
   const openAtlasPage = useOpenAtlasPage();
+  const openChat = useOpenChatMention();
   const openInlineMention = useCallback((name: string) => {
     const page = contextAtlasPages.find((entry) => atlasPageMentionToken(entry.pageId) === name);
     if (page) return openAtlasPage(page.pageId);
+    const chat = contextChats.find((entry) => chatMentionToken(entry.runId) === name);
+    if (chat) return openChat(chat.runId);
     return openSkillMention(name);
-  }, [contextAtlasPages, openAtlasPage, openSkillMention]);
+  }, [contextAtlasPages, openAtlasPage, contextChats, openChat, openSkillMention]);
   const mentionRun = isNewRunTabActive ? undefined : activeRun;
-  const canMentionMates = !assistantComposer && !mentionRun?.isReplica &&
+  const canMentionMates = !assistantComposer && !mentionRun?.sideChatParentId && !mentionRun?.isReplica &&
     allowsAssistantMentions(mentionRun?.mode ?? effectiveMode, mentionRun?.assistantId);
   const { data: account, currentData: atlasAccount } = useGetAccountQuery();
   const { currentData: assistantOverview } = useAssistantOverviewQuery(account?.id ?? "", {
@@ -422,6 +441,14 @@ export function WorkspaceInput({
     return () => cancelAnimationFrame(id);
   }, [disabled, suspended, isNewRunTabActive, focusedPane, newChatFocusKey]);
 
+  // Adding a passage only moves focus. The editor owns the draft and caret.
+  const selectionCount = useRef(chatSelections.length);
+  useEffect(() => {
+    const added = chatSelections.length > selectionCount.current;
+    selectionCount.current = chatSelections.length;
+    if (added && focusedPane && !suspended && !disabled) inputRef.current?.focus();
+  }, [chatSelections.length, focusedPane, suspended, disabled]);
+
   // Interactive visualizations never submit autonomously. A drill-down action
   // places its proposed follow-up in the composer so the user can review,
   // edit, and explicitly send it.
@@ -460,27 +487,41 @@ export function WorkspaceInput({
     goal, files: uploadedFiles, addContext, onGoalChange, onFilesChange: onUploadedFilesChange,
   });
 
-  const wantsAtlasPages = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica && liveAtlasPages &&
+  const searchesMentions = !!atlasAccount && !disabled && !suspended && !mentionRun?.isReplica &&
     unifiedMenu.visible && unifiedMenu.trigger === "@";
-  const atlasFilter = unifiedMenu.filter.trim();
-  const [atlasQuery, setAtlasQuery] = useState("");
+  const wantsAtlasPages = searchesMentions && liveAtlasPages;
+  const wantsChats = searchesMentions && !assistantComposer && attachmentMode === "all";
+  const mentionFilter = unifiedMenu.filter.trim();
+  const [mentionQuery, setMentionQuery] = useState("");
   useEffect(() => {
-    if (!wantsAtlasPages || !atlasFilter || atlasQuery === atlasFilter) return;
-    const timer = setTimeout(() => setAtlasQuery(atlasFilter), ATLAS_MENTION_SEARCH_DELAY_MS);
+    if (!searchesMentions || !mentionFilter || mentionQuery === mentionFilter) return;
+    const timer = setTimeout(() => setMentionQuery(mentionFilter), MENTION_SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [wantsAtlasPages, atlasFilter, atlasQuery]);
-  const waitingForAtlasQuery = wantsAtlasPages && !!atlasFilter && atlasFilter !== atlasQuery;
+  }, [searchesMentions, mentionFilter, mentionQuery]);
+  const waitingForMentionQuery = searchesMentions && !!mentionFilter && mentionFilter !== mentionQuery;
   const atlasLibrary = useAtlasLibraryQuery({
     accountId: atlasAccount?.id ?? "",
     type: "page",
     scope: "saved",
-    query: atlasFilter || undefined,
-  }, { skip: !wantsAtlasPages || waitingForAtlasQuery });
-  const atlasSuggestions = useMemo(() => wantsAtlasPages && !waitingForAtlasQuery
+    query: mentionFilter || undefined,
+  }, { skip: !wantsAtlasPages || waitingForMentionQuery });
+  const atlasSuggestions = useMemo(() => wantsAtlasPages && !waitingForMentionQuery
     ? (atlasLibrary.currentData?.items ?? []).flatMap(({ saved }) => saved?.kind === "page"
       ? [{ pageId: saved.id, title: saved.title, icon: saved.metadata?.icon ?? undefined }]
       : [])
-    : [], [wantsAtlasPages, waitingForAtlasQuery, atlasLibrary.currentData]);
+    : [], [wantsAtlasPages, waitingForMentionQuery, atlasLibrary.currentData]);
+
+  const selectedCollectionId = useAppSelector(state => state.workspace.selectedCollectionId);
+  const mentionableChats = useListMentionableChatsQuery({
+    accountId: atlasAccount?.id ?? "",
+    query: mentionFilter || undefined,
+    // A chat knows its own project. A new one is placed by the open project or collection.
+    ...(mentionRun ? { runId: mentionRun.id } : {
+      workspacePath, collectionId: effectiveMode === "developer" ? undefined : selectedCollectionId ?? undefined,
+    }),
+    limit: mentionFilter ? MATCHING_CHAT_SUGGESTIONS : RECENT_CHAT_SUGGESTIONS,
+  }, { skip: !wantsChats || waitingForMentionQuery });
+  const chatSuggestions = wantsChats && !waitingForMentionQuery ? mentionableChats.currentData ?? NO_CHATS : NO_CHATS;
 
   const selectAtlasPage = (page: AtlasPageMention) => {
     const existing = contextAtlasPages.find((entry) => entry.pageId === page.pageId);
@@ -492,6 +533,23 @@ export function WorkspaceInput({
       onGoalChange(next);
     }
     if (!existing) addContext({ kind: "atlas-page", ...page });
+  };
+
+  const selectChat = ({ runId, title, providerId: chatProviderId }: MentionableChat) => {
+    const existing = contextChats.find((entry) => entry.runId === runId);
+    if (!existing && contextChats.length >= MAX_CHAT_MENTIONS) {
+      toast.error(CHAT_MENTION_LIMIT_ERROR);
+      return;
+    }
+    const chat = { runId, title, providerId: chatProviderId };
+    const chip = chatChip(existing ?? chat);
+    const replaced = inputRef.current?.replaceTokenWithSkillChip("@", chip, false);
+    if (!replaced) {
+      const next = replaceMentionInGoal(goal, "@", unifiedMenu.filter, `${chip.token} `);
+      if (next === null) return;
+      onGoalChange(next);
+    }
+    if (!existing) addContext({ kind: "chat", ...chat });
   };
 
   const selectAssistant = (assistant: Assistant) => {
@@ -708,6 +766,7 @@ export function WorkspaceInput({
     const m = new Map<string, RichSkillChipData>();
     for (const assistant of contextAssistants) m.set(assistant.token, assistantChip(assistant.token, assistant.name, assistant.assistantId, assistantOverview?.assistants.find(a => a.id === assistant.assistantId)?.avatar));
     for (const page of contextAtlasPages) m.set(atlasPageMentionToken(page.pageId), atlasPageChip(page));
+    for (const chat of contextChats) m.set(chatMentionToken(chat.runId), chatChip(chat));
     for (const s of contextSkills) {
       m.set(skillMentionToken(s), {
         name: s.name,
@@ -721,7 +780,7 @@ export function WorkspaceInput({
       });
     }
     return m;
-  }, [contextSkills, contextAssistants, contextAtlasPages, assistantOverview]);
+  }, [contextSkills, contextAssistants, contextAtlasPages, contextChats, assistantOverview]);
 
   const fileChipMap = useMemo(() => {
     const m = new Map<string, RichFileChipData>();
@@ -770,11 +829,12 @@ export function WorkspaceInput({
       const present = new Set(names);
       for (const assistant of contextAssistants) if (!present.has(assistant.token)) removeContext(assistant);
       for (const page of contextAtlasPages) if (!present.has(atlasPageMentionToken(page.pageId))) removeContext(page);
+      for (const chat of contextChats) if (!present.has(chatMentionToken(chat.runId))) removeContext(chat);
       for (const skill of contextSkillsRef.current) {
         if (!present.has(skill.name)) removeContext(skill);
       }
     },
-    [removeContext, contextAssistants, contextAtlasPages],
+    [removeContext, contextAssistants, contextAtlasPages, contextChats],
   );
 
   const handleFileChipsChange = useCallback(
@@ -872,9 +932,9 @@ export function WorkspaceInput({
     voice.state.runId, voice.state.phase, activeRun?.id, unifiedMenu.visible, goal, addAdditionalDirectory,
     pickAdditionalDirectory, onGoalChange, onSubmit]);
 
+  const draftKey = `${splitOwner ?? composerOwner}:${isNewRunTabActive ? "new" : activeRun?.id ?? "new"}`;
   const dictation = useComposerDictation({
-    goal, onGoalChange, onSubmit: handleSubmit, editor: inputRef,
-    draftKey: `${splitOwner ?? composerOwner}:${isNewRunTabActive ? "new" : activeRun?.id ?? "new"}`,
+    goal, onGoalChange, onSubmit: handleSubmit, editor: inputRef, draftKey,
     enabled: !disabled && !suspended && layout !== "floating",
   });
   const dictating = dictation.phase !== "idle";
@@ -884,6 +944,16 @@ export function WorkspaceInput({
     releaseDictation();
     handleGoalChange(value);
   }, [releaseDictation, handleGoalChange]);
+
+  const handleRecall = useCallback((prompt: SentPrompt | null) => {
+    // Text first: a mention that arrives before its token would be appended.
+    onGoalChange(prompt?.text ?? "");
+    prompt?.mentions.forEach(addContext);
+  }, [onGoalChange, addContext]);
+  const recallPrompt = usePromptRecall({
+    prompts: sentPrompts, draftKey, goal, onRecall: handleRecall,
+    enabled: !suspended && !dictating && !runQueue?.editing,
+  });
 
   const [isFileDragOver, setIsFileDragOver] = useState(false);
 
@@ -1235,7 +1305,8 @@ export function WorkspaceInput({
       >
         {layout !== "floating" && contextUsage && (
           <div className="absolute left-full bottom-2.5 ml-3 z-10">
-            <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext} />
+            <ContextUsageRing key={activeRun?.id} usage={contextUsage} compactContext={compactContext}
+              detailsFooter={activeRun?.providerId === "antigravity" ? <ProviderUsageContent providerId="antigravity" /> : undefined} />
           </div>
         )}
         {sendTarget && (
@@ -1302,6 +1373,7 @@ export function WorkspaceInput({
               onSkillChipClick={openInlineMention}
               onCaretContextChange={handleCaretContext}
               onPasteFiles={handlePasteFiles}
+              onRecall={recallPrompt}
               skillChipMap={skillChipMap}
               fileChipMap={fileChipMap}
               codeChipMap={codeChipMap}
@@ -1327,8 +1399,11 @@ export function WorkspaceInput({
               assistantOverview={canMentionMates ? assistantOverview : undefined}
               onSelectAssistant={canMentionMates ? selectAssistant : undefined}
               atlasPages={atlasSuggestions}
-              isLoadingAtlasPages={wantsAtlasPages && (waitingForAtlasQuery || atlasLibrary.isFetching)}
+              isLoadingAtlasPages={wantsAtlasPages && (waitingForMentionQuery || atlasLibrary.isFetching)}
               onSelectAtlasPage={selectAtlasPage}
+              chats={chatSuggestions}
+              isLoadingChats={wantsChats && (waitingForMentionQuery || mentionableChats.isFetching)}
+              onSelectChat={selectChat}
               skills={providerSkills}
               isLoadingSkills={isLoadingSkills}
               onSelectCommand={handleSlashCommandSelect}

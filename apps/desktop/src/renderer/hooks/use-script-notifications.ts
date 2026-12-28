@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { WORKTREE_CANCELED } from "@mains/contracts/workspace-intake";
 import { appEvents } from "@/lib/transport";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { workspaceApi } from "@/lib/redux/api/workspaceApi";
@@ -15,7 +16,7 @@ export function useScriptNotifications(): void {
     return appEvents.workspace.onScriptComplete((data) => {
       dispatch(workspaceApi.util.invalidateTags(["Workspaces"]));
 
-      if (!data.success) {
+      if (!data.success && data.error !== WORKTREE_CANCELED) {
         toast.error(`${data.script === "setup" ? "Setup" : "Archive"} script failed${data.error ? `: ${data.error}` : ""}`);
       }
     });

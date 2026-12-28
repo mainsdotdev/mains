@@ -1,5 +1,5 @@
-import type { CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
-import { codexPermissionBlockReason, codexPermissionValue } from "@mains/contracts/codex-permissions";
+import type { CodexApprovalReviewer, CodexPermissionCatalog } from "@mains/contracts/codex-permissions";
+import { codexPermissionBlockReason, codexPermissionValue, isCodexApprovalReviewer } from "@mains/contracts/codex-permissions";
 import type { CodexAppServer } from "./codex-app-server.client";
 import type { PermissionProfileSummary } from "./codex-app-server-protocol/generated/v2/PermissionProfileSummary";
 
@@ -14,7 +14,7 @@ export async function readCodexPermissions(server: CodexAppServer, cwd?: string)
         throw new Error("Codex returned an invalid managed permission policy.");
       }
       const policy = result.requirements;
-      for (const values of [policy?.allowedSandboxModes, policy?.allowedApprovalPolicies]) {
+      for (const values of [policy?.allowedSandboxModes, policy?.allowedApprovalPolicies, policy?.allowedApprovalsReviewers]) {
         if (values != null && !Array.isArray(values)) throw new Error("Codex returned an invalid managed permission allowlist.");
       }
       if (policy?.allowedPermissionProfiles != null && (typeof policy.allowedPermissionProfiles !== "object" || Array.isArray(policy.allowedPermissionProfiles))) {
@@ -49,14 +49,24 @@ export async function readCodexPermissions(server: CodexAppServer, cwd?: string)
     })),
     allowedSandboxModes: requirements?.allowedSandboxModes ?? null,
     allowedApprovalPolicies: requirements?.allowedApprovalPolicies?.filter((policy): policy is Exclude<typeof policy, object> => typeof policy === "string") ?? null,
+    allowedApprovalsReviewers: requirements?.allowedApprovalsReviewers
+      ?.map((reviewer) => reviewer === "guardian_subagent" ? "auto_review" : reviewer)
+      .filter(isCodexApprovalReviewer) ?? null,
     requiresNamedProfile: allowed != null,
   };
 }
 
-export function validateCodexPermissions(catalog: CodexPermissionCatalog, config: { permissionProfile?: unknown; sandboxMode?: unknown }, approvalPolicy: string): void {
+export function validateCodexPermissions(
+  catalog: CodexPermissionCatalog,
+  config: { permissionProfile?: unknown; sandboxMode?: unknown; approvalsReviewer?: CodexApprovalReviewer },
+  approvalPolicy: string,
+): void {
   const blocked = codexPermissionBlockReason(catalog, codexPermissionValue(config));
   if (blocked) throw new Error(blocked);
   if (catalog.allowedApprovalPolicies && !catalog.allowedApprovalPolicies.includes(approvalPolicy)) {
     throw new Error("Your managed Codex policy does not allow this approval policy. Choose an allowed policy in Codex settings.");
+  }
+  if (config.approvalsReviewer && catalog.allowedApprovalsReviewers && !catalog.allowedApprovalsReviewers.includes(config.approvalsReviewer)) {
+    throw new Error("Your managed Codex policy does not allow this approval reviewer. Choose Codex Default or another reviewer in Codex settings.");
   }
 }

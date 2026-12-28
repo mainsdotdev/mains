@@ -2,7 +2,7 @@ import { isBridgeRetiredRunDelete, type BridgeEnvelope, type BridgeLogRecord, ty
 import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
 import { FIXED_SPACE_IDS } from "@mains/contracts/spaces";
 import { bridgeRecordKeys } from "./bridge.crypto";
-import { BRIDGE_TABLES, RETIRED_BRIDGE_TABLES } from "./bridge.records";
+import { BRIDGE_TABLES, RETIRED_BRIDGE_TABLES, SIDE_CHAT_SCHEMA_VERSION, bridgeRegisterColumns } from "./bridge.records";
 import { aliasSet, canonicalPk, clockOf, compareClock, definition, deleted, getClock, headerClock, isAtlas, quote, rowWhere, syncedTables, type RowClock, type SqlRow } from "./bridge.sql";
 import { bestClock, captureExisting, inScope, normalizeCompositeIdentity, physicalPk, portableValues, readRow, type BridgeStore, type PreparedRecord } from "./bridge.store";
 import { ownerSql } from "./bridge.capture";
@@ -41,8 +41,12 @@ export function verifyEnvelope(store: BridgeStore, envelope: BridgeEnvelope) {
   if (def && (def.stream === "account" ? header.stream !== "account" : !header.runId || header.stream !== `run:${header.runId}`)) throw new Error("Invalid Bridge stream");
   if (header.op === "upsert" && "values" in body && def && body.schemaVersion <= store.schemaVersion) {
     if (header.retention !== def.retention) throw new Error("Invalid Bridge retention policy");
-    const columns = def.registers[body.register];
+    const columns = bridgeRegisterColumns(body.table, body.register, body.schemaVersion >= SIDE_CHAT_SCHEMA_VERSION);
     if (!columns || Object.keys(body.values).length !== columns.length || columns.some((column) => !(column in body.values))) throw new Error("Invalid Bridge register columns");
+    if (body.table === "runs" && body.values.side_chat_parent_id != null) {
+      const parent = body.values.side_chat_parent_id;
+      if (typeof parent !== "string" || !parent || parent === body.pk) throw new Error("Invalid Bridge side chat parent");
+    }
     if (body.blobRefs.some((ref) => !columns.includes(ref.column) || (ref.kind === "value"
       ? body.schemaVersion < 4 || body.values[ref.column] !== null || def.primaryKey.includes(ref.column) || !!def.references[ref.column] || ref.column === "owner_backend_id" || ref.sourcePath !== undefined
       : !def.blobColumns.includes(ref.column)))) throw new Error("Invalid Bridge blob column");
@@ -227,6 +231,16 @@ function materialize(store: BridgeStore, table: string, pk: string, owner: strin
     if (contenders[0] !== pk) values.source_key = null;
   }
   const existing = readRow(store, table, pk, owner);
+  if (table === "runs") {
+    const parentId = values.side_chat_parent_id ?? null;
+    if (existing && existing.side_chat_parent_id !== parentId) throw new BridgeRecordRejected("Bridge chat parent cannot change");
+    if (parentId !== null) {
+      const parent = readRow(store, "runs", String(parentId));
+      if (!parent || parent.side_chat_parent_id != null || parent.account_id !== values.account_id ||
+          !values.workspace_id || parent.workspace_id !== values.workspace_id || parent.mode !== "developer" || values.mode !== "developer")
+        throw new BridgeRecordRejected("Bridge side chat must belong to a main chat in the same workspace");
+    }
+  }
   if (table === "atlas_item_tags") {
     const item = store.sqlite.prepare("SELECT account_id FROM atlas_items WHERE id=?").get(values.item_id) as SqlRow | undefined;
     const tag = store.sqlite.prepare("SELECT account_id FROM atlas_tags WHERE id=?").get(values.tag_id) as SqlRow | undefined;

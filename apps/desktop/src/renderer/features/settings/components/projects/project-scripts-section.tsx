@@ -1,13 +1,15 @@
-import { Textarea } from "@/components/ui";
+import { Textarea, Toggle } from "@/components/ui";
 import { SettingsSection, SettingsRow, SettingsDivider } from "../settings-layout";
 
 interface ProjectScriptsSectionProps {
   setupScript: string;
+  waitForSetup?: boolean;
+  onWaitForSetupChange: (value: boolean) => void;
   archiveScript: string;
   onFieldChange: (field: "setupScript" | "archiveScript", value: string) => void;
 }
 
-export function ProjectScriptsSection({ setupScript, archiveScript, onFieldChange }: ProjectScriptsSectionProps) {
+export function ProjectScriptsSection({ setupScript, waitForSetup, onWaitForSetupChange, archiveScript, onFieldChange }: ProjectScriptsSectionProps) {
   return (
     <SettingsSection title="Scripts">
       <SettingsRow
@@ -37,6 +39,17 @@ export function ProjectScriptsSection({ setupScript, archiveScript, onFieldChang
           className="not-dark:bg-primary-200/60 not-dark:placeholder:text-primary-600"
         />
       </SettingsRow>
+      {waitForSetup !== undefined && (
+        <>
+          <SettingsDivider />
+          <SettingsRow
+            title="Wait for setup"
+            description="Start the agent in a new worktree only after setup succeeds. Leave off to run both in parallel."
+          >
+            <Toggle aria-label="Wait for setup" enabled={waitForSetup} onChange={onWaitForSetupChange} />
+          </SettingsRow>
+        </>
+      )}
     </SettingsSection>
   );
 }

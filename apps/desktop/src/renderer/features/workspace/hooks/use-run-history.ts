@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { ReadRunHistoryPayload } from "@mains/contracts/runs";
+import type { ReadRunHistoryPayload, RunHistoryCursor } from "@mains/contracts/runs";
 import { EMPTY_HISTORY, beginHistoryWindow, completeHistoryWindow, failHistoryWindow, followHistoryWindow,
   historyWindowRequest, createHistoryRequests, type HistoryWindowState as HistoryState } from "@mains/contracts/transcript-history";
 import type { RunTurn } from "@/lib/redux/api";
@@ -22,6 +22,7 @@ export interface TranscriptHistory {
   loadOlder(): Promise<void>;
   loadNewer(): Promise<void>;
   loadLatest(): Promise<void>;
+  loadAt?(cursor: RunHistoryCursor, signal: AbortSignal): Promise<void>;
   retry(): Promise<void>;
   setFollowing(following: boolean): void;
 }
@@ -46,31 +47,37 @@ export function useRunHistory(cache: ReturnType<typeof createRunCache>, activeRu
     setStates(stateRef.current);
   }, []);
 
-  const load = useCallback((runId: string, direction: ReadRunHistoryPayload["direction"] = "refresh") => {
+  const load = useCallback((runId: string, direction: ReadRunHistoryPayload["direction"] = "refresh",
+    jump?: { cursor: RunHistoryCursor; signal: AbortSignal }) => {
     if (attached.current !== cache) return Promise.resolve();
     return requests.run(runId, cache, direction, async (signal) => {
+      if (jump?.signal.aborted) return;
       const initial = cache.isLoaded(runId) ? stateRef.current[runId] ?? EMPTY_HISTORY : EMPTY_HISTORY;
-      const request = historyWindowRequest(runId, initial, direction);
+      const request: ReadRunHistoryPayload = jump
+        ? { runId, direction: "newer", cursor: jump.cursor, deferToolOutput: true }
+        : historyWindowRequest(runId, initial, direction);
       update(runId, beginHistoryWindow(initial, request.direction));
       try {
         const read = async (base?: string) => {
           const response = await appApi.runs.getHistory({
             ...request, historySync: base ? { version: 1, base } : { version: 1 },
           });
-          if (signal.aborted) return;
+          if (signal.aborted || jump?.signal.aborted) return;
           if (!response.success) throw new Error(response.error);
           const mapped = mapHistoryPage(response.data, runId, pages.get(runId), base);
           return mapped ? { page: response.data, mapped } : undefined;
         };
         let accepted = await read(historySyncBase(request, pages.get(runId)));
-        if (!accepted && !signal.aborted) {
+        if (!accepted && !signal.aborted && !jump?.signal.aborted) {
           const previous = pages.get(runId);
           if (previous) previous.token = undefined;
           accepted = await read();
         }
         if (signal.aborted) return;
+        if (jump?.signal.aborted) { update(runId, initial); return; }
         if (!accepted) throw new Error("Invalid conversation history response");
         const { page, mapped } = accepted;
+        if (jump && !page.artifacts.some(artifact => artifact.id === jump.cursor.id)) throw new Error("Message unavailable");
         const allowed = cache.touch(runId);
         // Only an already retained window can be evicted. Other conversations
         // may still be preparing their independent first page.
@@ -95,6 +102,11 @@ export function useRunHistory(cache: ReturnType<typeof createRunCache>, activeRu
           request.direction === "latest" ? ++latestSequence.current : initial.latestRevision));
       } catch (error) {
         if (signal.aborted) return;
+        if (jump) {
+          update(runId, initial);
+          if (!jump.signal.aborted) throw error;
+          return;
+        }
         const previous = pages.get(runId);
         if (previous) previous.token = undefined;
         update(runId, failHistoryWindow(stateRef.current[runId] ?? initial, request.direction, error));
@@ -154,6 +166,7 @@ export function useRunHistory(cache: ReturnType<typeof createRunCache>, activeRu
     loadOlder: () => activeRunId ? load(activeRunId, "older") : Promise.resolve(),
     loadNewer: () => activeRunId ? load(activeRunId, "newer") : Promise.resolve(),
     loadLatest: () => activeRunId ? load(activeRunId, "latest") : Promise.resolve(),
+    loadAt: (cursor, signal) => activeRunId ? load(activeRunId, "newer", { cursor, signal }) : Promise.resolve(),
     retry: () => activeRunId ? load(activeRunId, stateRef.current[activeRunId]?.retryDirection ?? "refresh") : Promise.resolve(),
     setFollowing: (value) => {
       if (!activeRunId) return;

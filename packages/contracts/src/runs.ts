@@ -26,8 +26,12 @@ export function modeLabel(mode: ModeId): string {
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
 export type RunTurnStatus = "active" | "completed";
 
+export const SIDE_CHAT_CAPABILITY = "sideChats";
+
 /** Recent conversations in one mode, optionally scoped to a provider, Page and Space. */
 export interface RunExperienceOptions {
+  /** Only return this chat's children. Ordinary lists exclude them. */
+  sideChatParentId?: string;
   accountId: string;
   providerId?: string;
   mode: ModeId;
@@ -169,6 +173,7 @@ export interface RunSteerResponse {
 export type ToolCallStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface RunResponse {
+  sideChatParentId?: string;
   /** Paired devices should hide fork actions for unsupported or not-yet-started sessions. */
   forkUnavailable?: boolean;
   handoffUnavailable?: boolean;
@@ -582,9 +587,8 @@ export interface RunPullRequestCreatedEvent {
 }
 
 /**
- * `runs:ephemeralEvent` push — an in-memory artifact snapshot used while an
- * agent message is still being written. It is never persisted or replayed;
- * clients recover from the normal run snapshot after reconnecting.
+ * `runs:ephemeralEvent` carries live message, thought and tool progress snapshots.
+ * Clients discard these on disconnect and recover from normal run history.
  */
 export interface RunEphemeralEvent {
   runId: string;
@@ -607,6 +611,13 @@ export interface RunUpdatedEvent {
 
 export type ApprovalKind = "tool_approval" | "ask_user" | "elicitation";
 
+/** JSON-encoded in the approval response's answer field for opted-in questions. */
+export interface StructuredQuestionAnswer {
+  type: "mains/question-answer";
+  selectedOptions: string[];
+  customAnswer?: string;
+}
+
 /** The `runs:toolApprovalRequest` push — an agent waiting on the user. */
 export interface ToolApprovalRequest {
   requestId: string;
@@ -620,6 +631,7 @@ export interface ToolApprovalRequest {
   question?: string;
   options?: { label: string; description?: string }[];
   multiSelect?: boolean;
+  questionAnswerFormat?: "structured";
   /** The question also accepts a free-form "Other" answer. */
   isOther?: boolean;
   isSecret?: boolean;
@@ -635,6 +647,8 @@ export interface ToolApprovalRequest {
   defaultToNo?: boolean;
   /** Only this call can be approved; offer no persistent permission grant. */
   suppressAlwaysAllowRule?: boolean;
+  /** The provider can remember this exact shell command and directory for the conversation. */
+  sessionApprovalScope?: "command";
   /** Claude could not run its Auto check. A person must review this call. */
   autoModeUnchecked?: boolean;
   timestamp: number;
@@ -653,7 +667,8 @@ export interface ToolApprovalResolvedEvent {
 /**
  * Body of `runs:toolApprovalResponse`. `answer` formats mirror the desktop's
  * dialog: chosen option labels joined with ", " or free text for a question;
- * "acceptForSession" to allow a tool for the rest of the run; a JSON object
+ * a JSON-encoded StructuredQuestionAnswer for questions that opt in;
+ * "acceptForSession" to allow a tool at the request's session scope; a JSON object
  * string for an elicitation form; "cancel" with approved: false to cancel it.
  */
 export interface ToolApprovalResponse {

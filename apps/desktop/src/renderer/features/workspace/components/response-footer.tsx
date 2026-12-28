@@ -1,17 +1,20 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { AddChatQuoteContext } from "@/components/layout/split/context";
 import { Button, CopyButton, Text } from "@/components/ui";
-import { Fork } from "@/components/ui/icons";
+import { Chat, Fork } from "@/components/ui/icons";
 import { formatAbsoluteDate } from "@/lib/format-date";
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
-export function ResponseFooter({ content, receivedAt, duration, onFork, revealOnHover = false }: {
+export function ResponseFooter({ content, receivedAt, duration, onFork, sideChatParentId, revealOnHover = false }: {
   content: string;
   receivedAt?: Date | number;
   duration?: ReactNode;
   onFork?: () => void;
+  sideChatParentId?: string;
   revealOnHover?: boolean;
 }) {
+  const addQuote = useContext(AddChatQuoteContext);
   const date = receivedAt === undefined ? undefined : new Date(receivedAt);
   const showTime = date !== undefined && Number.isFinite(date.getTime());
   if (!content && !showTime && !duration && !onFork) return null;
@@ -23,6 +26,12 @@ export function ResponseFooter({ content, receivedAt, duration, onFork, revealOn
       <CopyButton text={content} tooltip="Copy response" variant="bare"
         className="flex items-center gap-1 hover:text-primary-900 dark:hover:text-primary-100 transition-colors cursor-pointer" />
     </>}
+    {sideChatParentId && content && addQuote && (
+      <Button variant="secondary" className="min-h-6 shrink-0 gap-1.5 rounded-lg px-2 py-0.5 text-xs"
+        onClick={() => addQuote(sideChatParentId, content)}>
+        <Chat aria-hidden className="size-3.5" />Add to main chat
+      </Button>
+    )}
     {onFork && <Button tooltip="Fork from here" aria-label="Fork from here" onClick={onFork}
       className="flex items-center gap-1 ml-0.5 hover:text-primary-900 dark:hover:text-primary-100 transition-colors cursor-pointer">
       <Fork className="size-3.5 rotate-90" />

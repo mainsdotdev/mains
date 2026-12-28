@@ -21,17 +21,6 @@ import {
   useGetProviderRateLimitsQuery,
 } from "@/lib/redux/api";
 import { buildClaudeUsageRows } from "../lib/claude-usage";
-import { CLAUDE_PERMISSION_MODES } from "@/lib/provider-modes";
-import {
-  DEFAULT_CLAUDE_PERMISSION_MODE,
-  type ClaudePermissionMode,
-} from "../../../../shared/claude-permission-modes";
-
-const SETTINGS_PERMISSION_MODES = CLAUDE_PERMISSION_MODES.map((mode) => ({
-  value: mode.value,
-  label: mode.label,
-  description: mode.description,
-}));
 
 const OUTPUT_STYLE_OPTIONS = [
   {
@@ -89,7 +78,6 @@ export default function ClaudeSettings() {
     });
   const usageRows = buildClaudeUsageRows(rateLimits);
 
-  const permissionMode = config.permissionMode ?? DEFAULT_CLAUDE_PERMISSION_MODE;
   const outputStyle = config.outputStyle ?? "";
   const outputStyleOptions = OUTPUT_STYLE_OPTIONS.some(
     (option) => option.value === outputStyle,
@@ -100,11 +88,6 @@ export default function ClaudeSettings() {
         { value: outputStyle, label: outputStyle, description: "Custom output style" },
       ];
   const selectedSchemaName = selectedSchemaLabel(config);
-
-  const handlePermissionModeChange = async (mode: ClaudePermissionMode) => {
-    if (!provider || updating) return;
-    await updateConfig({ permissionMode: mode });
-  };
 
   const openPath = (targetPath: string) => {
     window.api.shell.openPath(targetPath);
@@ -147,19 +130,7 @@ export default function ClaudeSettings() {
 
       <HomeCardSettings providerId={PROVIDER_IDS.claude} providerEnabled={provider?.isEnabled === true} />
 
-      <SettingsSection  title="Configuration">
-        <SettingsRow
-          {...SETTINGS_SEARCH.claude.permissions}
-          description="Controls how the agent handles tool permissions during runs."
-        >
-          <Select
-            value={permissionMode}
-            aria-label="Permission mode"
-            options={SETTINGS_PERMISSION_MODES}
-            onChange={handlePermissionModeChange}
-          />
-        </SettingsRow>
-        <SettingsDivider />
+      <SettingsSection title="Configuration">
         <SettingsRow
           {...SETTINGS_SEARCH.claude.outputStyle}
           description={

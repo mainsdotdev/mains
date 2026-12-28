@@ -60,6 +60,7 @@ describe("OpenCode ACP projection", () => {
     ], "openai/gpt-5");
     expect(models.map((model) => model.id)).toEqual(["anthropic/claude-sonnet-5", "openai/gpt-5"]);
     expect(models.find((model) => model.isDefault)?.id).toBe("openai/gpt-5");
+    expect(models.filter((model) => model.isTextDefault).map((model) => model.id)).toEqual(["openai/gpt-5"]);
   });
 
   it("attaches effort only to the model those variants belong to", () => {

@@ -1,3 +1,4 @@
+import { prReviewNeedsBody, type PrReviewDecision } from "@mains/contracts/pull-requests";
 import type { PrMergeMethod, PrRefInput, PullRequestDetail } from "@/lib/redux/api/pullRequestsApi";
 import { pullRequestKey } from "./pull-request-link";
 
@@ -7,7 +8,8 @@ export type PrAction =
   | { kind: "comment"; body: string }
   | { kind: "resolve"; threadId: string; resolved: boolean }
   | { kind: "reply"; threadId: string; body: string }
-  | { kind: "review"; path: string; line: number; side: "left" | "right"; body: string };
+  | { kind: "review"; path: string; line: number; side: "left" | "right"; body: string }
+  | { kind: "submitReview"; decision: PrReviewDecision; body: string; headOid: string };
 
 export interface PrActionContext {
   prRef: PrRefInput;
@@ -28,6 +30,8 @@ export function allowsPrAction(context: PrActionContext, action: PrAction): bool
     case "ready": return detail.state === "open" && detail.isDraft && detail.viewerCanUpdate && !!detail.nodeId;
     case "comment": return !!action.body.trim();
     case "review": return !!action.body.trim() && !!action.path && Number.isSafeInteger(action.line) && action.line > 0;
+    case "submitReview": return detail.viewerDidAuthor === false && !!action.headOid &&
+      (!!action.body.trim() || !prReviewNeedsBody(action.decision));
     case "reply": return !!action.body.trim() && detail.reviewThreads.some((thread) => thread.id === action.threadId);
     case "resolve": return detail.reviewThreads.some((thread) => thread.id === action.threadId &&
       thread.isResolved !== action.resolved && (action.resolved ? thread.viewerCanResolve : thread.viewerCanUnresolve));

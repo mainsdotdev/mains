@@ -38,3 +38,22 @@ it("never applies an old plan acknowledgement to a replacement card", async () =
   await act(async () => { finish({ status: "applied" }); });
   expect(screen.queryByText("Applied")).toBeNull(); expect(screen.getByText("Replacement")).toBeTruthy();
 });
+
+it("sends revision feedback for the live Grok plan and keeps it available on failure", async () => {
+  const revise = vi.fn().mockRejectedValueOnce(new Error("Retry feedback")).mockResolvedValueOnce({ status: "dismissed" });
+  const nativePlan = { ...event, metadata: { ...event.metadata, planApprovalRequestId: "grok-plan" } };
+  render(<PlanDisplay event={nativePlan} interactionMode="live-approval" hasPendingApproval isRunActive
+    onApplyPlan={vi.fn()} onRevisePlan={revise} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Request Changes" }));
+  const feedback = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Revision feedback" });
+  const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Request Changes" });
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(feedback, { target: { value: "Add an acceptance test.\nKeep the existing schema." } });
+  fireEvent.click(submit);
+  await screen.findByText("Retry feedback");
+  expect(revise).toHaveBeenCalledWith(42, feedback.value);
+  fireEvent.click(submit);
+  await screen.findByText("Changes requested");
+  expect(revise).toHaveBeenCalledTimes(2);
+});

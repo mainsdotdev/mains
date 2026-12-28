@@ -1,8 +1,8 @@
-// Only consumes the already-sanitized, checked-in Expo fixture. No desktop DB,
+// Only consumes the already-sanitized, checked-in demo seed. No desktop DB,
 // credential store, provider, network or real workspace is accessed.
 import fs from 'node:fs';
 const root = new URL('../', import.meta.url);
-const source = new URL('../../mobile/src/backend/demo/demo-snapshot.json', import.meta.url);
+const source = new URL('fixtures/demo-snapshot.json', import.meta.url);
 const seed = JSON.parse(fs.readFileSync(source, 'utf8'));
 const model = (id, displayName, description, levels, isDefault = false) => ({
   id, displayName, description, isDefault,
@@ -61,9 +61,9 @@ const output = new URL('Sources/MainsCore/Resources/DemoSnapshot.json', root);
 const content = JSON.stringify(seed) + '\n';
 if (process.argv.includes('--check')) {
   if (!fs.existsSync(output) || fs.readFileSync(output,'utf8') !== content) throw new Error('Run node scripts/sync-demo.mjs');
-  console.log('Verified native demo fixture against the Expo source');
+  console.log('Verified bundled demo fixture against the local seed');
 } else {
   fs.mkdirSync(new URL('./',output),{recursive:true});
   fs.writeFileSync(output,content);
-  console.log('Generated native demo fixture from the Expo source');
+  console.log('Generated bundled demo fixture from the local seed');
 }

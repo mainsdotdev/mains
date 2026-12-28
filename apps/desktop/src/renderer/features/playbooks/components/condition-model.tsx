@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { PlaybookModel } from "@mains/contracts/playbooks";
-import { LEGACY_COPILOT_PROVIDER_ID } from "@mains/contracts/provider-ids";
+import { isIsolatedTextProviderId } from "@mains/contracts/provider-ids";
 import { Button, Modal, ModalHeader, Muted, Select } from "@/components/ui";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { useGetProviderModelsQuery, useGetProvidersQuery } from "@/lib/redux/api/providersApi";
@@ -9,11 +9,11 @@ import { useUpdateAppSettingsMutation } from "@/lib/redux/api/appSettingsApi";
 const empty = { providerId: "", model: "" };
 
 export function ConditionModel({ initial, onClose }: { initial?: PlaybookModel | null; onClose?: () => void }) {
-  const [choice, setChoice] = useState(initial ?? empty);
+  const [choice, setChoice] = useState(initial && isIsolatedTextProviderId(initial.providerId) ? initial : empty);
   const [update, state] = useUpdateAppSettingsMutation();
   const providers = useGetProvidersQuery();
   const models = useGetProviderModelsQuery(choice.providerId, { skip: !choice.providerId });
-  const options = (providers.data ?? []).filter(p => p.isEnabled && p.id !== LEGACY_COPILOT_PROVIDER_ID)
+  const options = (providers.data ?? []).filter(p => p.isEnabled && isIsolatedTextProviderId(p.id))
     .map(p => ({ value: p.id, label: getProviderVariantById(p.id)?.label ?? p.displayName }));
   const available = (models.currentData ?? []).map(m => ({ value: m.id, label: m.displayName }));
   const valid = options.some(p => p.value === choice.providerId) && available.some(m => m.value === choice.model);
@@ -29,7 +29,7 @@ export function ConditionModel({ initial, onClose }: { initial?: PlaybookModel |
     if (canSave) void save(choice);
   }}>
     <Select aria-label="Agent Condition provider" placeholder="Choose a provider" value={choice.providerId}
-      options={options} emptyMessage="No enabled providers" onChange={providerId => setChoice({ providerId, model: "" })} />
+      options={options} emptyMessage="Enable Claude or Codex first" onChange={providerId => setChoice({ providerId, model: "" })} />
     <Select aria-label="Agent Condition model" placeholder="Choose a model" value={choice.model}
       options={available} disabled={!choice.providerId || models.isFetching} emptyMessage="No available models"
       onChange={model => setChoice({ ...choice, model })} searchable />

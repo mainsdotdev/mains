@@ -107,6 +107,7 @@ interface XtermTerminalProps {
   /** Workspace PTYs outlive their views; login PTYs remain temporary. */
   persistent?: boolean;
   focused?: boolean;
+  onTerminalChange?: (terminal: Terminal | null) => void;
   /** Undefined asks the backend to start the PTY in its own home directory. */
   rootPath?: string;
   panelBackground?: boolean;
@@ -119,6 +120,7 @@ export function XtermTerminal({
   id,
   persistent = false,
   focused = false,
+  onTerminalChange,
   rootPath,
   panelBackground = false,
   pendingCommand,
@@ -189,6 +191,7 @@ export function XtermTerminal({
     termRef.current = term;
 
     term.open(container);
+    onTerminalChange?.(term);
 
     const attachment = createTerminalAttachment();
     let frame = 0;
@@ -292,6 +295,7 @@ export function XtermTerminal({
       removeDataListener();
       removeExitListener();
       removeStatus();
+      onTerminalChange?.(null);
       term.dispose();
       // Hiding, changing tabs/workspaces, and renderer reloads only detach a
       // managed view. Stop actions and backend shutdown own PTY destruction.
@@ -300,7 +304,7 @@ export function XtermTerminal({
       fitRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, rootPath, persistent, transport, retry]);
+  }, [id, rootPath, persistent, transport, retry, onTerminalChange]);
 
   useEffect(() => {
     if (focused && connection?.attachment.ready) termRef.current?.focus();

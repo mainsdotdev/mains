@@ -24,6 +24,7 @@ const CATEGORY_ORDER: readonly KeyboardShortcutCategory[] = [
   "Projects",
   "Browser",
   "Editor",
+  "Terminal",
 ];
 
 function ShortcutKeys({ binding }: { binding: string | null }) {

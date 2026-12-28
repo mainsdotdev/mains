@@ -151,10 +151,6 @@ public struct PendingMessage: Sendable {
     public var id: String { commandID }
     public var isSteering: Bool { channel == "runs:steer" }
     public var isQueueOwned: Bool { queueInputID != nil }
-    public func startsConversation(spaceID: String, workspaceID: String?, collectionID: String? = nil) -> Bool {
-        channel == "runs:execute" && payload["spaceId"].string == spaceID &&
-            payload["workspaceId"].string == workspaceID && payload["collectionId"].string == collectionID
-    }
     func matches(_ artifact: Artifact) -> Bool {
         guard let runID else { return false }
         guard artifact.runId == runID, artifact.kind == "user-prompt" else { return false }
@@ -172,7 +168,6 @@ public final class BackendSession {
     public private(set) var pendingConversationAction: PendingConversationAction?
     private var pendingConversationShare: PendingConversationShareChange?
     public private(set) var pendingWorkspaceAction: PendingWorkspaceAction?
-    public private(set) var retiredWorkspace: RetiredWorkspace?
     public private(set) var pendingPlanDecision: PendingPlanDecision?
     private var confirmedPlanDecision: (runID: String, planID: Int, status: PlanProposal.Status)?
     private struct GoalChangeAttempt {
@@ -411,11 +406,7 @@ public final class BackendSession {
     @ObservationIgnored private var endpointIndex = 0
     @ObservationIgnored private var blocked: ConnectionState?
     @ObservationIgnored private var drafts: [String: ConversationDraft] = [:]
-    private struct HomeDraftScope: Hashable {
-        let owner: TextDraftKey.Owner
-        let id: String
-    }
-    @ObservationIgnored private var homeDrafts: [HomeDraftScope: ConversationDraft] = [:]
+    @ObservationIgnored private var homeDrafts: [String: ConversationDraft] = [:]
     @ObservationIgnored private lazy var runQueues = RunQueueController(session: self)
     @ObservationIgnored private var remoteQueueRead: Task<Void, Never>?
     @ObservationIgnored private var remoteQueuePoll: Task<Void, Never>?
@@ -743,21 +734,10 @@ public final class BackendSession {
         return draft
     }
 
-    public func homeDraft(for spaceID: String, workspaceID: String? = nil) -> ConversationDraft {
-        if let workspaceID {
-            return homeDraft(scope: .init(owner: .workspace, id: "\(spaceID.utf8.count):\(spaceID)\(workspaceID)"))
-        }
-        return homeDraft(scope: .init(owner: .home, id: spaceID))
-    }
-
-    public func homeDraft(for spaceID: String, collectionID: String) -> ConversationDraft {
-        homeDraft(scope: .init(owner: .collection, id: "\(spaceID.utf8.count):\(spaceID)\(collectionID)"))
-    }
-
-    private func homeDraft(scope: HomeDraftScope) -> ConversationDraft {
-        if let draft = homeDrafts[scope] { return draft }
-        let draft = makeDraft(owner: scope.owner, id: scope.id)
-        homeDrafts[scope] = draft
+    public func homeDraft(for spaceID: String) -> ConversationDraft {
+        if let draft = homeDrafts[spaceID] { return draft }
+        let draft = makeDraft(owner: .home, id: spaceID)
+        homeDrafts[spaceID] = draft
         return draft
     }
 
@@ -873,25 +853,20 @@ public final class BackendSession {
         saveCache()
     }
 
-    public func switchDraftProvider(from sourceID: String, to spaceID: String, mode: String,
-                                    workspaceID: String? = nil, collectionID: String? = nil) throws {
+    public func switchDraftProvider(from sourceID: String, to spaceID: String, mode: String) throws {
         guard selectedSpaceID == sourceID, sourceID != spaceID, !sending, pendingMessage?.status != .uncertain,
               let destination = draftSpaces(mode: mode).first(where: { $0.id == spaceID }) else {
             throw MainsError.server("This provider is no longer available.")
         }
-        func draft(_ id: String) -> ConversationDraft {
-            if let collectionID { return homeDraft(for: id, collectionID: collectionID) }
-            return homeDraft(for: id, workspaceID: workspaceID)
-        }
-        let source = draft(sourceID), target = draft(spaceID)
+        let source = homeDraft(for: sourceID), target = homeDraft(for: spaceID)
         guard !source.isSending, !target.isSending, !source.hasContent || !target.hasContent else {
             throw MainsError.server("This provider already has a draft here. Clear the current message before switching.")
         }
         try setSpaceMode(mode, spaceID: spaceID)
-        if workspaceID == nil && collectionID == nil { homeTargets[spaceID] = homeTargets[sourceID] }
+        homeTargets[spaceID] = homeTargets[sourceID]
         if source.hasContent {
             source.transfer(to: target)
-            let workspace = mode == "developer" ? workspaceID ?? homeTargets[spaceID]?.workspaceID : nil
+            let workspace = mode == "developer" ? homeTargets[spaceID]?.workspaceID : nil
             target.synchronizeContext(contextScope(providerID: destination.providerId, workspaceID: workspace))
         }
         selectSpace(spaceID)
@@ -2076,7 +2051,7 @@ public final class BackendSession {
     private func resetProjection() {
         pendingConversationAction = nil; retiredConversation = nil; conversationActionRevision = 0
         pendingConversationShare = nil
-        pendingWorkspaceAction = nil; retiredWorkspace = nil; workspaceActionRevision = 0
+        pendingWorkspaceAction = nil; workspaceActionRevision = 0
         pendingPlanDecision = nil; confirmedPlanDecision = nil
         pendingGoalChange = nil
         #if MAINS_GPT_LIVE || SWIFT_PACKAGE
@@ -2336,9 +2311,8 @@ public final class BackendSession {
         return result
     }
     private static func contextRead(_ candidate: any BackendTransport, _ channel: String, _ args: [JSONValue]) async -> Result<JSONValue, Error> {
-        // Discovery may start Codex and read its installed-plugin catalogue.
-        // Use the same deadline as the React Native transport, not the short
-        // ordinary-read default; no mutation/retry deadline changes here.
+        // Discovery gets 30 seconds because it may start Codex and read its
+        // installed-plugin catalogue.
         do { return .success(try await candidate.invoke(channel, args: args, timeout: 30)) } catch { return .failure(error) }
     }
 
@@ -3285,7 +3259,6 @@ public final class BackendSession {
                 for spaceID in Array(homeTargets.keys) where homeTargets[spaceID]?.workspaceID == attempt.workspaceID {
                     homeTargets[spaceID]?.workspaceID = nil
                 }
-                retiredWorkspace = .init(id: attempt.id, workspaceID: attempt.workspaceID)
                 saveCache()
             }
             await refresh()

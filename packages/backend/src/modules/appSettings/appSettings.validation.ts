@@ -1,4 +1,5 @@
 import { isSeededSpaceId, type OnboardingSpaceSelection } from "@mains/contracts/spaces";
+import { isIsolatedTextProviderId } from "@mains/contracts/provider-ids";
 import type { AppSettingsPatch } from "./appSettings.dto";
 
 // ─────────────────────────────────────────────────────────────
@@ -8,7 +9,6 @@ import type { AppSettingsPatch } from "./appSettings.dto";
 // ─────────────────────────────────────────────────────────────
 const MUTABLE_FIELDS = new Set<keyof AppSettingsPatch>([
   "activeSpaceId",
-  "enableWorktrees",
   "showToolCalls",
   "preventSleepDuringRuns",
   "notifyOnRunComplete",
@@ -30,6 +30,7 @@ export function sanitizeAppSettingsPatch(
           [providerId, model].some(s => s.length > 200 || s !== s.trim() || /\p{Cc}/u.test(s))) {
         throw new Error("Choose a provider and model for Condition");
       }
+      if (providerId && !isIsolatedTextProviderId(providerId)) throw new Error("Choose Claude or Codex for Condition");
       out.playbookCondition = { providerId, model };
     }
     if (MUTABLE_FIELDS.has(key as keyof AppSettingsPatch)) {
@@ -41,13 +42,12 @@ export function sanitizeAppSettingsPatch(
 
 export function validateOnboardingSelection(input: unknown): OnboardingSpaceSelection {
   if (!input || typeof input !== "object") throw new Error("Missing onboarding choices");
-  const { providerSpaces, enableWorktrees, notifyOnRunComplete } =
+  const { providerSpaces, notifyOnRunComplete } =
     input as Partial<OnboardingSpaceSelection>;
   if (
     !providerSpaces ||
     typeof providerSpaces !== "object" ||
     Array.isArray(providerSpaces) ||
-    typeof enableWorktrees !== "boolean" ||
     typeof notifyOnRunComplete !== "boolean"
   ) {
     throw new Error("Invalid onboarding choices");
@@ -58,5 +58,5 @@ export function validateOnboardingSelection(input: unknown): OnboardingSpaceSele
   )) {
     throw new Error("Choose at least one available provider");
   }
-  return { providerSpaces: Object.fromEntries(entries), enableWorktrees, notifyOnRunComplete };
+  return { providerSpaces: Object.fromEntries(entries), notifyOnRunComplete };
 }

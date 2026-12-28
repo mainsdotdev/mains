@@ -6,7 +6,9 @@ import {
   Bash,
   Box,
   BrowserCursor,
+  Chat,
   Check,
+  Clock,
   Edit,
   EnterPlan,
   ExitPlan,
@@ -118,6 +120,24 @@ export const REGISTER_TOOLS: BuiltinTool[] = [
     category: "Deliverables",
     icon: <Export className="size-4" />,
     aliases: ["registerdeliverable"],
+  },
+];
+
+/** Conversation and workspace tools share their labels across MCP and native providers. */
+export const CHAT_TOOLS: BuiltinTool[] = [
+  {
+    displayName: "Wait for workspace setup",
+    groupKey: "waitforworkspacesetup",
+    category: "Workspace",
+    icon: <Clock className="size-4" />,
+    aliases: ["waitforworkspacesetup"],
+  },
+  {
+    displayName: "Read chat",
+    groupKey: "readchat",
+    category: "Chats",
+    icon: <Chat className="size-4" />,
+    aliases: ["readchat"],
   },
 ];
 
@@ -557,6 +577,11 @@ export const PHRASES_BY_GROUP_KEY: Record<string, ToolPhrase> = {
     many: "tried to browse Atlas covers",
     rank: 30,
   },
+  waitforworkspacesetup: { one: "waited for workspace setup", many: "waited for workspace setup", rank: 10 },
+  "waitforworkspacesetup:failed": { one: "tried to check workspace setup", many: "tried to check workspace setup", rank: 10 },
+  readchat: { one: "read a chat", many: "read chats", rank: 30 },
+  "readchat:failed": { one: "tried to read a chat", many: "tried to read chats", rank: 30 },
+
   // Setup / intent — what the agent reached for before doing the work.
   skill: { one: "loaded a tool", many: "loaded tools", rank: 10 },
   intent: { one: "stated its intent", many: "stated its intent", rank: 10 },

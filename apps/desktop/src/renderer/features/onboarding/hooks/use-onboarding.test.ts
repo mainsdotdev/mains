@@ -32,7 +32,7 @@ import appSettingsReducer, {
 import workspaceReducer from "@/lib/redux/slices/workspaceSlice";
 import backendsReducer from "@/lib/redux/slices/backendsSlice";
 import { OnboardingScreen } from "../components/onboarding-screen";
-import { useOnboarding } from "./use-onboarding";
+import { ONBOARDING_STEPS, useOnboarding } from "./use-onboarding";
 import { AgentsStep } from "../components/agents-step";
 import { onboardingProviders } from "../lib/onboarding-state";
 import { spaceApi, type Space } from "@/lib/redux/api/spaceApi";
@@ -98,7 +98,6 @@ function createHarness(
   let settings = {
     id: "settings",
     activeSpaceId: options.activeSpaceId ?? "claude",
-    enableWorktrees: true,
     notifyOnRunComplete: true,
   } as AppSettings;
   let detected: DetectedClis = {
@@ -229,7 +228,7 @@ async function availableProviderCheckbox(view: ReturnType<typeof render>, name: 
 }
 
 function moveToLastStep(result: { current: ReturnType<typeof useOnboarding> }) {
-  for (let index = 0; index < 6 && !result.current.isLastStep; index++)
+  for (let index = 0; index < ONBOARDING_STEPS.length && !result.current.isLastStep; index++)
     act(() => result.current.goNext());
   expect(result.current.step).toBe("notifications");
   expect(result.current.isLastStep).toBe(true);
@@ -457,7 +456,7 @@ describe("onboarding flow", () => {
     expect(view.queryByRole("button", { name: "Update CLI" })).toBeNull();
   });
 
-  it("defaults worktrees off after settings load and lets a failed read be retried", async () => {
+  it("lets a failed settings read be retried on the notifications step", async () => {
     const options = { failSettings: true };
     const harness = createHarness(options);
     const { result } = renderHook(useOnboarding, { wrapper: harness.wrapper });
@@ -467,12 +466,11 @@ describe("onboarding flow", () => {
     act(() => result.current.goNext());
     act(() => result.current.goNext());
     act(() => result.current.goNext());
-    expect(result.current.step).toBe("worktrees");
+    expect(result.current.step).toBe("notifications");
     expect(result.current.canContinue).toBe(false);
     options.failSettings = false;
     act(() => result.current.retrySettings());
     await waitFor(() => expect(result.current.canContinue).toBe(true));
-    expect(result.current.enableWorktrees).toBe(false);
     expect(result.current.notifyOnRunComplete).toBe(true);
   });
 
@@ -494,20 +492,18 @@ describe("onboarding flow", () => {
       { wrapper: harness.wrapper },
     );
     await waitFor(() => expect(result.current.flow.settingsReady).toBe(true));
-    expect(result.current.flow.enableWorktrees).toBe(false);
     expect(result.current.flow.notifyOnRunComplete).toBe(true);
     act(() => result.current.flow.goNext());
     await selectAvailableProvider({ get current() { return result.current.flow; } }, "codex");
     act(() => {
       result.current.flow.changeTheme("dark");
       result.current.flow.choosePreset("codex");
-      result.current.flow.changeWorktrees(true);
       result.current.flow.changeNotifications(false);
     });
     act(() => result.current.flow.goNext());
     act(() => result.current.flow.goBack());
     expect(result.current.flow.startingProvider).toBe("codex");
-    expect(result.current.flow.enableWorktrees).toBe(true);
+    expect(result.current.flow.notifyOnRunComplete).toBe(false);
     expect(
       harness.store.getState().appSettings.appTheme.default.dark.theme,
     ).toBe("mains");
@@ -541,7 +537,6 @@ describe("onboarding flow", () => {
     ).toEqual([
       {
         providerSpaces: { codex: "codex" },
-        enableWorktrees: true,
         notifyOnRunComplete: false,
       },
     ]);
@@ -592,12 +587,12 @@ describe("onboarding flow", () => {
     const harness = createHarness();
     const { result } = renderHook(() => useOnboarding(beforeComplete), { wrapper: harness.wrapper });
     await selectAvailableProvider(result);
-    act(() => result.current.changeWorktrees(true));
+    act(() => result.current.changeNotifications(false));
     moveToLastStep(result);
     act(() => result.current.goNext());
     await waitFor(() => expect(result.current.saveError).toBeTruthy());
     expect(result.current.isCompleting).toBe(false);
-    expect(result.current.enableWorktrees).toBe(true);
+    expect(result.current.notifyOnRunComplete).toBe(false);
     expect(harness.store.getState().appSettings.onboardingCompleted).toBe(false);
     act(() => result.current.goNext());
     await waitFor(() => expect(harness.store.getState().appSettings.onboardingCompleted).toBe(true));
@@ -647,7 +642,7 @@ describe("onboarding flow", () => {
     const harness = createHarness(options);
     const { result } = renderHook(useOnboarding, { wrapper: harness.wrapper });
     await selectAvailableProvider(result);
-    act(() => result.current.changeWorktrees(true));
+    act(() => result.current.changeNotifications(false));
     moveToLastStep(result);
     act(() => result.current.goNext());
     await waitFor(() =>
@@ -657,7 +652,7 @@ describe("onboarding flow", () => {
       false,
     );
     expect(result.current.step).toBe("notifications");
-    expect(result.current.enableWorktrees).toBe(true);
+    expect(result.current.notifyOnRunComplete).toBe(false);
     options.failSave = false;
     act(() => result.current.goNext());
     await waitFor(() =>
@@ -720,11 +715,9 @@ describe("onboarding flow", () => {
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
     await view.findByRole("radio", { name: "Light" });
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
-    await view.findByRole("radio", { name: /^Yes, use my current checkout\./ });
-    fireEvent.click(view.getByRole("button", { name: "Continue" }));
     const finish = await view.findByRole("button", { name: "Get started" });
     const progress = view.getByRole("progressbar");
-    expect(progress.getAttribute("aria-valuetext")).toBe("Step 6 of 6");
+    expect(progress.getAttribute("aria-valuetext")).toBe("Step 5 of 5");
     expect(progress.style.getPropertyValue("--step-progress")).toBe("100%");
     expect(view.queryByLabelText("Reserved card")).toBeNull();
     fireEvent.click(finish);
@@ -770,8 +763,8 @@ describe("onboarding flow", () => {
 
     await view.findByRole("button", { name: "Install CLI" });
     expect(view.getByRole("progressbar").firstElementChild).toBe(wave);
-    expect(progress.getAttribute("aria-valuetext")).toBe("Step 3 of 6");
-    expect(progress.style.getPropertyValue("--step-progress")).toBe("50%");
+    expect(progress.getAttribute("aria-valuetext")).toBe("Step 3 of 5");
+    expect(progress.style.getPropertyValue("--step-progress")).toBe("60%");
     expect(view.getByRole("button", { name: "Copy command" })).toBeTruthy();
     expect(view.getByRole("button", { name: "Set up later" }).hasAttribute("disabled")).toBe(false);
 

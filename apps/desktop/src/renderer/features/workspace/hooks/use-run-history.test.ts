@@ -31,6 +31,26 @@ const turn = (id: number) => ({ id, runId: "r", turnIndex: id, createdAt: new Da
 const call = (id: number) => ({ id, runId: "r", createdAt: new Date(id * 1000), toolName: "Read", status: "running" });
 const sentSync = () => getHistory.mock.calls.at(-1)?.[0].historySync;
 
+it("jumps directly to an old search match and ignores a retired jump", async () => {
+  const cache = createRunCache(), view = renderHook(() => useRunHistory(cache, "r"));
+  getHistory.mockResolvedValueOnce(page(90)).mockResolvedValueOnce(page(2, 6, 8));
+  await act(() => view.result.current.load("r", "latest"));
+  await act(() => view.result.current.history.loadAt!(cursor(3), new AbortController().signal));
+  expect(getHistory).toHaveBeenLastCalledWith(expect.objectContaining({ direction: "newer", cursor: cursor(3) }));
+  expect(view.result.current.runEvents.r.map(row => row.id)).toContain("artifact-3");
+  expect(view.result.current.history).toMatchObject({ historical: true, following: false, hasNewer: true });
+
+  const request = new AbortController();
+  let respond!: (value: ReturnType<typeof page>) => void;
+  getHistory.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+  let jump!: Promise<void>;
+  await act(async () => { jump = view.result.current.history.loadAt!(cursor(80), request.signal); });
+  await act(async () => { request.abort(); respond(page(79, 6, 85)); await jump; });
+  expect(view.result.current.runEvents.r.map(row => row.id)).toContain("artifact-3");
+  expect(view.result.current.history.loading).toBe(false);
+  view.unmount();
+});
+
 describe("transcript refresh deltas", () => {
   it("maps only changed rows, keeps source ids separate and adopts the full order and bounds", async () => {
     const mapArtifact = vi.spyOn(mappers, "mapArtifactToEvent");

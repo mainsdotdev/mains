@@ -1,8 +1,10 @@
 import type { CSSProperties } from "react";
 import { Settings, Question } from "@/components/ui/icons";
 import { Button } from "@/components/ui";
+import { useCapabilities } from "@/lib/platform";
 import { useKeyboardShortcutBinding } from "@/providers/keyboard-shortcuts-provider";
 import { keyboardShortcutLabel } from "../../../../shared/keyboard-shortcuts";
+import { SidebarUpdateButton } from "./sidebar-update-button";
 
 interface SidebarFooterProps {
   onSettingsClick: () => void;
@@ -15,7 +17,7 @@ export function SidebarFooter({
   onHelpClick,
   helpMenuOpen,
 }: SidebarFooterProps) {
-
+  const { autoUpdate } = useCapabilities();
   const settingsShortcut = keyboardShortcutLabel(
     useKeyboardShortcutBinding("app.openSettings"),
   );
@@ -43,6 +45,7 @@ export function SidebarFooter({
             <Settings className="size-4.5 text-primary-900 dark:text-primary-100 hover:text-primary-950 dark:hover:text-primary-100 transition-colors duration-300" />
           </Button>
         </div>
+        {autoUpdate && <SidebarUpdateButton />}
         <div className=" rounded-full p-1.5">
           <Button
             tooltip="Help & Resources"

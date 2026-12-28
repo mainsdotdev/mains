@@ -112,7 +112,7 @@ public struct Conversation: Codable, Equatable, Identifiable, Sendable {
     }
     public var supportsSteering: Bool { ["codex", "claude_code", "antigravity"].contains(providerId) }
     public var canSteer: Bool { status == "running" && supportsSteering && isReplica != true }
-    public var canFork: Bool { !["antigravity", "pi"].contains(providerId) && forkUnavailable != true && !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
+    public var canFork: Bool { providerId != "pi" && forkUnavailable != true && !isActive && !isReadOnly && !isArchived && archivedReplyError == nil }
     public var archivedReplyError: String? {
         // A provider-archived chat is distinct from Mains' isArchived flag.
         // The backend currently exposes this state through its normalized error.

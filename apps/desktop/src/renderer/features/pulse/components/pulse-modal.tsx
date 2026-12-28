@@ -145,7 +145,7 @@ function PulseStep({ pulse, accountId, onOpenChat }: { pulse?: Pulse | null; acc
     }
   }
 
-  if (setup.saved) return <PulseWebhookSetup webhook={setup.webhook} busy={setup.busy} error={setup.error}
+  if (setup.saved) return <PulseWebhookSetup webhook={setup.webhook} pulseId={setup.pulseId} busy={setup.busy} error={setup.error}
     canRetry={setup.sameBackend} onRetry={() => void submit()} onClose={ctx.close} />;
 
   const error = isWebhookCreation || !setup.sameBackend ? setup.error : failure;

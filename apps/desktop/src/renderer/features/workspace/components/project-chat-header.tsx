@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button, Text } from "@/components/ui";
 import { useBrowserPanel } from "@/hooks/use-browser-panel";
 import { cn } from "@/lib/cn";
@@ -6,7 +7,7 @@ import type { Run } from "../types";
 import { ChatActionsMenu } from "./chat-actions-menu";
 import { RunProviderIcons } from "./run-provider-icons";
 
-export function ProjectChatHeader({ title, run, variant, previousProviderIds, isActive, onSelect, onArchive, className }: {
+export function ProjectChatHeader({ title, run, variant, previousProviderIds, isActive, onSelect, onArchive, className, children }: {
   title: string;
   run?: Pick<Run, "id" | "isReplica">;
   variant: ProviderVariant;
@@ -15,6 +16,7 @@ export function ProjectChatHeader({ title, run, variant, previousProviderIds, is
   onSelect?: () => void;
   onArchive?: () => void;
   className?: string;
+  children?: ReactNode;
 }) {
   const { isOpen, isExpanded, toggleExpanded } = useBrowserPanel();
   const selected = isActive && !isExpanded;
@@ -31,6 +33,7 @@ export function ProjectChatHeader({ title, run, variant, previousProviderIds, is
         {label}
       </Button> : <span className="flex min-w-0 items-center gap-2" title={title}>{label}</span>}
       {run && !run.isReplica && <ChatActionsMenu compact projectRunId={run.id} aboveBrowser={isOpen} onArchive={onArchive} />}
+      {children}
     </div>
   );
 }

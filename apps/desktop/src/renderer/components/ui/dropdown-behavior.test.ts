@@ -154,6 +154,26 @@ describe("DropdownMenu focus handoff", () => {
 
     expect(document.activeElement).not.toBe(trigger);
   });
+
+  it("restores only the last trigger when switching and closing before the next frame", () => {
+    const menus = (active: string | null) => createElement("div", null,
+      ...["First", "Second"].map((name) => createElement("div", { key: name },
+        createElement("button", null, name),
+        createElement(DropdownMenu, {
+          isOpen: active === name, position: { x: 0, y: 0 }, onClose() {}, "aria-label": name,
+        }, createElement(DropdownMenuItem, { onClick() {} }, "Action")),
+      )),
+    );
+    const view = render(menus(null));
+    const [first, second] = screen.getAllByRole("button");
+    first.focus();
+    view.rerender(menus("First"));
+    second.focus();
+    view.rerender(menus("Second"));
+    view.rerender(menus(null));
+    flushFrames();
+    expect(document.activeElement).toBe(second);
+  });
 });
 
 describe("DropdownMenu viewport placement", () => {

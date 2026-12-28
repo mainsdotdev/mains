@@ -13,7 +13,6 @@ import {
   ActionDropdown,
   type DropdownAction,
   Input,
-  SquareSpinner,
   type SortableHandle,
 } from "@/components/ui";
 import {
@@ -22,17 +21,15 @@ import {
   Connect,
   Archive,
   Settings,
-  External,
-  OpenWith,
   Edit,
   Plus,
   ProjectFolder,
   Pin,
   PinFilled,
 } from "@/components/ui/icons";
-import { useGetInstalledAppsQuery } from "@/lib/redux/api";
 import { SIDEBAR_PROJECT_CHILD_ROW_CLASS } from "@/lib/sidebar-layout";
 import { useGetLatestWorkspaceDiffSummaryQuery } from "@/lib/redux/api/workspaceApi";
+import { useWorkspaceOpenWith } from "./use-workspace-open-with";
 import {
   SidebarItemHoverCard,
   type SidebarItemQuickAction,
@@ -87,18 +84,8 @@ export default function WorkspaceItem({
 }: WorkspaceItemProps) {
   const { data: latestDiff } = useGetLatestWorkspaceDiffSummaryQuery(id);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  // Detecting installed apps checks native installations in the main process, so
-  // it isn't something to do for a menu that may never open. Start on hover
-  // instead of on click — the options button only appears on hover anyway, so
-  // the request is already in flight by the time the menu opens. RTKQ dedupes
-  // this across every workspace row.
-  const [hasHovered, setHasHovered] = useState(false);
-  const { data: installedApps = [], isLoading: isLoadingApps } =
-    useGetInstalledAppsQuery(undefined, {
-      skip: !hasHovered && !isDropdownOpen,
-    });
-  const hasOpenWithActions =
-    !!rootPath && (isLoadingApps || installedApps.length > 0);
+  const openWithFor = useWorkspaceOpenWith();
+  const openWith = pathExists ? openWithFor(rootPath) : undefined;
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
   const [isRenamingBranch, setIsRenamingBranch] = useState(false);
   const [renameBranchValue, setRenameBranchValue] = useState(branch || "");
@@ -112,6 +99,7 @@ export default function WorkspaceItem({
   const handleOptionClick = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    openWith?.preload();
 
     if (buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
@@ -171,20 +159,8 @@ export default function WorkspaceItem({
   }, [isRenamingBranch]);
 
   function menuItems(): DropdownAction[] {
-    const items: DropdownAction[] = [];
-    if (rootPath && hasOpenWithActions) {
-      const submenu: DropdownAction[] = installedApps.map(app => ({
-        label: app.name, symbol: "arrow.up.right.square",
-        icon: app.icon ? <img src={app.icon} alt="" draggable={false} className="size-4 shrink-0 rounded-sm" />
-          : <External className="size-4 shrink-0" />,
-        onSelect: () => {
-          if (app.id === "finder") void window.api.shell.openPath(rootPath);
-          else void window.api.shell.openInApp(app.id, rootPath);
-        },
-      }));
-      if (isLoadingApps) submenu.unshift({ label: "Detecting apps…", disabled: true, icon: <SquareSpinner className="size-3.5" /> });
-      items.push({ label: "Open with", symbol: "arrow.up.forward.app", icon: <OpenWith className="size-3.5" />, submenu }, { separator: true });
-    }
+    const items = openWith?.items() ?? [];
+    if (items.length) items.push({ separator: true });
     if (branch && onRenameBranch) items.push({
       label: "Rename branch", symbol: "pencil", icon: <Edit className="size-3.5" />, onSelect: handleRenameBranchClick,
     }, { separator: true });
@@ -247,7 +223,7 @@ export default function WorkspaceItem({
   return (
     <SidebarItemHoverCard
       className="relative group "
-      onHover={() => setHasHovered(true)}
+      onHover={openWith?.preload}
       title={name}
       updatedAt={updatedAt}
       description={pathExists ? branch ?? undefined : "Folder missing"}
@@ -375,7 +351,7 @@ export default function WorkspaceItem({
       </Button>
 
       {isDropdownOpen && <ActionDropdown label="Workspace actions" position={dropdownPosition}
-        loading={!!rootPath && isLoadingApps} aboveBrowser onClose={() => setIsDropdownOpen(false)}
+        loading={openWith?.loading} aboveBrowser onClose={() => setIsDropdownOpen(false)}
         minWidth={180} triggerRef={buttonRef} items={menuItems()} />}
     </SidebarItemHoverCard>
   );

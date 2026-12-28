@@ -5209,34 +5209,30 @@ final class MainsUITests: XCTestCase {
         close.tap()
         let input = app.textViews["homeMessageInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 10))
-        let homeTarget = app.buttons["chooseTarget"].label
-        let homeDraft = "Keep this draft on Home"
-        input.tap(); input.typeText(homeDraft)
+        let target = app.buttons["chooseTarget"]
+        XCTAssertEqual(target.label, "No project")
+        let prompt = "Plan dinner from this project"
+        input.tap(); input.typeText(prompt)
 
         openSidebar(app)
         let compose = app.buttons["newChat-collection-fixture-kitchen"]
         XCTAssertTrue(compose.waitForExistence(timeout: 5))
         compose.tap()
-        let title = app.staticTexts["pageTitle"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertEqual(title.label, "Kitchen Notes")
-        XCTAssertFalse(app.staticTexts["No chats in this project yet."].exists)
-        XCTAssertFalse(app.buttons["conversation-fixture-chat"].exists)
-        XCTAssertTrue(input.waitForExistence(timeout: 5))
-        XCTAssertTrue((input.value as? String ?? "").isEmpty)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["openSidebar"].waitForExistence(timeout: 5), "A project chat starts on Home.")
+        XCTAssertEqual(target.label, "Kitchen Notes")
+        XCTAssertFalse(app.staticTexts["pageTitle"].exists)
+        XCTAssertEqual(input.value as? String, prompt, "Choosing a project keeps the Home draft.")
+        attachScreenshot(app, name: "Home – project selected from the sidebar")
 
-        let prompt = "Plan dinner from this project"
         input.tap()
-        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["chooseModel"].waitForExistence(timeout: 5))
-        input.typeText(prompt)
         assertComposerAboveKeyboard(app)
         app.buttons["startConversation"].tap()
         let consent = app.buttons["allowDataSharing"]
         if consent.waitForExistence(timeout: 3) { consent.tap() }
         assertConversationComposerAtBottom(app)
         XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["openSidebar"].exists)
 
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18787/observations"))
         let (data, _) = try await URLSession.shared.data(from: url)
@@ -5247,10 +5243,10 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(arguments.first?["collectionId"] as? String, "fixture-kitchen")
         XCTAssertEqual(arguments.first?["goal"] as? String, prompt)
 
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.buttons["openSidebar"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["chooseTarget"].label, homeTarget)
-        XCTAssertEqual(input.value as? String, homeDraft)
+        openSidebar(app)
+        app.buttons["sidebarNewChat"].tap()
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertEqual(target.label, "No project")
         openSidebar(app)
         let chat = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation-", prompt)).firstMatch
         XCTAssertTrue(chat.waitForExistence(timeout: 10))
@@ -5317,7 +5313,7 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(workspace.exists)
         workspace.tap()
         XCTAssertTrue(app.textViews["homeMessageInput"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("mains"))
 
         openSidebar(app)
         app.buttons["Search"].tap()
@@ -5438,7 +5434,7 @@ final class MainsUITests: XCTestCase {
         forgetFixture(app)
     }
 
-    func testProjectComposeOpensWorkspaceDraftAndStartsChatInPlace() async throws {
+    func testProjectComposeSelectsWorkspaceOnHomeAndStartsChat() async throws {
         continueAfterFailure = false
         let app = makeApplication()
         pairTestComputer(app, code: "ios-test-workspace")
@@ -5454,10 +5450,10 @@ final class MainsUITests: XCTestCase {
 
         let input = app.textViews["homeMessageInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["pageTitle"].label, "mains")
-        XCTAssertTrue(app.staticTexts["main"].exists)
         XCTAssertTrue(existingChat.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["targetConversationList"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["openSidebar"].exists, "A workspace chat starts on Home.")
+        XCTAssertTrue(app.buttons["chooseTarget"].label.contains("mains"))
+        XCTAssertFalse(app.staticTexts["pageTitle"].exists)
 
         let prompt = "Review this workspace"
         input.tap()
@@ -5466,7 +5462,6 @@ final class MainsUITests: XCTestCase {
         let consent = app.buttons["allowDataSharing"]
         if consent.waitForExistence(timeout: 3) { consent.tap() }
         XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["openSidebar"].exists)
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:18787/observations"))
         let (data, _) = try await URLSession.shared.data(from: url)
         let calls = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
@@ -5474,8 +5469,31 @@ final class MainsUITests: XCTestCase {
         XCTAssertEqual(starts.count, 1)
         let arguments = try XCTUnwrap(starts.first?["args"] as? [[String: Any]])
         XCTAssertEqual(arguments.first?["workspaceId"] as? String, "fixture-workspace")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.buttons["openSidebar"].waitForExistence(timeout: 5), "One Back tap returns from the workspace to Home.")
+        forgetFixture(app)
+    }
+
+    func testWorkspaceFromSearchAndSidebarMenuOpensHome() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        pairTestComputer(app, code: "ios-test-workspace")
+        openSidebar(app)
+        let target = app.buttons["chooseTarget"]
+        app.buttons["sidebarSearch"].tap()
+        let search = app.textFields["globalSearchInput"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap(); search.typeText("mains")
+        let workspace = app.buttons["search-workspace-fixture-workspace"]
+        XCTAssertTrue(workspace.waitForExistence(timeout: 5))
+        workspace.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["openSidebar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(target.label.contains("mains"))
+
+        openSidebar(app)
+        openFixtureWorkspace(in: app)
+        XCTAssertTrue(app.buttons["closeSidebar"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["openSidebar"].exists)
+        XCTAssertTrue(target.label.contains("mains"))
         forgetFixture(app)
     }
 
@@ -5909,8 +5927,6 @@ final class MainsUITests: XCTestCase {
         attachScreenshot(app, name: "Native sidebar – Code tabs")
         openFixtureWorkspace(in: app)
         XCTAssertTrue(app.textViews["homeMessageInput"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["chooseTarget"].exists)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["chooseTarget"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["chooseTarget"].label.contains("mains"))
         app.buttons["chooseTarget"].tap()
@@ -6116,6 +6132,50 @@ final class MainsUITests: XCTestCase {
         XCTAssertTrue(chat.exists)
         XCTAssertFalse(app.textViews["homeMessageInput"].exists)
         XCTAssertFalse(app.staticTexts["Computer disconnected"].exists)
+    }
+
+    func testOfflineFilesListOpensAndRemovesFiles() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        app.launchArguments += ["-appearancePreference", "dark"]
+        _ = pairFixture(app, code: "ios-test")
+        app.buttons["openAtlas"].tap()
+        let closePreview = app.buttons["Close preview"]
+        for id in ["fixture-atlas-doc", "fixture-atlas-image"] {
+            let item = app.buttons["atlasItem-" + id]
+            XCTAssertTrue(item.waitForExistence(timeout: 8)); item.tap()
+            let options = app.buttons["fileOptions"]
+            XCTAssertTrue(options.waitForExistence(timeout: 8)); options.tap()
+            let keep = app.buttons["keepFileOffline"]
+            XCTAssertTrue(keep.waitForExistence(timeout: 5)); keep.tap()
+            closePreview.tap()
+            XCTAssertTrue(closePreview.waitForNonExistence(timeout: 5))
+        }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        openSidebar(app)
+        app.buttons["openSettings"].tap()
+        let settings = app.buttons["offlineFilesSettings"]
+        for _ in 0..<8 where !settings.isHittable { app.swipeUp() }
+        attachScreenshot(app, name: "Settings – offline files")
+        settings.tap()
+        let files = app.collectionViews.firstMatch.buttons
+        XCTAssertTrue(files.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(files.count, 2)
+        XCTAssertEqual(files.firstMatch.frame.height, 60, accuracy: 4, "Files use the same row height as Activity.")
+        attachScreenshot(app, name: "Offline files")
+        files.firstMatch.tap()
+        XCTAssertTrue(closePreview.waitForExistence(timeout: 8)); closePreview.tap()
+        XCTAssertTrue(closePreview.waitForNonExistence(timeout: 5))
+        for remaining in [1, 0] {
+            files.firstMatch.swipeLeft()
+            let remove = app.buttons["Remove"]
+            XCTAssertTrue(remove.waitForExistence(timeout: 5)); remove.tap()
+            XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+            if remaining > 0 { XCTAssertEqual(files.count, remaining) }
+        }
+        XCTAssertTrue(app.staticTexts["No offline files"].waitForExistence(timeout: 5))
+        attachScreenshot(app, name: "Offline files – empty")
     }
 
     func testOfflineAtlasPageAndFileOpenAfterRelaunch() async throws {

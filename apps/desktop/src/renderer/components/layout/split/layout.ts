@@ -13,6 +13,7 @@ export interface WorkspaceChatPane {
   workspaceId: string;
   spaceId: string;
   runId?: string;
+  sideChatParentId?: string;
 }
 
 export type Companion = { id: string; title: string } & (

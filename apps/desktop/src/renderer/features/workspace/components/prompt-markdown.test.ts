@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { assistantMentionTextColor } from "@/features/assistants/components/assistant-avatar";
 import { atlasPageMentionToken } from "@mains/contracts/atlas";
 
-const { openFile, openDocument, openLink } = vi.hoisted(() => ({ openFile: vi.fn(), openDocument: vi.fn(), openLink: vi.fn() }));
+const { openFile, openDocument, openLink, openChat } = vi.hoisted(() => ({ openFile: vi.fn(), openDocument: vi.fn(), openLink: vi.fn(), openChat: vi.fn() }));
+vi.mock("../hooks/use-open-chat-mention", () => ({ useOpenChatMention: () => openChat }));
 vi.mock("../hooks/use-open-file-in-editor", () => ({ useOpenFileInEditor: () => openFile }));
 vi.mock("@/hooks/use-document-viewer", () => ({ useDocumentViewer: () => ({ open: openDocument }) }));
 vi.mock("@/hooks/use-open-link", () => ({ useOpenLink: () => openLink }));
@@ -51,6 +52,26 @@ describe("PromptMarkdown", () => {
     expect(container.textContent).toBe("Read 🗺️Product Roadmap. Compare it to Release Notes.");
     fireEvent.click(roadmapLink);
     expect(openLink).toHaveBeenCalledExactlyOnceWith("/atlas/roadmap-1");
+  });
+
+  it("shows mentioned chats by title and opens them, except in a chat synced from another computer", () => {
+    const chats = [{ runId: "login", title: "Fix login", providerId: "codex" }, { runId: "login-2", title: `Long ${"title ".repeat(20)}`, providerId: "removed-agent" }];
+    const message = (canOpenChats?: boolean) => createElement(MemoryRouter, null,
+      createElement(PromptMarkdown, { chats, canOpenChats }, "Continue @chat-login. See @chat-login-2, not `@chat-login` or @chat-unknown"));
+    const { container, rerender } = render(message());
+
+    fireEvent.click(screen.getByRole("button", { name: "Fix login" }));
+    expect(openChat).toHaveBeenCalledExactlyOnceWith("login");
+    const long = screen.getByRole("button", { name: /^Long title/ });
+    expect(long.textContent).toMatch(/^.{40,47}…$/);
+    expect(long.title).toBe(chats[1].title);
+    expect(long.querySelector("svg")).toBeTruthy();
+    expect(container.querySelector("code")?.textContent).toBe("@chat-login");
+    expect(container.textContent).toContain("or @chat-unknown");
+
+    rerender(message(false));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText("Fix login")).toBeTruthy();
   });
 
   it("renders a saved assistant's exact token as its human name without a skill destination", () => {

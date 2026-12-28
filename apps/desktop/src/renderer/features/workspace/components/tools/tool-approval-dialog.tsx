@@ -1,4 +1,5 @@
 import { createDecisionOwner } from "@mains/contracts/decision-owner";
+import type { StructuredQuestionAnswer } from "@mains/contracts/runs";
 import { onTransportChange } from "@/lib/transport";
 import { useState, useCallback, useMemo, useLayoutEffect, useReducer } from "react";
 import { ArrowUp, ChevronLeft, Close, Question } from "@/components/ui/icons";
@@ -11,6 +12,7 @@ import {
 } from "./elicitation-form";
 import { parseElicitationSchema } from "@mains/backend/shared/mcp-elicitation";
 import type { ToolApprovalRequest } from "../../hooks";
+import { useShownRequest } from "../../hooks/use-waiting-chats";
 import type { ProviderVariant } from "@/lib/provider-variants";
 import { ToolInputPreview } from "./tool-input-preview";
 import { resolveTool } from "../../lib/resolve-tool";
@@ -260,6 +262,7 @@ function ParamRow({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 export function ToolApprovalDialog(props: ToolApprovalDialogProps) {
+  useShownRequest(props.request.runId);
   const [revision, advance] = useReducer((value: number) => value + 1, 0);
   useLayoutEffect(() => onTransportChange(advance), []);
   const identity = `${props.request.requestId}:${props.request.approvalToken ?? ""}:${revision}`;
@@ -297,8 +300,11 @@ function ToolApprovalDialogContents({
 }: ToolApprovalDialogProps & { sending: boolean }) {
   const isCursor = variant === "cursor";
   const isCodex = variant === "codex";
+  const structuredQuestion = request.questionAnswerFormat === "structured";
+  const canEnterCustomAnswer = !isCursor || structuredQuestion;
   const unchecked = request.autoModeUnchecked === true;
-  const canAllowForSession = isCodex && !unchecked && !request.suppressAlwaysAllowRule;
+  const canRememberCommand = request.sessionApprovalScope === "command";
+  const canAllowForSession = (isCodex || canRememberCommand) && !unchecked && !request.suppressAlwaysAllowRule;
   const pluginLogos = usePluginLogoMap();
   const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
   const [freeText, setFreeText] = useState("");
@@ -357,17 +363,24 @@ function ToolApprovalDialogContents({
   // Codex dismisses a question with an empty answer. Cursor has a distinct
   // skipped outcome, which is approval with no answer. Claude
   // dismissals are not skips, and an async question card only closes locally.
-  const skipQuestion = request.kind === "ask_user" && !questionControls && (variant === "codex" || variant === "cursor");
+  const skipQuestion = request.kind === "ask_user" && !questionControls && (isCodex || isCursor || structuredQuestion);
   const questionDismissLabel = questionControls?.dismissLabel ?? (skipQuestion ? "Skip" : "Dismiss");
   const handleQuestionDismiss = useCallback(() => {
     if (questionControls?.busy) return;
-    if (variant === "cursor" && !questionControls) {
+    if ((isCursor || structuredQuestion) && !questionControls) {
       onRespond(request.requestId, true);
       return;
     }
     onRespond(request.requestId, false);
-  }, [questionControls, variant, onRespond, request.requestId]);
+  }, [questionControls, isCursor, structuredQuestion, onRespond, request.requestId]);
   const submitsOnChoose = request.kind === "ask_user" && !questionControls && !request.multiSelect;
+
+  const sendQuestionAnswer = useCallback((choices: string[], customAnswer: string) => {
+    const answer = structuredQuestion
+      ? JSON.stringify({ type: "mains/question-answer", selectedOptions: choices, customAnswer: customAnswer || undefined } satisfies StructuredQuestionAnswer)
+      : choices.length > 0 ? choices.join(", ") : customAnswer;
+    onRespond(request.requestId, true, answer);
+  }, [structuredQuestion, onRespond, request.requestId]);
 
   const handleSubmitAnswer = useCallback(() => {
     if (questionControls) {
@@ -376,16 +389,9 @@ function ToolApprovalDialogContents({
       }
       return;
     }
-    let answer: string;
-    if (selectedOptions.length > 0) {
-      answer = selectedOptions.join(", ");
-    } else if (!isCursor && freeText.trim()) {
-      answer = freeText.trim();
-    } else {
-      return;
-    }
-    onRespond(request.requestId, true, answer);
-  }, [request.requestId, selectedOptions, freeText, isCursor, onRespond, questionControls]);
+    const customAnswer = canEnterCustomAnswer ? freeText.trim() : "";
+    if (selectedOptions.length > 0 || customAnswer) sendQuestionAnswer(selectedOptions, customAnswer);
+  }, [request.requestId, selectedOptions, freeText, canEnterCustomAnswer, onRespond, questionControls, sendQuestionAnswer]);
 
   const toggleOption = useCallback(
     (label: string) => {
@@ -409,15 +415,15 @@ function ToolApprovalDialogContents({
   const chooseOption = useCallback((label: string) => {
     if (questionControls?.busy || questionControls?.readOnly) return;
     if (!questionControls && !request.multiSelect) {
-      onRespond(request.requestId, true, label);
+      sendQuestionAnswer([label], structuredQuestion ? freeText.trim() : "");
       return;
     }
     toggleOption(label);
-  }, [questionControls, request.multiSelect, request.requestId, onRespond, toggleOption]);
+  }, [questionControls, request.multiSelect, sendQuestionAnswer, structuredQuestion, freeText, toggleOption]);
 
   const canSubmit =
     questionControls ? questionControls.value.trim().length > 0
-      : selectedOptions.length > 0 || (!isCursor && freeText.trim().length > 0);
+      : selectedOptions.length > 0 || (canEnterCustomAnswer && freeText.trim().length > 0);
 
   if (request.kind === "elicitation") {
     const isUrlMode = request.elicitationMode === "url" && !!request.url;
@@ -525,7 +531,7 @@ function ToolApprovalDialogContents({
             <CloseControl
               className="shrink-0"
               disabled={questionControls?.busy}
-              onClick={handleQuestionDismiss}
+              onClick={structuredQuestion ? handleDeny : handleQuestionDismiss}
             />
           </div>
 
@@ -584,9 +590,9 @@ function ToolApprovalDialogContents({
 
           <div className="shrink-0 px-3.5 py-3 sm:px-4">
             <div
-              className={`flex flex-col gap-3 sm:flex-row sm:items-center ${isCursor ? "sm:justify-end" : ""}`}
+              className={`flex flex-col gap-3 sm:flex-row sm:items-center ${canEnterCustomAnswer ? "" : "sm:justify-end"}`}
             >
-              {!isCursor && (
+              {canEnterCustomAnswer && (
                 <label className="min-w-0 flex-1">
                   <span className="sr-only">Custom answer</span>
                   <Input
@@ -622,7 +628,7 @@ function ToolApprovalDialogContents({
                 >
                   {questionDismissLabel}
                 </Button>
-                {!(submitsOnChoose && isCursor) && (
+                {(!submitsOnChoose || canEnterCustomAnswer) && (
                   <Button
                     variant="primary"
                     className="min-w-18 font-semibold shadow-sm disabled:opacity-45"
@@ -784,7 +790,7 @@ function ToolApprovalDialogContents({
               checked={allowForSession}
               onChange={() => setAllowForSession((v) => !v)}
             />
-            Allow for this run
+            {canRememberCommand ? "Allow this command in this chat" : "Allow for this run"}
           </Text>
         ) : (
           <span />

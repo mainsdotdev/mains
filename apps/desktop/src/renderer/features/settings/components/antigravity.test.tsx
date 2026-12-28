@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
+import type { RateLimitInfo } from "../../../../shared/adapter.types";
 import AntigravitySettings from "./antigravity";
 
 const { mocks, useAccount } = vi.hoisted(() => {
   const mocks = {
     info: undefined as AccountInfo | undefined,
+    usage: null as RateLimitInfo | null,
     spaces: [] as { id: string; isArchived: boolean }[],
     installed: true,
     detectRefetch: vi.fn(),
@@ -24,7 +26,12 @@ const { mocks, useAccount } = vi.hoisted(() => {
 });
 
 const provider = { id: "antigravity", config: { effortLevel: "high", mode: "auto" } };
-vi.mock("@/lib/redux/api/providersApi", () => ({ useGetProviderAccountInfoQuery: useAccount }));
+vi.mock("@/lib/redux/api/providersApi", () => ({
+  useGetProviderAccountInfoQuery: useAccount,
+  useGetProviderModelsQuery: () => ({ currentData: [], refetch: vi.fn() }),
+  useGetProviderRateLimitsQuery: () => ({ currentData: mocks.usage, isLoading: false, isError: false }),
+}));
+vi.mock("@/lib/transport", () => ({ appEvents: { providers: { onModelsUpdated: () => () => undefined } } }));
 vi.mock("@/lib/redux/api", () => ({
   useGetProviderAccountInfoQuery: useAccount,
   useDetectInstalledClisQuery: () => ({ data: { antigravity: mocks.installed }, isFetching: false, refetch: mocks.detectRefetch }),
@@ -40,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   mocks.installed = true;
+  mocks.usage = null;
   mocks.spaces = [
     { id: "antigravity", isArchived: false },
     { id: "claude", isArchived: false },
@@ -111,23 +119,16 @@ it("locks the last active agent even when a custom Space is visible", () => {
   expect(mocks.archiveSpace).not.toHaveBeenCalled();
 });
 
-it("shows the signed-in account and installed CLI and saves an advertised permission default", () => {
-  mocks.updateProvider.mockReturnValue({ unwrap: () => Promise.resolve(provider) });
+it("shows the account and CLI without a default permission picker", () => {
   showSettings();
 
   expect(screen.getByRole("heading", { name: "Antigravity" })).toBeTruthy();
   expect(screen.getByText("Signed in")).toBeTruthy();
   expect(screen.getByText("Version 1.5.23")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Update CLI" })).toBeTruthy();
-  const permission = screen.getByRole("button", { name: "Default Antigravity permission mode" });
-  expect(permission.textContent).toBe("Auto");
-  fireEvent.click(permission);
-  expect(screen.queryByRole("option", { name: /accept edits/i })).toBeNull();
-  fireEvent.click(screen.getByRole("option", { name: /plan/i }));
-  expect(mocks.updateProvider).toHaveBeenCalledWith({
-    id: "antigravity",
-    payload: { config: { ...provider.config, mode: "plan" } },
-  });
+  expect(screen.queryByRole("button", { name: "Default Antigravity permission mode" })).toBeNull();
+  expect(screen.queryByText("Configuration")).toBeNull();
+  expect(mocks.updateProvider).not.toHaveBeenCalled();
 });
 
 it("shows the configured sign-in command and lets the user recheck", () => {
@@ -139,4 +140,16 @@ it("shows the configured sign-in command and lets the user recheck", () => {
   expect(screen.getByRole("button", { name: "Copy command" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Recheck" }));
   expect(mocks.refetch).toHaveBeenCalledOnce();
+});
+
+it("shows remaining quota by model group and distinguishes an exhausted window", () => {
+  mocks.usage = { rateLimitsByLimitId: {
+    weekly: { limitName: "Gemini Models", primary: { label: "Weekly limit", usedPercent: 25 } },
+    daily: { limitName: "Gemini Models", primary: { label: "Daily limit", usedPercent: 100 } },
+  } };
+  showSettings();
+
+  expect(screen.getByText("Gemini Models")).toBeTruthy();
+  expect(screen.getByText("75% left")).toBeTruthy();
+  expect(screen.getByText("Limit reached")).toBeTruthy();
 });

@@ -870,7 +870,12 @@ input.on("line", (line) => {
       respond(id, { thread: { id: params.threadId } });
       break;
 
-    case "experimentalFeature/list":
+    case "experimentalFeature/list": {
+      const enabled = process.env.MAINS_CODEX_FIXTURE_PLUGINS_ENABLED !== "0";
+      if (params.compact) {
+        respond(id, { data: [], states: [["plugins", "stable", enabled, true]], nextCursor: null });
+        break;
+      }
       respond(id, {
         data: [{
           name: "plugins",
@@ -878,12 +883,13 @@ input.on("line", (line) => {
           displayName: null,
           description: null,
           announcement: null,
-          enabled: process.env.MAINS_CODEX_FIXTURE_PLUGINS_ENABLED !== "0",
+          enabled,
           defaultEnabled: true,
         }],
         nextCursor: null,
       });
       break;
+    }
 
     case "account/read":
       if (["signed-out", "no-openai-auth"].includes(process.env.MAINS_CODEX_FIXTURE_ACCOUNT)) {

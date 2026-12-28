@@ -30,13 +30,13 @@ describe("MODE_HARNESSES table invariants", () => {
     expect(dev.configOverrides).toEqual({});
   });
 
-  it("keeps chat read-only and permits only the Atlas read tool from Mains", () => {
+  it("keeps chat read-only and permits only the read tools from Mains", () => {
     const allowed = MODE_HARNESSES.chat.toolPolicy?.allowedTools ?? [];
     for (const tool of ["Bash", "Write", "Edit", "NotebookEdit", "Task"]) {
       expect(allowed).not.toContain(tool);
     }
     expect(allowed).toContain("ToolSearch");
-    expect(allowed.filter((t) => t.startsWith("mcp__mains__"))).toEqual(["mcp__mains__AtlasReadPage"]);
+    expect(allowed.filter((t) => t.startsWith("mcp__mains__"))).toEqual(["mcp__mains__AtlasReadPage", "mcp__mains__ReadChat"]);
   });
 
   it("denies Bash in work mode while keeping the default allowlist", () => {

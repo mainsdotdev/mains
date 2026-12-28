@@ -24,7 +24,10 @@ const mocks = vi.hoisted(() => ({
   accountInfo: undefined as AccountInfo | undefined,
   voiceCatalog: vi.fn(() => ({ data: undefined as RealtimeVoiceCatalog | undefined })),
   voiceSettings: vi.fn((_props: { catalog?: RealtimeVoiceCatalog | null; onSelectVoice(voice: string): Promise<boolean> }) => null),
-  permissionCatalog: { profilesSupported: true, profiles: [] as Array<{ id: string; description: string | null; allowed: boolean }>, allowedSandboxModes: null as string[] | null, allowedApprovalPolicies: null as string[] | null, requiresNamedProfile: false },
+  allowedApprovalPolicies: null as string[] | null,
+  allowedApprovalsReviewers: null as string[] | null,
+  approvalsReviewer: undefined as CodexAdapterConfig["approvalsReviewer"],
+  permissionProfile: "",
   memorySettings: {
     supported: true,
     memoriesEnabled: true,
@@ -44,7 +47,10 @@ vi.mock("@/lib/redux/api", () => ({
   useGetProviderRealtimeVoicesQuery: mocks.voiceCatalog,
   useSelectProviderRealtimeVoiceMutation: () => [mocks.selectVoice, { isLoading: false }],
   useConsumeProviderRateLimitResetCreditMutation: () => [mocks.consumeCredit, { isLoading: false }],
-  useGetCodexPermissionsQuery: () => ({ currentData: mocks.permissionCatalog, refetch: vi.fn() }),
+  useGetCodexPermissionsQuery: () => ({ currentData: {
+    allowedApprovalPolicies: mocks.allowedApprovalPolicies,
+    allowedApprovalsReviewers: mocks.allowedApprovalsReviewers,
+  } }),
   useListWorkspacesQuery: () => ({ currentData: [] }),
   useListCodexHooksQuery: () => ({ currentData: { supported: true, hooks: [], notices: [] }, refetch: vi.fn() }),
   useSetCodexHookEnabledMutation: () => [vi.fn(), { isLoading: false }],
@@ -57,7 +63,10 @@ vi.mock("./provider-settings-shared", () => ({
     provider: { id: "codex", isEnabled: true },
     isLoading: false,
     error: null,
-    config: { sandboxMode: "workspace-write", webSearchMode: mocks.webSearchMode },
+    config: {
+      sandboxMode: "workspace-write", permissionProfile: mocks.permissionProfile,
+      webSearchMode: mocks.webSearchMode, approvalsReviewer: mocks.approvalsReviewer,
+    },
     updateConfig: mocks.updateConfig,
     updating: false,
   }),
@@ -82,7 +91,10 @@ beforeEach(() => {
   mocks.dispatch.mockClear();
   mocks.updateConfig.mockReset().mockResolvedValue(true);
   mocks.webSearchMode = undefined;
-  mocks.permissionCatalog = { profilesSupported: true, profiles: [], allowedSandboxModes: null, allowedApprovalPolicies: null, requiresNamedProfile: false };
+  mocks.allowedApprovalPolicies = null;
+  mocks.allowedApprovalsReviewers = null;
+  mocks.approvalsReviewer = undefined;
+  mocks.permissionProfile = "";
   mocks.accountInfo = undefined;
   mocks.testConnection.mockReset();
   mocks.connection = { isLoading: false };
@@ -139,19 +151,6 @@ describe("Codex account settings", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("offers allowed profiles and persists their native id rather than a sandbox value", async () => {
-    mocks.permissionCatalog.requiresNamedProfile = true;
-    mocks.permissionCatalog.profiles = [
-      { id: "project-edit", description: "Project files only", allowed: true },
-      { id: "forbidden-profile", description: "Blocked by policy", allowed: false },
-    ];
-    render(<CodexSettings />);
-    fireEvent.click(screen.getByRole("button", { name: "Codex permissions" }));
-    fireEvent.click(await screen.findByRole("option", { name: /project-edit/ }));
-    expect(screen.queryByRole("option", { name: /forbidden-profile/ })).toBeNull();
-    expect(mocks.updateConfig).toHaveBeenCalledWith({ permissionProfile: "project-edit" });
   });
 
   it("shows a Google Cloud account as connected", () => {
@@ -371,24 +370,72 @@ describe("Codex Web Search settings", () => {
   });
 });
 
-describe("Codex sandbox settings", () => {
-  it("only saves Full Access after confirmation", () => {
+describe("Codex provider settings", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("starts on Codex Default without saving an override and lists all three reviewers", () => {
     render(<CodexSettings />);
-    const chooseFullAccess = () => {
-      fireEvent.click(screen.getByRole("button", { name: "Codex permissions" }));
-      fireEvent.click(screen.getByRole("option", { name: /Full Access/ }));
-    };
-
-    chooseFullAccess();
+    const picker = screen.getByRole("button", { name: "Approval reviewer" });
+    expect(picker.textContent).toBe("Codex Default");
+    expect(screen.getByText(/Existing chats may keep their current reviewer/)).toBeTruthy();
+    fireEvent.click(picker);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(screen.getByRole("option", { name: /Codex Default/ }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("option", { name: /Manual/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Auto Review/ })).toBeTruthy();
     expect(mocks.updateConfig).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(mocks.updateConfig).not.toHaveBeenCalled();
+  });
 
-    chooseFullAccess();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(mocks.updateConfig).toHaveBeenCalledExactlyOnceWith({
-      sandboxMode: "danger-full-access",
-      permissionProfile: "",
-    });
+  it.each([
+    [undefined, "Codex Default", /Manual/, "user"],
+    ["user", "Manual", /Auto Review/, "auto_review"],
+    ["auto_review", "Auto Review", /Codex Default/, undefined],
+  ] as const)("changes only the reviewer from %s", async (initial, label, next, value) => {
+    mocks.approvalsReviewer = initial;
+    const success = vi.spyOn(toast, "success").mockReturnValue("");
+    render(<CodexSettings />);
+    const picker = screen.getByRole("button", { name: "Approval reviewer" });
+    expect(picker.textContent).toBe(label);
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("option", { name: next }));
+    expect(mocks.updateConfig.mock.calls).toStrictEqual([[{ approvalsReviewer: value }]]);
+    await waitFor(() => expect(success).toHaveBeenCalledOnce());
+  });
+
+  it("lets users clear a reviewer blocked by managed policy without reporting a failed save as successful", async () => {
+    mocks.allowedApprovalsReviewers = ["user"];
+    mocks.approvalsReviewer = "auto_review";
+    mocks.updateConfig.mockResolvedValueOnce(false);
+    const success = vi.spyOn(toast, "success").mockReturnValue("");
+    render(<CodexSettings />);
+    const picker = screen.getByRole("button", { name: "Approval reviewer" });
+    expect(picker.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(picker);
+    expect(screen.queryByRole("option", { name: /Auto Review/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Manual/ })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name: /Codex Default/ })); });
+    expect(mocks.updateConfig.mock.calls).toStrictEqual([[{ approvalsReviewer: undefined }]]);
+    expect(success).not.toHaveBeenCalled();
+  });
+
+  it("keeps approval policy and network access without a permission picker", () => {
+    mocks.allowedApprovalPolicies = ["on-request", "untrusted"];
+    render(<CodexSettings />);
+
+    expect(screen.queryByRole("button", { name: "Codex permissions" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Allow network access" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approval policy" }));
+    expect(screen.queryByRole("option", { name: /Never/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /Untrusted/ }));
+    expect(mocks.updateConfig).toHaveBeenCalledExactlyOnceWith({ approvalMode: "untrusted" });
+  });
+
+  it("respects network access from an existing permission profile", () => {
+    mocks.permissionProfile = "project-edit";
+    render(<CodexSettings />);
+
+    expect(screen.getByText("Defined by profile")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Allow network access" })).toBeNull();
+    expect(mocks.updateConfig).not.toHaveBeenCalled();
   });
 });

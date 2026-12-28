@@ -26,10 +26,13 @@ import { runSessionRegistry } from "../runs/run-session-registry";
 import { gitService, parsePerFileDiffStats, type DiffFileStatus } from "../git";
 import { projectsService } from "../projects";
 import { appSettingsService } from "../appSettings";
+import { cleanTitleLine, generateTaskText } from "../providers/text-tasks";
 import { prAttachmentStorage } from "./pr-attachment-storage";
 import { budgetDiff } from "./diff-budget";
+import { budgetReviewDiff } from "./review-diff-budget";
 import { assertGitOperationsOpen, runGitOperation } from "../../runtime/git-operation-lifecycle";
 import type { GitHubCliStatus } from "@mains/contracts/github-cli";
+import { REVIEW_COMMIT_LIMIT, type ReviewBranchDiff, type ReviewCommitList, type ReviewDiff } from "@mains/contracts/review-diff";
 import { PR_ATTACHMENT_LIMIT, mapPrAttachmentUrls, type CreatePrPayload, type CreatePrResult, type PrAttachmentChunk } from "@mains/contracts/pr-attachments";
 // `createWorkAdapter` is imported lazily inside the generation methods to break
 // the gitFlow ↔ providers/adapters (mains-tools) require cycle.
@@ -186,18 +189,6 @@ function parseShortstat(shortstat: string): {
   };
 }
 
-/** Strip code fences / surrounding quotes the model sometimes wraps output in. */
-function cleanGenerated(text: string): string {
-  let t = text.trim();
-  if (t.startsWith("```")) {
-    t = t
-      .replace(/^```[a-zA-Z]*\n?/, "")
-      .replace(/\n?```$/, "")
-      .trim();
-  }
-  return t;
-}
-
 type GitWorkspace = {
   rootPath: string;
   projectId: string | null;
@@ -217,6 +208,20 @@ async function resolvePrBranches(workspace: GitWorkspace, currentBranch?: string
       ? workspace.baseBranch
       : defaultBranch,
   };
+}
+
+function toReviewDiff(diff: { diffText: string; files: string[]; shortstat: string }): ReviewDiff {
+  return {
+    files: diff.files,
+    additions: Number(diff.shortstat.match(/(\d+) insertion/)?.[1] ?? 0),
+    deletions: Number(diff.shortstat.match(/(\d+) deletion/)?.[1] ?? 0),
+    ...budgetReviewDiff(diff.diffText),
+  };
+}
+
+/** Where a base branch is read from: the remote copy a PR targets, then the local one. */
+function baseRefCandidates(baseBranch: string): string[] {
+  return [`origin/${baseBranch}`, baseBranch];
 }
 
 export const gitFlowService = {
@@ -439,7 +444,6 @@ export const gitFlowService = {
     workspaceId: string;
     rootPath?: string;
     providerId: string;
-    model?: string;
     includeUnstaged?: boolean;
     stagedDiff?: string;
     /**
@@ -479,11 +483,6 @@ export const gitFlowService = {
       "../providers/adapters/adapter.factory"
     );
     const adapter = createWorkAdapter(provider);
-    if (!adapter.generateText) {
-      throw new Error(
-        `Provider "${provider.displayName}" does not support message generation`,
-      );
-    }
 
     const [instructions, recentSubjects] = await Promise.all([
       this.getCommitInstructions(params.workspaceId),
@@ -506,14 +505,10 @@ export const gitFlowService = {
       : "";
     const prompt = `${examples}Write a commit message for these staged changes:\n\n${diffForPrompt(diff)}`;
 
-    // No model fallback on purpose: left undefined, the driver picks its cheap
-    // one-shot default (e.g. Haiku for Claude) — a commit message doesn't need
-    // the chat model, and the big ones make the commit button hang for 10s+.
-    const text = await adapter.generateText(prompt, {
-      system,
-      model: params.model,
-    });
-    const message = cleanGenerated(text);
+    // An unset model stays the driver's cheap one-shot default (e.g. Haiku for
+    // Claude). A commit message doesn't need the chat model, and the big ones
+    // make the commit button hang for 10s+.
+    const message = await generateTaskText(adapter, provider, "commit", prompt, { system });
     if (!message) throw new Error("Empty commit message generated");
     return message;
   },
@@ -525,7 +520,6 @@ export const gitFlowService = {
   async generatePrBody(params: {
     workspaceId: string;
     providerId: string;
-    model?: string;
     /**
      * The base the PR will target, when the form's picker has moved it off the
      * workspace default. The description has to describe the diff the PR will
@@ -546,7 +540,7 @@ export const gitFlowService = {
     let diff = "";
     let baseRef: string | null = null;
     if (baseBranch) {
-      for (const ref of [`origin/${baseBranch}`, baseBranch]) {
+      for (const ref of baseRefCandidates(baseBranch)) {
         const r = await gitService
           .getBranchDiff(rootPath, ref)
           .catch(() => null);
@@ -568,11 +562,6 @@ export const gitFlowService = {
       "../providers/adapters/adapter.factory"
     );
     const adapter = createWorkAdapter(provider);
-    if (!adapter.generateText) {
-      throw new Error(
-        `Provider "${provider.displayName}" does not support generation`,
-      );
-    }
 
     // Style examples come from the base only when one was read: without it
     // there is no history that belongs to this PR's repository line, and the
@@ -613,29 +602,66 @@ export const gitFlowService = {
       .filter(Boolean)
       .join("\n");
 
-    // Same cheap-default reasoning as generateCommitMessage: no model → the
-    // driver's fast one-shot default.
-    const text = cleanGenerated(
-      await adapter.generateText(prompt, {
-        system,
-        model: params.model,
-      }),
-    );
-
-      const lines = text.split("\n");
-      const titleIdx = lines.findIndex((l) => l.trim().length > 0);
-      if (titleIdx === -1) throw new Error("Empty PR description generated");
-    const title = lines[titleIdx].trim().replace(/^#+\s*/, "");
-    const body = lines
-      .slice(titleIdx + 1)
-      .join("\n")
-      .trim();
-    return { title, body };
+    const text = await generateTaskText(adapter, provider, "pullRequest", prompt, { system });
+    const title = cleanTitleLine(text);
+    if (!title) throw new Error("Empty PR description generated");
+    return { title, body: text.split("\n").slice(1).join("\n").trim() };
   },
 
   // ───────────────────────────────────────────────────────────
   // UI-facing deterministic operations
   // ───────────────────────────────────────────────────────────
+
+  /**
+   * Everything the checked-out branch changed since it left its PR base, for
+   * Review's Branch view: commits plus uncommitted and untracked work.
+   *
+   * Read live and never stored. `workspace_diffs` holds the uncommitted diff the
+   * sidebar and session panel count from, so a branch diff must not land there.
+   */
+  async getBranchDiff(workspaceId: string): Promise<ReviewBranchDiff> {
+    const workspace = await this.resolveRoot(workspaceId);
+    const { rootPath } = workspace;
+    const { baseBranch } = await resolvePrBranches(workspace);
+    if (!baseBranch) {
+      throw new Error("Mains could not tell which branch to compare with. Set the project's default branch in Settings.");
+    }
+    let mergeBase: string | null = null;
+    for (const ref of baseRefCandidates(baseBranch)) {
+      mergeBase = await gitService.getMergeBase(rootPath, ref).catch(() => null);
+      if (mergeBase) break;
+    }
+    if (!mergeBase) {
+      throw new Error(`Could not compare this branch with "${baseBranch}". Fetch that branch, then refresh.`);
+    }
+    return { baseBranch, ...toReviewDiff(await gitService.captureDiffSnapshot(rootPath, mergeBase)) };
+  },
+
+  /**
+   * The commits Review can open one at a time: the branch's own, or the recent
+   * history when it has none (the default branch, a fresh branch, no known base).
+   */
+  async listCommits(workspaceId: string): Promise<ReviewCommitList> {
+    const workspace = await this.resolveRoot(workspaceId);
+    const { rootPath } = workspace;
+    const limit = REVIEW_COMMIT_LIMIT;
+    const { baseBranch } = await resolvePrBranches(workspace);
+    for (const since of baseBranch ? baseRefCandidates(baseBranch) : []) {
+      const commits = await gitService.listCommits(rootPath, { since, limit }).catch(() => null);
+      if (commits === null) continue;
+      if (commits.length) return { commits, baseBranch };
+      break;
+    }
+    // An unborn branch has no HEAD to list from.
+    const hasCommits = await gitService.getHeadSha(rootPath).then(Boolean, () => false);
+    return { commits: hasCommits ? await gitService.listCommits(rootPath, { limit }) : [], baseBranch: null };
+  },
+
+  /** One commit's own changes for Review. */
+  async getCommitDiff(workspaceId: string, sha: string): Promise<ReviewDiff> {
+    const { rootPath } = await this.resolveRoot(workspaceId);
+    return toReviewDiff(await gitService.getCommitDiff(rootPath, sha));
+  },
 
   /** Live status for the commit panel header + button enablement. */
   async getStatus(workspaceId: string): Promise<GitFlowStatus> {
@@ -723,7 +749,6 @@ export const gitFlowService = {
     message?: string;
     includeUnstaged?: boolean;
     providerId?: string;
-    model?: string;
     push?: boolean;
   }): Promise<CommitResult> {
     return runGitOperation(params, "commit", async (scope) => {
@@ -750,7 +775,7 @@ export const gitFlowService = {
           if (!message) {
             if (!params.providerId) throw new Error("Provide a commit message or a provider to generate one");
             message = await this.generateCommitMessage({ workspaceId: params.workspaceId, rootPath,
-              providerId: params.providerId, model: params.model, stagedDiff: staged });
+              providerId: params.providerId, stagedDiff: staged });
           }
           await assertUnchanged();
           return this.performCommit({ workspaceId: params.workspaceId, rootPath, runId: null, message, stage: "none" });
@@ -990,7 +1015,6 @@ export const gitFlowService = {
             const gen = await this.generatePrBody({
               workspaceId: params.workspaceId,
               providerId: params.providerId,
-              model: params.model,
               // Same base the PR will target — otherwise the generated summary
               // describes a diff against a branch we aren't opening against.
               base: params.base,

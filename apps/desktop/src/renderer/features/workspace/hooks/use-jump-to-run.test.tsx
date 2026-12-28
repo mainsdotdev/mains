@@ -27,6 +27,12 @@ function setup() {
   });
 }
 describe("opening project chats", () => {
+  it("opens a replica side chat by id and keeps its main chat selected in the workspace", async () => {
+    const view = setup();
+    await act(async () => { await view.result.current.jump({ ...run, isReplica: true, sideChatParentId: "main" }); });
+    expect(view.result.current.path).toBe("/code/runs/worktree-chat");
+    expect(mocks.dispatch).toHaveBeenCalledWith({ type: "workspace/setPendingRunId", payload: "main" });
+  });
   it("opens a Codex image conversation as an ordinary Work chat", async () => {
     const view = setup();
     await act(async () => { await view.result.current.jump({

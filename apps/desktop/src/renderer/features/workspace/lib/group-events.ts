@@ -1,3 +1,4 @@
+import { formatModelDisplayName } from "@/lib/model-display";
 import type { RunEvent } from "../types";
 import {
   CLAUDE_SPAWN_TOOLS,
@@ -7,7 +8,7 @@ import { eventsValueEqual } from "./run-event-mappers";
 
 export interface EventGroup {
   id: string;
-  type: "tool_calls" | "mcp_app" | "info" | "response" | "prompt_suggestion" | "context_compaction" | "browser_activity";
+  type: "tool_calls" | "mcp_app" | "info" | "response" | "prompt_suggestion" | "context_compaction" | "browser_activity" | "worktree";
   events: RunEvent[];
   startTime: Date;
   endTime: Date;
@@ -138,10 +139,46 @@ function hasComputerUse(events: RunEvent[]): boolean {
   return events.some((event) => toolEventPlanName(event)?.startsWith("mcp__cua_repl__"));
 }
 
+/** Codex can echo a review as a guardianWarning before or after completion.
+ * The warning has no review ID. Match its exact turn-scoped status ID instead,
+ * leaving standalone warnings and each native review row intact. */
+function mirroredReviewWarningIds(events: RunEvent[]): Set<string> {
+  const ids = new Set<string>();
+  for (const { type, metadata } of events) {
+    if (type !== "log" || metadata?.source !== "codex_runtime_status" || metadata.isFromSubagent) continue;
+    const { statusId, phase, status, providerTurnId, riskLevel, userAuthorization, rationale } = metadata;
+    if (typeof statusId !== "string" || !statusId.startsWith("review:") || phase !== "complete") continue;
+    if (status !== "approved" && status !== "denied") continue;
+    if (typeof providerTurnId !== "string" || typeof riskLevel !== "string" ||
+        typeof userAuthorization !== "string" || typeof rationale !== "string") continue;
+    const message = `Automatic approval review ${status} (risk: ${riskLevel}, authorization: ${userAuthorization}): ${rationale}`;
+    ids.add(`${providerTurnId}:warning:guardianWarning:${message}`);
+  }
+  return ids;
+}
+
+/** Claude's first notice has no structured retry ID, only the original model's
+ * display name. Use the structured fallback for the final wording. */
+function claudeRetryNotice(event: RunEvent) {
+  const meta = event.metadata;
+  if (meta?.source === "informational" && meta.level === "info") {
+    const model = /^(.+?)['’]s safeguards stopped the response above · continuing once with that noted$/.exec(event.content)?.[1];
+    if (model) return { model, event };
+  }
+  if (meta?.source !== "model_refusal_fallback") return;
+  const model = typeof meta.originalModel === "string" ? formatModelDisplayName(meta.originalModel, "claude") : "Claude";
+  const next = typeof meta.fallbackModel === "string" ? formatModelDisplayName(meta.fallbackModel, "claude") : "another model";
+  return { model, event: { ...event, metadata: { ...meta, level: "info" },
+    content: `${model}'s safeguards stopped the response. Continuing with ${next}.` } };
+}
+
 export function groupEvents(events: RunEvent[], providerId?: string): EventGroup[] {
   const groups: EventGroup[] = [];
+  let worktreeLog: RunEvent | undefined;
   const compactionGroups = new Map<string, EventGroup>();
   const runtimeStatusGroups = new Map<string, EventGroup>();
+  let mirroredWarnings: Set<string> | undefined;
+  let pendingClaudeRetry: { model: string; group: EventGroup } | undefined;
   let currentToolGroup: RunEvent[] = [];
   let lastBrowserToolGroup: EventGroup | undefined;
 
@@ -161,6 +198,15 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
   };
 
   for (const event of restoreLegacyImageViews(events)) {
+    if (event.type === "status" || event.metadata?.kind === "user-prompt") pendingClaudeRetry = undefined;
+    if (event.worktree) {
+      if (event.type === "log") {
+        worktreeLog = event;
+        continue;
+      }
+      // The saved log may arrive before the provider echoes the prompt.
+      worktreeLog ??= { id: event.id, type: "log", timestamp: event.timestamp, content: "", worktree: event.worktree };
+    }
     if (event.type === "tool_call") {
       // Task cards represent successful coordinator operations. Keep failures
       // reachable, while normal connected tools retain their usual transcript.
@@ -306,6 +352,10 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
         const { statusId, level, phase } = event.metadata;
         // Persisted log artifacts use "log" as their kind, but retain the hook status ID.
         if (statusId.startsWith("hook:") && level !== "warn" && level !== "error") continue;
+        if (statusId.includes(":warning:guardianWarning:")) {
+          mirroredWarnings ??= mirroredReviewWarningIds(events);
+          if (mirroredWarnings.has(statusId)) continue;
+        }
         flushToolGroup();
         const running = phase === "start";
         const existing = runtimeStatusGroups.get(statusId);
@@ -352,7 +402,9 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
 
       // Skip start/resume level logs (internal system messages)
       const level = event.metadata?.level as string | undefined;
+      if (event.metadata?.source === "model_refusal_no_fallback") pendingClaudeRetry = undefined;
       if (level === "start" || level === "resume") {
+        pendingClaudeRetry = undefined;
         continue;
       }
 
@@ -388,14 +440,28 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
         (!content.startsWith("[") && content.length < 200);
 
       if (isImportant) {
+        const retry = claudeRetryNotice(event);
+        // An SDK echo or tool may separate the two logs. Keep the first row's
+        // position and consume only one matching pair in this turn.
+        if (retry && pendingClaudeRetry?.model === retry.model) {
+          const previous = pendingClaudeRetry.group;
+          if (previous.events[0].metadata?.source !== event.metadata?.source) {
+            if (event.metadata?.source === "model_refusal_fallback") previous.events = [retry.event];
+            previous.endTime = event.timestamp;
+            pendingClaudeRetry = undefined;
+            continue;
+          }
+        }
         flushToolGroup();
-        groups.push({
+        const group: EventGroup = {
           id: `info-${event.id}`,
           type: "info",
-          events: [event],
+          events: [retry?.event ?? event],
           startTime: event.timestamp,
           endTime: event.timestamp,
-        });
+        };
+        if (retry) pendingClaudeRetry = { model: retry.model, group };
+        groups.push(group);
       }
       // Skip non-important logs (they're internal)
     } else if (event.type === "status") {
@@ -423,6 +489,13 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
     });
   }
 
+  if (worktreeLog?.worktree) {
+    const firstPrompt = groups.findIndex((group) => group.events[0]?.metadata?.kind === "user-prompt");
+    groups.splice(firstPrompt + 1, 0, {
+      id: `worktree-${worktreeLog.worktree.workspaceId}`, type: "worktree",
+      events: [worktreeLog], startTime: worktreeLog.timestamp, endTime: worktreeLog.timestamp,
+    });
+  }
   return groups;
 }
 

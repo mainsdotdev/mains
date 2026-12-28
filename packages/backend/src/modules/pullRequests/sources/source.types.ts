@@ -1,4 +1,4 @@
-import type { PrActivityFilter, PrActivityPage, PrCommitPage, PrRevision } from "@mains/contracts/pull-requests";
+import type { PrActivityFilter, PrActivityPage, PrCommitPage, PrReviewDecision, PrRevision } from "@mains/contracts/pull-requests";
 // ─────────────────────────────────────────────────────────────
 // PR Source Types
 // Live pull-request data fetched per provider (GitHub today;
@@ -93,6 +93,13 @@ export interface PrNewReviewComment {
   body: string;
 }
 
+export interface PrNewReview {
+  decision: PrReviewDecision;
+  /** Empty only for an approval without a note. */
+  body: string;
+  headOid: string;
+}
+
 export interface PrCheck {
   id: string;
   url: string | null;
@@ -112,6 +119,8 @@ export interface PullRequestDetail extends PullRequestSummary {
   mergeStateStatus: string | null;
   autoMergeEnabled: boolean;
   viewerCanUpdate: boolean;
+  /** Providers do not let authors approve or request changes on their own PR. */
+  viewerDidAuthor: boolean;
   comments: PrComment[];
   reviewThreads: PrReviewThread[];
   latestReviews: { author: string | null; state: string }[];
@@ -171,6 +180,9 @@ export interface PrSource {
 
   /** Start a new review thread on a diff line. */
   addReviewComment(ref: PrRef, input: PrNewReviewComment): Promise<void>;
+
+  /** Submit a whole-PR review with its decision. */
+  submitReview(ref: PrRef, review: PrNewReview): Promise<void>;
 
   /** Reply to an existing review thread. */
   replyToReviewThread(threadId: string, body: string): Promise<void>;

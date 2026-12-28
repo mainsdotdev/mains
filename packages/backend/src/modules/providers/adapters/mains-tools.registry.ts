@@ -16,6 +16,7 @@
 
 import { z } from "zod";
 import { MATE_SKILL_CREATOR_ID } from "../../assistants/assistant-skill-creator";
+import { handleReadChat } from "./chat-tools";
 import { handleAtlasReadPage, handleAtlasCreatePage, handleAtlasUpdatePage, handleAtlasListCovers } from "./atlas-tools";
 import { PROVIDER_IDS, type ProviderId } from "@mains/contracts/provider-ids";
 import type { JsonValue } from "./codex/codex-app-server-protocol/generated/serde_json/JsonValue";
@@ -23,6 +24,7 @@ import type { DynamicToolSpec } from "./codex/codex-app-server-protocol/generate
 import { DEFAULT_MODE_ID, providerSupportsMode, type ModeId } from "@mains/contracts/modes";
 import {
   TOOL_DESCRIPTIONS,
+  handleWaitForWorkspaceSetup,
   handleRegisterDeliverable,
   handleRegisterApp,
   handleStartVoiceTask, handleListVoiceTasks, handleReadVoiceTask, handleWaitVoiceTask,
@@ -33,6 +35,8 @@ import {
   AskAssistantQuestionSchema,
   AtlasReadPageSchema, AtlasCreatePageSchema, AtlasUpdatePageSchema, AtlasListCoversSchema,
   ListAssistantRoutinesSchema, ReadAssistantRoutineSchema, CreateAssistantRoutineSchema, UpdateAssistantRoutineSchema, DeleteAssistantRoutineSchema,
+  ReadChatSchema,
+  WaitForWorkspaceSetupSchema,
   RegisterDeliverableSchema,
   RegisterAppSchema,
   StartVoiceTaskSchema, ListVoiceTasksSchema, ReadVoiceTaskSchema, WaitVoiceTaskSchema,
@@ -104,6 +108,8 @@ const voiceTool = <S extends z.ZodObject<any>>(
 // in contracts/modes).
 const ATLAS: ProviderId[] = [PROVIDER_IDS.codex, PROVIDER_IDS.claude];
 
+const EVERY_AGENT: ProviderId[] = [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity, PROVIDER_IDS.pi];
+
 const assistantTool = <S extends z.ZodObject<any>>(name: string, description: string, schema: S) => defineTool({
   name, description, schema, providers: ATLAS, modes: ["developer", "work"],
   assistantOnly: !["ListAssistants", "ListAssistantTasks", "AssignAssistantTask", "ReadAssistantTask", "SendAssistantTaskMessage"].includes(name), assistantOrCode: true,
@@ -140,10 +146,20 @@ const assistantToolDefs: MainsToolDef[] = [
 export const MAINS_TOOLS: MainsToolDef[] = [
   ...assistantToolDefs,
   defineTool({
+    name: "WaitForWorkspaceSetup", description: TOOL_DESCRIPTIONS.WaitForWorkspaceSetup,
+    schema: WaitForWorkspaceSetupSchema, handler: handleWaitForWorkspaceSetup,
+    providers: EVERY_AGENT, modes: ["developer"],
+  }),
+  defineTool({
     name: "RegisterDeliverable", description: TOOL_DESCRIPTIONS.RegisterDeliverable,
     schema: RegisterDeliverableSchema, handler: handleRegisterDeliverable,
-    providers: [PROVIDER_IDS.codex, PROVIDER_IDS.claude, PROVIDER_IDS.cursor, PROVIDER_IDS.opencode, PROVIDER_IDS.antigravity, PROVIDER_IDS.pi],
+    providers: EVERY_AGENT,
     modes: ["developer", "work"],
+  }),
+  defineTool({
+    name: "ReadChat", description: TOOL_DESCRIPTIONS.ReadChat,
+    schema: ReadChatSchema, handler: handleReadChat,
+    providers: EVERY_AGENT,
   }),
   defineTool({
     name: "RegisterApp", description: TOOL_DESCRIPTIONS.RegisterApp,

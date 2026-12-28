@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { groupEvents, reconcileEventGroups } from "./group-events";
 import { mapArtifactToEvent } from "./run-event-mappers";
+import { buildTurnRenderRows } from "./transcript-rows";
 import type { RunEvent } from "../types";
 
 function ev(partial: Partial<RunEvent> & { id: string }): RunEvent {
@@ -22,6 +23,22 @@ function baseEvents(): RunEvent[] {
 }
 
 describe("groupEvents", () => {
+  it("keeps one worktree row below the first prompt and outside the agent accordion", () => {
+    const worktree = { workspaceId: "ws", includeChanges: false, baseBranch: "topic" };
+    const [prompt, answer] = baseEvents();
+    const preview = { ...prompt, id: "pending-prompt:1", worktree };
+    const log = mapArtifactToEvent({ id: 42, kind: "log", runId: "run", content: "Worktree created",
+      metadata: { source: "chat_worktree", worktree: { ...worktree, branch: "mains/chat", result: "ready" } } });
+    for (const events of [[preview], [preview, log], [log, preview], [log, prompt, answer]]) {
+      const groups = groupEvents(events);
+      expect(groups[0].events[0].content).toBe("hello");
+      expect(groups.filter(item => item.type === "worktree")).toHaveLength(1);
+      expect(groups[1].id).toBe("worktree-ws");
+      expect(buildTurnRenderRows(groups)[1]).toEqual({ kind: "flat", indices: [1] });
+      if (events.includes(log)) expect(groups[1].events[0].worktree?.result).toBe("ready");
+    }
+  });
+
   const browserCall = ev({ id: "browser", type: "tool_call", content: "mcp__cua_repl__js: {}" });
   const browserComplete = ev({ id: "browser-complete", content: '::browser-complete{title="Paused for a sign-in code"}',
     metadata: { kind: "report", source: "agent_message", messagePhase: "commentary" } });
@@ -59,6 +76,33 @@ describe("groupEvents", () => {
     const finished = groupEvents([start, complete, { ...start, id: "late-start" }]);
     expect(finished).toHaveLength(1);
     expect(finished[0]).toMatchObject({ id: pending[0].id, type: "info", isRunning: false, events: [complete] });
+  });
+
+  it.each(["approved", "denied"])("shows the %s decision once whether the Guardian warning arrives first or last", (status) => {
+    const metadata = { source: "codex_runtime_status", providerTurnId: "turn", phase: "complete" };
+    const rationale = "Native assessment.";
+    const guardianWarning = (id: number, turn: string, reason: string) => {
+      const content = `Automatic approval review ${status} (risk: low, authorization: high): ${reason}`;
+      return mapArtifactToEvent({ id, runId: "run", kind: "log", content, metadata: { ...metadata,
+        providerTurnId: turn, statusId: `${turn}:warning:guardianWarning:${content}`, status: "warning", level: "warn" } });
+    };
+    const warning = guardianWarning(2, "turn", rationale);
+    const review = mapArtifactToEvent({ id: 3, runId: "run", kind: "log",
+      content: `The automatic safety review ${status} this action. ${rationale}`,
+      metadata: JSON.stringify({ ...metadata, statusId: "review:1", kind: "review", status, level: status === "denied" ? "warn" : "info",
+        riskLevel: "low", userAuthorization: "high", rationale }) });
+    const tool = ev({ id: "command", type: "tool_call", content: "Bash: npm test" });
+    const nextTool = { ...tool, id: "next-command" };
+
+    expect(groupEvents([warning])[0].events).toEqual([warning]);
+    expect(groupEvents([warning, review])).toEqual(groupEvents([review]));
+    expect(groupEvents([review, tool, warning, nextTool])).toEqual(groupEvents([review, tool, nextTool]));
+
+    const nextReview = { ...review, id: "another-review", metadata: { ...review.metadata, statusId: "review:2" } };
+    const otherReason = guardianWarning(4, "turn", "Different assessment.");
+    const otherTurn = guardianWarning(5, "other", rationale);
+    expect(groupEvents([review, warning, nextReview, otherReason, otherTurn]).flatMap(group => group.events))
+      .toEqual([review, nextReview, otherReason, otherTurn]);
   });
 
   it("omits routine Codex hook statuses without splitting adjacent tool calls", () => {
@@ -387,6 +431,46 @@ describe("groupEvents — subagent machinery stays out of the chat", () => {
 });
 
 describe("groupEvents / warning and error logs", () => {
+  const retry = mapArtifactToEvent({ id: 30, runId: "run", kind: "log",
+    content: "Sonnet 5.6's safeguards stopped the response above · continuing once with that noted",
+    metadata: { source: "informational", informationalLevel: "notice", level: "info" } });
+  const fallback = mapArtifactToEvent({ id: 32, runId: "run", kind: "log",
+    content: "[model] claude-sonnet-5-6 declined (bio) — continuing on claude-sonnet-5-5",
+    metadata: JSON.stringify({ source: "model_refusal_fallback", level: "warn", category: "bio",
+      originalModel: "claude-sonnet-5-6", fallbackModel: "claude-sonnet-5-5" }) });
+  const notice = "Sonnet 5.6's safeguards stopped the response. Continuing with Sonnet 5.5.";
+
+  it("updates the Claude retry notice in place when the fallback arrives after an SDK echo", () => {
+    const echo = ev({ id: "echo", type: "log", metadata: { level: "sdk-user" } });
+    const live = groupEvents([retry, echo]);
+    const completed = reconcileEventGroups(live, groupEvents([retry, echo, fallback]));
+    expect(completed).toHaveLength(2);
+    expect(completed[0]).toMatchObject({ id: live[0].id, type: "info", events: [
+      { content: notice, metadata: { level: "info", category: "bio" } },
+    ] });
+    expect(completed[1]).toBe(live[1]);
+    expect(live[0].events[0]).toEqual(retry);
+    expect(fallback.metadata?.level).toBe("warn");
+  });
+
+  it("shows a single neutral fallback even without an earlier notice", () => {
+    for (const events of [[fallback], [fallback, retry]]) {
+      expect(groupEvents(events)).toMatchObject([{ events: [{ content: notice, metadata: { level: "info" } }] }]);
+    }
+  });
+
+  it("keeps separate turns, different models, unrelated notices and failed retries distinct", () => {
+    const prompt = ev({ id: "prompt", metadata: { kind: "user-prompt" } });
+    const otherModel = { ...retry, content: retry.content.replace("Sonnet 5.6", "Opus 5") };
+    const otherNotice = { ...retry, content: "Session ready." };
+    const failed = ev({ id: "failed", type: "log", content: "[model] No fallback was available",
+      metadata: { source: "model_refusal_no_fallback", level: "error" } });
+    expect(groupEvents([retry, prompt, fallback])).toHaveLength(3);
+    expect(groupEvents([otherModel, fallback])).toHaveLength(2);
+    expect(groupEvents([otherNotice, fallback])).toHaveLength(2);
+    expect(groupEvents([retry, failed]).flatMap(group => group.events)).toEqual([retry, failed]);
+  });
+
   it.each(["codex_auth_recovery", "codex_model_rerouted"])("keeps long %s status messages visible", (source) => {
     const event = ev({ id: "provider-status", type: "log", content: "Provider status details ".repeat(20),
       metadata: { level: "info", source } });

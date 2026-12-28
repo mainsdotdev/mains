@@ -58,5 +58,5 @@ export function useCommandNavigation() {
     }, [activeSpace, navigate, rememberMode],
   );
 
-  return { newChat, openRun, openWorkspace, switchMode };
+  return { newChat, openRun, jumpToRun, openWorkspace, switchMode };
 }

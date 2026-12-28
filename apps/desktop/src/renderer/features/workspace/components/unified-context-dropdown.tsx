@@ -1,5 +1,6 @@
 import type { Assistant, AssistantOverview } from "@mains/contracts/assistants";
 import type { AtlasPageMention } from "@mains/contracts/atlas";
+import type { MentionableChat } from "@mains/contracts/chat-mentions";
 import { AssistantAvatar } from "@/features/assistants/components/assistant-avatar";
 import { assistantsReadyForWork } from "@/features/assistants/lib/assistant-ui";
 import { AtlasPageIcon } from "@/features/atlas/components/atlas-page-icon";
@@ -16,6 +17,7 @@ import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { getProviderVariantById } from "@/lib/provider-variants";
 import { useLocalImageUrl } from "@/hooks/use-local-image-url";
 import { isAbsoluteFilePath, isWindowsAbsolutePath } from "@/lib/file-path";
+import { ChatMentionIcon } from "./chat-mention-icon";
 
 /**
  * "@" and "/" open the combined menu. "$" narrows it to skills.
@@ -190,6 +192,7 @@ function RowButton({
 type FlatRow =
   | { kind: "assistant"; assistant: Assistant }
   | { kind: "atlas-page"; page: AtlasPageMention }
+  | { kind: "chat"; chat: MentionableChat }
   | { kind: "skill"; skill: SkillInfo; bucket: "plugins" | "mac_apps" | "skills" }
   | { kind: "file"; entry: DirEntry; dirPath: string }
   | { kind: "command"; command: CommandInfo };
@@ -206,6 +209,9 @@ interface UnifiedContextDropdownProps {
   atlasPages?: readonly AtlasPageMention[];
   isLoadingAtlasPages?: boolean;
   onSelectAtlasPage?: (page: AtlasPageMention) => void;
+  chats?: readonly MentionableChat[];
+  isLoadingChats?: boolean;
+  onSelectChat?: (chat: MentionableChat) => void;
   skills: SkillInfo[];
   isLoadingSkills?: boolean;
   onSelectCommand: (command: CommandInfo) => void;
@@ -293,6 +299,9 @@ export function UnifiedContextDropdown({
   atlasPages,
   isLoadingAtlasPages,
   onSelectAtlasPage,
+  chats,
+  isLoadingChats,
+  onSelectChat,
   isLoadingSkills = false,
   onSelectCommand,
   onSelectSkill,
@@ -476,8 +485,10 @@ export function UnifiedContextDropdown({
         .map(assistant => ({ kind: "assistant", assistant }))
       : [];
     const pageRows: FlatRow[] = atlasPages?.map((page) => ({ kind: "atlas-page", page })) ?? [];
+    const chatRows: FlatRow[] = chats?.map((chat) => ({ kind: "chat", chat })) ?? [];
     return [...(pageRows.length ? [{ title: "Atlas Pages", rows: pageRows }] : []),
-      ...(assistantRows.length ? [{ title: "Mates", rows: assistantRows }] : []), ...buildSections(
+      ...(assistantRows.length ? [{ title: "Mates", rows: assistantRows }] : []),
+      ...(chatRows.length ? [{ title: "Chats", rows: chatRows }] : []), ...buildSections(
       pluginSkills,
       [...matchingMacApps, ...macSkills],
       regularSkills,
@@ -487,7 +498,7 @@ export function UnifiedContextDropdown({
       isCombined ? filteredCommands : [],
     )];
   }, [
-    assistantOverview, atlasPages, trigger, filterText, isCombined,
+    assistantOverview, atlasPages, chats, trigger, filterText, isCombined,
     pluginSkills,
     macSkills,
     matchingMacApps,
@@ -523,6 +534,10 @@ export function UnifiedContextDropdown({
           onSelectAtlasPage?.(row.page);
           onClose();
           break;
+        case "chat":
+          onSelectChat?.(row.chat);
+          onClose();
+          break;
         case "command":
           onSelectCommand(row.command);
           onClose();
@@ -546,7 +561,7 @@ export function UnifiedContextDropdown({
         }
       }
     },
-    [flatRows, onSelectAssistant, onSelectAtlasPage, onClose, onSelectCommand, onSelectFile, onSelectSkill],
+    [flatRows, onSelectAssistant, onSelectAtlasPage, onSelectChat, onClose, onSelectCommand, onSelectFile, onSelectSkill],
   );
 
   const navigateToDirectory = useCallback(
@@ -566,6 +581,8 @@ export function UnifiedContextDropdown({
     itemCount: flatRows.length,
     disabled: flatRows.length === 0,
     resetKey: filterText,
+    // Chat titles match many words, so Enter keeps picking the file, skill or command it picked before.
+    defaultIndex: Math.max(flatRows.findIndex((row) => row.kind !== "chat"), 0),
     onSelectActive: selectRowAt,
   });
 
@@ -574,7 +591,7 @@ export function UnifiedContextDropdown({
   const isLoadingFiles = wantsFiles && fetchState.loading;
   const isLoading =
     flatRows.length === 0 &&
-    (isLoadingAtlasPages || isLoadingSkills || (wantsMacApps && isSearchingMacApps) || isLoadingFiles);
+    (isLoadingAtlasPages || isLoadingChats || isLoadingSkills || (wantsMacApps && isSearchingMacApps) || isLoadingFiles);
   const emptyText = trigger === "$" ? "No skills available" : "No matches";
 
   return (
@@ -646,6 +663,19 @@ export function UnifiedContextDropdown({
                         <div className="flex items-center gap-2">
                           <AtlasPageIcon icon={row.page.icon} className="size-5" />
                           <Text as="span" size="xs" weight="medium" className="truncate">{row.page.title}</Text>
+                        </div>
+                      </RowButton>
+                    );
+                    if (row.kind === "chat") return (
+                      <RowButton key={`chat-${row.chat.runId}`} {...rowProps}>
+                        <div className="flex items-center gap-2">
+                          <span className="flex size-5 shrink-0 items-center justify-center">
+                            <ChatMentionIcon providerId={row.chat.providerId} />
+                          </span>
+                          <Text as="span" size="xs" weight="medium" className="truncate">{row.chat.title}</Text>
+                          {row.chat.context && (
+                            <Text as="span" size="xs" tone="subtle" className="ml-auto max-w-32 shrink-0 truncate">{row.chat.context}</Text>
+                          )}
                         </div>
                       </RowButton>
                     );

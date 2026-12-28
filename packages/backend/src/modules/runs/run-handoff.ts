@@ -18,6 +18,7 @@ import { assertRunCanContinue, claimRunResponse, isRunResponseStarting, realtime
 import { runSessionRegistry } from "./run-session-registry";
 import { formatRunLabel, type RunResponse, type StartRunPayload, type StartRunResponse } from "./runs.dto";
 import { runsRepo } from "./runs.repo";
+import { excerpt, messageExcerpt } from "./text-excerpt";
 
 const SOURCE_ID = /^[\w-]{1,150}$/;
 const REQUEST_ID = /^[\w-]{16,80}$/;
@@ -36,12 +37,6 @@ function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function excerpt(value: string, limit: number): string {
-  const text = value.trim();
-  if (text.length <= limit) return text;
-  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
-}
-
 function assertSourceSettled(run: RunResponse) {
   assertRecordAvailable(recordKey("run", run.id));
   assertRunCanContinue(run, runSessionRegistry.get(run.id)?.phase, realtimeConnections.has(run.id));
@@ -49,7 +44,7 @@ function assertSourceSettled(run: RunResponse) {
 
 async function requireSource(runId: string) {
   const run = await runsRepo.findRunById(runId);
-  if (!run || run.accountId !== ACCOUNT_ID || run.isReplica || run.mode !== "developer" || !run.workspaceId) {
+  if (!run || run.accountId !== ACCOUNT_ID || run.isReplica || run.sideChatParentId || run.mode !== "developer" || !run.workspaceId) {
     throw new Error("Open a Code chat on its owning backend to hand it off.");
   }
   assertSourceSettled(run);
@@ -130,13 +125,6 @@ async function readLineage(run: RunResponse) {
   return lineage;
 }
 
-function messageExcerpt(start: string, end: string, limit: number) {
-  if (!end && start.trim().length <= limit) return start.trim();
-  const head = excerpt(start, Math.floor(limit * 0.7));
-  const tail = (end || start).trimEnd().slice(-(limit - head.length - 2)).replace(/^[\uDC00-\uDFFF]/, "");
-  return `${head}\n\n${tail.trimStart()}`;
-}
-
 function makeContext(
   lineage: Awaited<ReturnType<typeof readLineage>>,
   workspaceName: string,
@@ -201,7 +189,7 @@ function makeContext(
 }
 
 function supportsInPlaceHandoff(run: RunResponse): boolean {
-  return run.accountId === ACCOUNT_ID && !run.isReplica && !run.isArchived && !run.assistantId &&
+  return run.accountId === ACCOUNT_ID && !run.isReplica && !run.isArchived && !run.assistantId && !run.sideChatParentId &&
     (run.mode !== "developer" || !!run.workspaceId) && !run.configSnapshot?.htmlAppEditRunId &&
     !run.configSnapshot?.atlasImage && isProviderId(run.providerId) && providerSupportsMode(run.providerId, run.mode);
 }

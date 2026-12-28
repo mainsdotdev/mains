@@ -12,9 +12,13 @@ import { resetTransport, setTransport } from "@/lib/transport";
 import { useRunActivityLifecycle } from "../hooks/use-run-activity";
 import { useStreamingEvents } from "../hooks/use-streaming-events";
 import { mergeTranscriptStreams } from "../lib/merge-transcript-streams";
-import type { Run, RunEvent } from "../types";
+import type { Run, RunEvent, Workspace } from "../types";
+import { mapArtifactToEvent } from "../lib/run-event-mappers";
+import type { WorktreeProgress } from "@mains/contracts/workspace-intake";
 import type { FollowUpAnchor } from "./follow-up-suggestion";
 import { WorkspaceEvents } from "./workspace-events";
+import { PaneFocusContext } from "@/hooks/pane-context";
+import { resolveKeyboardShortcut } from "../../../../shared/keyboard-shortcuts";
 
 const settings = vi.hoisted(() => ({ showToolCalls: true, showTurnChanges: false }));
 const auth = vi.hoisted(() => ({
@@ -64,6 +68,161 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 } };
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
+
+it("offers Grok's live plan actions only on the card that owns the pending approval", async () => {
+  const plans = [1, 2].map((id) => ({ ...read, id: `tool-${id}`, content: "ExitPlanMode:", metadata: {
+    toolName: "ExitPlanMode", status: "running", planApprovalRequestId: `grok-plan-${id}`, input: { plan: `Proposal ${id}` },
+  } }));
+  const onApplyPlan = vi.fn().mockResolvedValue({ status: "applied" });
+  const onRevisePlan = vi.fn();
+  const chat = (pendingPlanApprovalId?: string) => <WorkspaceEvents {...props} variant="cursor"
+    runs={[{ ...run, providerId: "cursor" }]} currentEvents={[prompt, ...plans]} pendingPlanApprovalId={pendingPlanApprovalId}
+    onApplyPlan={onApplyPlan} onRevisePlan={onRevisePlan} />;
+
+  const view = render(chat());
+  expect(view.queryByRole("button", { name: "Apply Plan" })).toBeNull();
+  view.rerender(chat("grok-plan-2"));
+  expect(view.getAllByRole("button", { name: "Request Changes" })).toHaveLength(1);
+  fireEvent.click(view.getByRole("button", { name: "Apply Plan" }));
+  await waitFor(() => expect(onApplyPlan).toHaveBeenCalledExactlyOnceWith(2));
+});
+
+it("keeps the first message mounted while a worktree switches from its draft to its run", () => {
+  const preview = { ...prompt, id: "pending-prompt:local", metadata: { ...prompt.metadata, clientPromptId: "local" } };
+  const chat = (tab: string) => <WorkspaceEvents {...props} activeTab={tab} currentEvents={[preview]}
+    isSubmitting={tab !== run.id} runs={tab === run.id ? [run] : []} />;
+  const view = render(chat("new-run"));
+  const message = view.getByText(prompt.content);
+  view.rerender(chat("editor"));
+  expect(view.getByText(prompt.content)).toBe(message);
+  view.rerender(chat(run.id));
+  expect(view.getByText(prompt.content)).toBe(message);
+});
+
+it("keeps live worktree details across the prompt handoff and cancels just the setup attempt", async () => {
+  const store = configureStore({ reducer: { [baseApi.reducerPath]: baseApi.reducer },
+    middleware: (defaults) => defaults({ serializableCheck: false }).concat(baseApi.middleware) });
+  const worktree = { workspaceId: "ws", baseBranch: "main", includeChanges: false };
+  const preview = { ...prompt, id: "pending-prompt:1", worktree };
+  const saved = mapArtifactToEvent({ id: 2, runId: run.id, kind: "log", content: "Worktree created",
+    metadata: { source: "chat_worktree", worktree: { ...worktree, setup: "parallel" } } });
+  let progress: WorktreeProgress = { ...worktree, attemptId: "attempt", stage: "setup",
+    branch: "mains/next", head: "123456789", setup: "parallel" };
+  const invoke = vi.fn(async (channel: string, args?: unknown[]) => {
+    if (channel === CHANNELS.workspace.cancelWorktree) {
+      progress = { ...progress, result: "canceled", stage: "finished" };
+      return ok(true);
+    }
+    if (channel === CHANNELS.workspace.retrySetup) {
+      progress = { ...progress, attemptId: "second", result: "ready", durationMs: 61000 };
+      return ok(null);
+    }
+    return ok({ ...progress, ...((args?.[0] as { details?: boolean })?.details && { output: "Installing packages…" }) });
+  });
+  setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  const chat = (pending: boolean, failed = false) => <Provider store={store}>
+    <WorkspaceEvents {...props} runs={pending ? [] : [run]} activeTab={pending ? "new-run" : run.id}
+      currentWorkspace={{ id: pending ? "source" : "ws", accountId: "me", rootPath: pending ? "/old" : "/new",
+        ...(failed ? { setup: { state: "failed", attemptId: "attempt" } } : {}) } as Workspace}
+      currentEvents={pending ? [preview] : [saved, prompt]} isSubmitting={pending} />
+  </Provider>;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    const view = render(chat(true));
+    expect(view.queryByText(/Don.t use worktree/)).toBeNull();
+    // Even if the first progress read has already reached setup, show the
+    // first spinner briefly while allowing the user to cancel immediately.
+    await advance(100);
+    expect(view.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false);
+    expect(view.getByText("Preparing workspace").getAttribute("aria-current")).toBe("step");
+    expect(view.getByText("Preparing workspace").querySelector(".tool-square")).toBeTruthy();
+    expect(view.queryByText(/Installing packages/)).toBeNull();
+    fireEvent.click(view.getByRole("button", { name: "More details" }));
+    await advance(100);
+    expect(view.getByText(/Installing packages/).textContent).not.toContain("/old");
+    view.rerender(chat(false));
+    await advance(200);
+    expect(view.getByText("Preparing workspace").getAttribute("aria-current")).toBe("step");
+    expect(view.getByRole("button", { name: "Less details" })).toBeTruthy();
+    expect(view.getByText(/Installing packages/)).toBeTruthy();
+    await advance(100);
+    expect(view.getByText("Setting up environment").getAttribute("aria-current")).toBe("step");
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+    await advance(100);
+    expect(view.getByRole("button", { name: "Worktree created · Setup canceled" })).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.workspace.cancelWorktree, [{ accountId: "me", workspaceId: "ws", attemptId: "attempt" }]);
+    view.rerender(chat(false, true));
+    fireEvent.click(view.getByRole("button", { name: "Retry setup" }));
+    await advance(100);
+    expect(view.getByRole("button", { name: "Worktree created" })).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.workspace.retrySetup, [{ workspaceId: "ws", attemptId: "attempt" }]);
+    expect(view.queryByRole("button", { name: "Cancel" })).toBeNull();
+  } finally {
+    cleanup();
+    store.dispatch(baseApi.util.resetApiState());
+    resetTransport();
+    vi.useRealTimers();
+  }
+});
+
+it("opens chat find in the focused pane and steps through each word occurrence", async () => {
+  const hit = { source: "artifact" as const, id: 5, timestamp: 4000, occurrence: 0 };
+  const old = { ...prompt, id: "artifact-5", timestamp: new Date(4000), content: "Telescope commentary, more on the telescope",
+    metadata: { kind: "report", messagePhase: "commentary" } };
+  const final = { ...prompt, id: "artifact-6", timestamp: new Date(5000), content: "Telescope answer",
+    metadata: { kind: "report", messagePhase: "final_answer" } };
+  const invoke = vi.fn().mockResolvedValue(ok({ items: [hit, { ...hit, occurrence: 1 }, { ...hit, id: 6, timestamp: 5000 }], total: 3 }));
+  setTransport({ kind: "test", invoke, status: () => "connected", onStatusChange: () => () => {}, subscribe: () => () => {} });
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+  vi.stubGlobal("Highlight", Set);
+  const active = () => [...(highlights.get("mains-chat-search-active") ?? [])][0];
+  try {
+    const history = { hasOlder: false, hasNewer: false, loading: false, error: null, following: true, historical: false,
+      loadOlder: vi.fn(), loadNewer: vi.fn(), loadLatest: vi.fn(), loadAt: vi.fn(), retry: vi.fn(), setFollowing: vi.fn() };
+    const contents = <WorkspaceEvents {...props} runs={[{ ...run, status: "succeeded" }]} currentEvents={[prompt, old, final]} history={history} />;
+    const pane = (focused: boolean) => <PaneFocusContext.Provider value={focused}>
+      <button type="button">Composer control</button>{contents}
+    </PaneFocusContext.Provider>;
+    const view = render(pane(false));
+    const pressFind = (target: Document | HTMLElement) => fireEvent.keyDown(target,
+      { key: "f", code: "KeyF", metaKey: resolveKeyboardShortcut("chat.find", {}) === "Command+F", ctrlKey: resolveKeyboardShortcut("chat.find", {}) === "Control+F" });
+    pressFind(document);
+    expect(view.queryByRole("textbox", { name: "Find in conversation" })).toBeNull();
+    view.rerender(pane(true));
+    expect(view.queryByRole("button", { name: "Find in conversation" })).toBeNull();
+    expect(view.queryByRole("search")).toBeNull();
+    expect(view.queryByText(old.content)).toBeNull();
+    const composer = view.getByRole("button", { name: "Composer control" });
+    composer.focus();
+    pressFind(composer);
+    const input = view.getByRole("textbox", { name: "Find in conversation" });
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "tele" } });
+    await waitFor(() => expect(view.getByText(old.content)).toBeTruthy());
+    expect(view.getByText("1/3 matches")).toBeTruthy();
+    expect(active()?.startOffset).toBe(0);
+    expect(invoke).toHaveBeenCalledWith(CHANNELS.search.chatMessages, [{ query: "tele", runId: run.id, offset: 0 }]);
+    expect(history.loadAt).not.toHaveBeenCalled();
+    expect(history.setFollowing).toHaveBeenCalledWith(false);
+    fireEvent.click(view.getByRole("button", { name: "Next match" }));
+    expect(view.getByText("2/3 matches")).toBeTruthy();
+    expect(active()?.startOffset).toBe(old.content.lastIndexOf("telescope"));
+    expect(history.loadAt).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(view.container.querySelector("[data-search-selected]")?.textContent).toContain(final.content));
+    expect(view.getByText("3/3 matches")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    await waitFor(() => expect(active()?.startOffset).toBe(old.content.lastIndexOf("telescope")));
+    expect(view.getByText("2/3 matches")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(view.queryByRole("textbox", { name: "Find in conversation" })).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(view.getByText(old.content)).toBeTruthy();
+    expect(highlights.size).toBe(0);
+  } finally { vi.unstubAllGlobals(); resetTransport(); }
+});
 
 it("rechecks the failed run's account and models without opening sign-in", async () => {
   const failed: Run = { ...run, providerId: "claude_code", status: "failed", lastError: "Invalid API key" };
@@ -440,7 +599,7 @@ it("keeps an in-flight row running when thought and progress snapshots arrive", 
   expect(view.getByText("Running npm test")).toBeTruthy();
 });
 
-it.each(["default", "assistant"] as const)("restores the %s Thinking line after a Codex sleep completes", async (appearance) => {
+function liveTranscript(appearance: "default" | "assistant") {
   const listeners = new Set<(data: unknown) => void>();
   setTransport({
     kind: "test",
@@ -453,16 +612,70 @@ it.each(["default", "assistant"] as const)("restores the %s Thinking line after 
     },
   });
   const persisted = new Set<string>();
-  function Transcript({ events }: { events: RunEvent[] }) {
+  function Transcript({ events, historical = false }: { events: RunEvent[]; historical?: boolean }) {
     useRunActivityLifecycle();
     const { streamingEvents } = useStreamingEvents(run.id, persisted);
-    return <WorkspaceEvents {...props} appearance={appearance} currentEvents={mergeTranscriptStreams(events, streamingEvents, false)} />;
+    return <WorkspaceEvents {...props} appearance={appearance} currentEvents={mergeTranscriptStreams(events, streamingEvents, historical)} />;
   }
-  const sendSleep = (content: string) => act(() => {
-    for (const listener of listeners) listener({ runId: run.id, ts: 4000, event: {
-      type: "artifact", kind: "sleep", streamId: "codex-sleep-run-turn-item", content,
-    } });
+  const send = (event: object) => act(() => {
+    for (const listener of listeners) listener({ runId: run.id, ts: 4000, event: { type: "artifact", ...event } });
   });
+  return { Transcript, send };
+}
+
+it("replaces progress beneath the matching MCP tool and keeps it out of history and other cards", async () => {
+  const { Transcript, send } = liveTranscript("default");
+  const call = (id: string, status = "running"): RunEvent => ({
+    id: `tool-${id}`, type: "tool_call", content: "mcp__reports__export: ", timestamp: new Date(2500),
+    metadata: { toolName: "mcp__reports__export", codexItemType: "mcp_tool_call", toolCallId: id, status },
+  });
+  const update = (id: string, content: string) => send({
+    kind: "tool_progress", streamId: `codex-mcp-run-turn-${id}`, content,
+    metadata: { source: "codex_mcp_progress", toolCallId: id },
+  });
+  const first = call("a");
+  const view = render(<Transcript events={[prompt]} />);
+  try {
+    update("a", "Collecting data");
+    update("unrelated", "Other tool");
+    view.rerender(<Transcript events={[prompt, first]} />);
+    const line = await view.findByText("Collecting data");
+    expect(line.getAttribute("role")).toBe("status");
+    expect(line.closest("[data-transcript-list]")).toBeTruthy();
+    expect(view.queryByText("Other tool")).toBeNull();
+    update("a", "Processing 45 of 100");
+    expect(await view.findByText("Processing 45 of 100")).toBe(line);
+    expect(view.queryByText("Collecting data")).toBeNull();
+    expect(first.metadata).not.toHaveProperty("mcpProgress");
+
+    view.rerender(<Transcript events={[prompt, first, call("b")]} />);
+    update("b", "Writing files");
+    await view.findByText("Writing files");
+    expect(view.getAllByText("Processing 45 of 100")).toHaveLength(1);
+    const group = view.container.querySelector<HTMLButtonElement>('[data-transcript-list] button[aria-expanded="false"]')!;
+    fireEvent.click(group);
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    expect(view.getAllByText("Writing files")).toHaveLength(1);
+    expect(view.getAllByText("Processing 45 of 100")).toHaveLength(1);
+
+    view.rerender(<Transcript events={[prompt, first, call("b", "error")]} />);
+    expect(view.queryByText("Writing files")).toBeNull();
+    expect(view.getByText("Processing 45 of 100")).toBeTruthy();
+    view.rerender(<Transcript events={[prompt, first]} historical />);
+    expect(view.queryByText("Processing 45 of 100")).toBeNull();
+    view.rerender(<Transcript events={[prompt, first]} />);
+    expect(view.getByText("Processing 45 of 100")).toBeTruthy();
+    update("a", "");
+    await waitFor(() => expect(view.queryByText("Processing 45 of 100")).toBeNull());
+  } finally {
+    view.unmount();
+    resetTransport();
+  }
+});
+
+it.each(["default", "assistant"] as const)("restores the %s Thinking line after a Codex sleep completes", async (appearance) => {
+  const { Transcript, send } = liveTranscript(appearance);
+  const sendSleep = (content: string) => send({ kind: "sleep", streamId: "codex-sleep-run-turn-item", content });
   const view = render(<Transcript events={[prompt]} />);
   try {
     const thinking = view.getByText("Thinking");
