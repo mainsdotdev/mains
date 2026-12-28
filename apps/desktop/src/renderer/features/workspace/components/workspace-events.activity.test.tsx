@@ -69,6 +69,24 @@ const image: RunEvent = { id: "view", type: "tool_call", content: "ImageView:", 
 const props = { runs: [run], activeTab: run.id, currentEvents: [prompt, read, command], currentWorkspace: null,
   eventsEndRef: createRef<HTMLDivElement>() as RefObject<HTMLDivElement>, issueTabs: [], variant: "codex" as const };
 
+it("offers Grok's live plan actions only on the card that owns the pending approval", async () => {
+  const plans = [1, 2].map((id) => ({ ...read, id: `tool-${id}`, content: "ExitPlanMode:", metadata: {
+    toolName: "ExitPlanMode", status: "running", planApprovalRequestId: `grok-plan-${id}`, input: { plan: `Proposal ${id}` },
+  } }));
+  const onApplyPlan = vi.fn().mockResolvedValue({ status: "applied" });
+  const onRevisePlan = vi.fn();
+  const chat = (pendingPlanApprovalId?: string) => <WorkspaceEvents {...props} variant="cursor"
+    runs={[{ ...run, providerId: "cursor" }]} currentEvents={[prompt, ...plans]} pendingPlanApprovalId={pendingPlanApprovalId}
+    onApplyPlan={onApplyPlan} onRevisePlan={onRevisePlan} />;
+
+  const view = render(chat());
+  expect(view.queryByRole("button", { name: "Apply Plan" })).toBeNull();
+  view.rerender(chat("grok-plan-2"));
+  expect(view.getAllByRole("button", { name: "Request Changes" })).toHaveLength(1);
+  fireEvent.click(view.getByRole("button", { name: "Apply Plan" }));
+  await waitFor(() => expect(onApplyPlan).toHaveBeenCalledExactlyOnceWith(2));
+});
+
 it("keeps the first message mounted while a worktree switches from its draft to its run", () => {
   const preview = { ...prompt, id: "pending-prompt:local", metadata: { ...prompt.metadata, clientPromptId: "local" } };
   const chat = (tab: string) => <WorkspaceEvents {...props} activeTab={tab} currentEvents={[preview]}

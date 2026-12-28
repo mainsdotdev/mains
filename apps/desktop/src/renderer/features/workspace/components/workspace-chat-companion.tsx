@@ -63,7 +63,7 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
   useEffect(() => onTitle(title), [onTitle, title]);
   useVoiceChatPresence(visible && run?.providerId === "codex" ? run.id : null);
   const approval = pendingApprovals.find(item => item.runId === run?.id);
-  const { blockingApproval, planApproval, apply, dismiss } = usePlanApproval({
+  const { blockingApproval, planApproval, apply, dismiss, revise } = usePlanApproval({
     ws, approval, accountId, planExit: provider?.planExit,
   });
   const [followUpAnchor, setFollowUpAnchor] = useState<FollowUpAnchor | null>(null);
@@ -106,7 +106,8 @@ function WorkspaceChatContent({ pane, accountId, onTitle, selectRun, selectSpace
               history={ws.history} issueTabs={[]} turns={ws.currentTurns} variant={provider.variant}
               onSuggestionSelect={provider.enableSuggestions ? ws.setGoal : undefined}
               onFollowUpAnchorChange={!ws.history.historical && !planApproval ? setFollowUpAnchor : undefined}
-              onApplyPlan={apply} onDismissPlan={dismiss} hasPendingPlanApproval={!!planApproval} hasPendingUserInput={!!blockingApproval} />
+              onApplyPlan={apply} onDismissPlan={dismiss} onRevisePlan={revise} pendingPlanApprovalId={planApproval?.requestId}
+              hasPendingUserInput={!!blockingApproval} />
           </div>}
           <div className={showTranscript ? CONTENT_COLUMN_GUTTER : `flex-1 ${CENTERED_COMPOSER_COLUMN}`}>
             {!showTranscript && <WorkspaceEmptyState />}

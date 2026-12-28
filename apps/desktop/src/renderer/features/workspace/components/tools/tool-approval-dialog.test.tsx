@@ -232,6 +232,35 @@ describe("permission prompt restrictions", () => {
     expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true);
   });
 
+  it("submits Grok selections and a custom answer separately through the existing form", async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ kind: "ask_user", question: "Which checks?", questionAnswerFormat: "structured", multiSelect: true,
+      options: [{ label: "Read, parse" }, { label: "Render" }] })} onRespond={onRespond} variant="cursor" />);
+
+    await user.click(screen.getByRole("button", { name: "Read, parse" }));
+    await user.click(screen.getByRole("button", { name: "Render" }));
+    await user.type(screen.getByRole("textbox", { name: "Custom answer" }), "Use the sample, too.");
+    expect(onRespond).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true, JSON.stringify({
+      type: "mains/question-answer", selectedOptions: ["Read, parse", "Render"], customAnswer: "Use the sample, too.",
+    }));
+  });
+
+  it("distinguishes skipping a Grok question from closing the interview", async () => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ kind: "ask_user", question: "Which account?", questionAnswerFormat: "structured" })}
+      onRespond={onRespond} variant="cursor" />);
+
+    await user.click(screen.getByRole("button", { name: "Skip" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", true);
+    onRespond.mockClear();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("restricted-1", false);
+  });
+
   it("closes a permission the same way Cancel does", async () => {
     const onRespond = vi.fn();
     render(<ToolApprovalDialog request={toolRequest()} onRespond={onRespond} variant="claude" />);

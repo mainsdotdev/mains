@@ -611,6 +611,13 @@ export interface RunUpdatedEvent {
 
 export type ApprovalKind = "tool_approval" | "ask_user" | "elicitation";
 
+/** JSON-encoded in the approval response's answer field for opted-in questions. */
+export interface StructuredQuestionAnswer {
+  type: "mains/question-answer";
+  selectedOptions: string[];
+  customAnswer?: string;
+}
+
 /** The `runs:toolApprovalRequest` push — an agent waiting on the user. */
 export interface ToolApprovalRequest {
   requestId: string;
@@ -624,6 +631,7 @@ export interface ToolApprovalRequest {
   question?: string;
   options?: { label: string; description?: string }[];
   multiSelect?: boolean;
+  questionAnswerFormat?: "structured";
   /** The question also accepts a free-form "Other" answer. */
   isOther?: boolean;
   isSecret?: boolean;
@@ -657,6 +665,7 @@ export interface ToolApprovalResolvedEvent {
 /**
  * Body of `runs:toolApprovalResponse`. `answer` formats mirror the desktop's
  * dialog: chosen option labels joined with ", " or free text for a question;
+ * a JSON-encoded StructuredQuestionAnswer for questions that opt in;
  * "acceptForSession" to allow a tool for the rest of the run; a JSON object
  * string for an elicitation form; "cancel" with approved: false to cancel it.
  */

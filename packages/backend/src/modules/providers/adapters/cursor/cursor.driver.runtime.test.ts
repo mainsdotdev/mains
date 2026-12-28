@@ -12,13 +12,13 @@ import { createWorkRunAdapter } from "../work-run-core";
 import { projectRunDeliverables } from "../../../runs/run-deliverables";
 import type { RunArtifactResponse } from "../../../runs/runs.dto";
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), updateRun: vi.fn(), approval: vi.fn(), bridgeStart: vi.fn(), bridges: [] as any[] }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), updateRun: vi.fn(), approval: vi.fn(), cancelApproval: vi.fn(), bridgeStart: vi.fn(), bridges: [] as any[] }));
 vi.mock("node:child_process", async (original) => ({
   ...await original<typeof import("node:child_process")>(), spawn: mocks.spawn,
 }));
 vi.mock("../../../runs/runs.repo", () => ({ runsRepo: { updateRun: mocks.updateRun,
   findRunById: vi.fn(), findArtifactsByRun: vi.fn(), hasForkHistory: vi.fn() } }));
-vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval, cancelPendingRequests: vi.fn() }));
+vi.mock("../../../runs/user-input-broker", () => ({ requestToolApproval: mocks.approval, cancelPendingRequest: mocks.cancelApproval, cancelPendingRequests: vi.fn() }));
 vi.mock("../mains-mcp-server", () => ({
   MainsMcpStdioServer: class {
     isRunning = false;
@@ -185,6 +185,131 @@ describe("Cursor ACP transcript", () => {
     }, new AbortController().signal);
     expect(usage).toMatchObject([{ totalTokens: 45, maxTokens: 100, percentage: 45 }]);
     expect(fixture.calls.some((call) => call.method === "_x.ai/session/info")).toBe(false);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("waits for a Grok plan decision and sends revision feedback and approval in the same prompt", async () => {
+    fixture.onRpc = (message) => {
+      if (message.method !== "initialize") return false;
+      fixture.respond(message.id!, { agentCapabilities: { _meta: { "x.ai/capabilities": {} } } });
+      return true;
+    };
+    const acquired = await acquire();
+    const events: WorkRunEvent[] = [];
+    const decide: ((decision: { approved: boolean; answer?: string }) => void)[] = [];
+    mocks.approval.mockImplementation(() => new Promise((resolve) => { decide.push(resolve); }));
+    let prompt: RpcMessage | undefined;
+    fixture.onPrompt = (message) => { prompt = message; };
+    const running = driver.executePrompt(acquired.session, acquired.prompt, (event) => { events.push(event); }, new AbortController().signal);
+    await vi.waitFor(() => expect(prompt).toBeDefined());
+
+    const sendPlan = (method: string, toolCallId: string, planContent: string) => {
+      fixture.update(acquired.sessionId!, { sessionUpdate: "tool_call", toolCallId, title: "CreatePlan", status: "in_progress" });
+      fixture.send({ id: 501, method, params: { sessionId: acquired.sessionId, toolCallId, planContent } });
+    };
+    sendPlan("_x.ai/exit_plan_mode", "first", "## Original plan");
+    await vi.waitFor(() => expect(decide).toHaveLength(1));
+    const firstRequestId = mocks.approval.mock.calls[0][0].requestId;
+    expect(events.find((event) => event.type === "tool_call")).toMatchObject({ toolName: "ExitPlanMode", input: { plan: "## Original plan" },
+      metadata: { planApprovalRequestId: firstRequestId, phase: "start" } });
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+
+    decide[0]({ approved: false, answer: "Add a test.\nKeep the current API." });
+    await vi.waitFor(() => expect(fixture.calls.filter((call) => call.id === 501)).toEqual([
+      { jsonrpc: "2.0", id: 501, result: { outcome: "cancelled", feedback: "Add a test.\nKeep the current API." } },
+    ]));
+
+    sendPlan("x.ai/exit_plan_mode", "second", "## Revised plan");
+    await vi.waitFor(() => expect(decide).toHaveLength(2));
+    expect(mocks.approval.mock.calls[1][0].requestId).not.toBe(firstRequestId);
+    decide[1]({ approved: true });
+    await vi.waitFor(() => expect(fixture.calls.filter((call) => call.id === 501).at(-1)?.result).toEqual({ outcome: "approved" }));
+    fixture.finish(prompt!);
+
+    await expect(running).resolves.toMatchObject({ status: "succeeded" });
+    expect(fixture.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "tool_call").map((event) => event.metadata?.phase)).toEqual(["start", "complete", "start", "complete"]);
+    await driver.cleanup?.(acquired.session);
+    const next = await driver.resumeSession!({ runId: "run-1", accountId: "account-1", execution: { cwd: "/fixture", workspaceId: null },
+      message: "Continue", configSnapshot: { mode: "agent" } });
+    expect(fixture.calls.find((call) => call.method === "session/set_mode")?.params).toEqual({ sessionId: "session-1", modeId: "default" });
+    await driver.cleanup?.(next.session);
+  });
+
+  it("retires a pending Grok plan approval when the prompt stops", async () => {
+    const acquired = await acquire();
+    const controller = new AbortController();
+    let answer!: (result: { approved: boolean }) => void;
+    mocks.approval.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fixture.onPrompt = () => fixture.send({ id: 501, method: "_x.ai/exit_plan_mode", params: {
+      sessionId: acquired.sessionId, toolCallId: "plan", planContent: "Build the change",
+    } });
+
+    const running = driver.executePrompt(acquired.session, acquired.prompt, () => {}, controller.signal);
+    await vi.waitFor(() => expect(mocks.approval).toHaveBeenCalledOnce());
+    controller.abort();
+    expect(mocks.cancelApproval).toHaveBeenCalledWith(mocks.approval.mock.calls[0][0].requestId);
+    answer({ approved: true });
+    await expect(running).resolves.toMatchObject({ status: "canceled" });
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("answers a Grok Plan interview through the existing question broker in order", async () => {
+    const acquired = await acquire();
+    let prompt: RpcMessage | undefined;
+    const replyToQuestion: ((decision: { approved: boolean; answer?: string }) => void)[] = [];
+    mocks.approval.mockImplementation(() => new Promise((resolve) => { replyToQuestion.push(resolve); }));
+    fixture.onPrompt = (message) => {
+      prompt = message;
+      fixture.send({ id: 501, method: "_x.ai/ask_user_question", params: { sessionId: acquired.sessionId, toolCallId: "interview", mode: "plan", questions: [
+        { id: "checks", question: "Which checks?", multiSelect: true, options: [{ label: "Read, parse", description: "Parse the document" }, { label: "Render" }] },
+        { question: "Extra step?", options: [{ label: "Review" }] },
+        { id: "format", question: "Which format?", options: [{ label: "Markdown" }] },
+      ] } });
+    };
+    const running = driver.executePrompt(acquired.session, acquired.prompt, () => {}, new AbortController().signal);
+    await vi.waitFor(() => expect(replyToQuestion).toHaveLength(1));
+    expect(mocks.approval.mock.calls[0][0]).toMatchObject({ kind: "ask_user", question: "Which checks?", header: "Grok Build · 1 of 3",
+      multiSelect: true, isOther: true, questionAnswerFormat: "structured", options: [{ label: "Read, parse", description: "Parse the document" }, { label: "Render" }] });
+    replyToQuestion[0]({ approved: true, answer: JSON.stringify({ type: "mains/question-answer", selectedOptions: ["Read, parse", "Render"] }) });
+
+    await vi.waitFor(() => expect(replyToQuestion).toHaveLength(2));
+    expect(mocks.approval.mock.calls[1][0].question).toBe("Extra step?");
+    replyToQuestion[1]({ approved: true });
+    await vi.waitFor(() => expect(replyToQuestion).toHaveLength(3));
+    expect(mocks.approval.mock.calls[2][0].question).toBe("Which format?");
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
+    replyToQuestion[2]({ approved: true, answer: JSON.stringify({ type: "mains/question-answer", selectedOptions: [], customAnswer: "Markdown" }) });
+    await vi.waitFor(() => expect(fixture.calls.find((call) => call.id === 501)?.result).toEqual({
+      outcome: "accepted", answers: { "Which checks?": ["Read, parse", "Render"], "Which format?": ["Other"] },
+      annotations: { "Which format?": { notes: "Markdown" } },
+    }));
+    fixture.finish(prompt!);
+
+    await expect(running).resolves.toMatchObject({ status: "succeeded" });
+    expect(fixture.calls.filter((call) => call.method === "session/prompt")).toHaveLength(1);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("cancels a Grok interview when its prompt stops and drops late answers", async () => {
+    const acquired = await acquire();
+    const controller = new AbortController();
+    let answer!: (result: { approved: boolean; answer?: string }) => void;
+    mocks.approval.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fixture.onPrompt = () => fixture.send({ id: 501, method: "x.ai/ask_user_question", params: {
+      sessionId: acquired.sessionId, toolCallId: "interview", questions: [{ question: "First?" }, { question: "Second?" }],
+    } });
+
+    const running = driver.executePrompt(acquired.session, acquired.prompt, () => {}, controller.signal);
+    await vi.waitFor(() => expect(mocks.approval).toHaveBeenCalledOnce());
+    controller.abort();
+    expect(mocks.cancelApproval).toHaveBeenCalledWith(mocks.approval.mock.calls[0][0].requestId);
+    answer({ approved: true, answer: "Too late" });
+
+    await expect(running).resolves.toMatchObject({ status: "canceled" });
+    expect(mocks.approval).toHaveBeenCalledOnce();
+    expect(fixture.calls.some((call) => call.id === 501)).toBe(false);
     await driver.cleanup?.(acquired.session);
   });
 

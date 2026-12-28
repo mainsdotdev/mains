@@ -425,7 +425,7 @@ function InteractiveWorkspaceProviderPage({
   const currentApproval = ws.activeRunId
     ? pendingApprovals.find((approval) => approval.runId === ws.activeRunId)
     : undefined;
-  const { blockingApproval, planApproval: currentPlanApproval, apply: handleApplyPlan, dismiss: handleDismissPlan } =
+  const { blockingApproval, planApproval: currentPlanApproval, apply: handleApplyPlan, dismiss: handleDismissPlan, revise: handleRevisePlan } =
     usePlanApproval({ ws, approval: currentApproval, accountId: account?.id, planExit: planExitConfig });
   const currentStructuralPlan = useMemo(() => {
     const activeTurn = ws.currentTurns.find(
@@ -795,7 +795,8 @@ function InteractiveWorkspaceProviderPage({
                   onFollowUpAnchorChange={browserComposer && floatingPanel.chatMode === "details" ? onFollowUpAnchorChange : undefined}
                   onApplyPlan={handleApplyPlan}
                   onDismissPlan={handleDismissPlan}
-                  hasPendingPlanApproval={!!currentPlanApproval}
+                  onRevisePlan={handleRevisePlan}
+                  pendingPlanApprovalId={currentPlanApproval?.requestId}
                   floatingChat
                 />
               </div>
@@ -952,7 +953,8 @@ function InteractiveWorkspaceProviderPage({
             onFollowUpAnchorChange={dockedComposer ? onFollowUpAnchorChange : undefined}
             onApplyPlan={handleApplyPlan}
             onDismissPlan={handleDismissPlan}
-            hasPendingPlanApproval={!!currentPlanApproval}
+            onRevisePlan={handleRevisePlan}
+            pendingPlanApprovalId={currentPlanApproval?.requestId}
           />
         )}
       </div>

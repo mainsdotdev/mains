@@ -1,6 +1,7 @@
 import { CursorAcpError, CursorAcpServer } from "./cursor-acp";
 import { trackCursorContextUsage } from "./cursor-context-usage";
 import { captureCursorImage } from "./cursor-images";
+import { requestGrokQuestionAnswers } from "./cursor-questions";
 import { createCursorLifecycle, CursorCanceledError, type CursorRunOwner, type CursorPromptOwner } from "./cursor-lifecycle";
 import { readCursorUsage } from "./cursor-usage";
 import { providerProcessPath, providerLoginCommand } from "../../providers.utils";
@@ -55,7 +56,7 @@ import type {
   WorkRunPlanStep,
   WorkRunRequest,
 } from "../../../../../shared/adapter.types";
-import { requestToolApproval } from "../../../runs/user-input-broker";
+import { cancelPendingRequest, requestToolApproval } from "../../../runs/user-input-broker";
 import { saveNativeTitle } from "../../../runs/native-title";
 import { managedRunDir } from "../../../runs/run-execution";
 import { runsRepo } from "../../../runs/runs.repo";
@@ -1179,6 +1180,18 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           break;
         }
 
+        case "_x.ai/ask_user_question":
+        case "x.ai/ask_user_question": {
+          if (p?.sessionId !== cs.sessionId || typeof p.toolCallId !== "string" || !p.toolCallId) {
+            server.respondToRequestError(id, -32602, "Invalid Grok question request.");
+            break;
+          }
+          const requestId = `${cs.agentMessageStreamId}-question-${p.toolCallId}-${id}`;
+          const reply = await requestGrokQuestionAnswers(cs.runId, requestId, p.questions, prompt).catch(() => ({ outcome: "cancelled" }));
+          respond(id, reply);
+          break;
+        }
+
         case "cursor/ask_question": {
           const questions = p?.questions as Array<Record<string, unknown>> | undefined;
           const title = p?.title as string | undefined;
@@ -1325,6 +1338,52 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           }
 
           respond(id, { outcome: { outcome: "accepted" } });
+          break;
+        }
+
+        case "_x.ai/exit_plan_mode":
+        case "x.ai/exit_plan_mode": {
+          if (p?.sessionId !== cs.sessionId || typeof p.toolCallId !== "string" || !p.toolCallId) {
+            server.respondToRequestError(id, -32602, "Invalid Grok plan session.");
+            break;
+          }
+          const requestId = `${cs.agentMessageStreamId}-plan-${p.toolCallId}-${id}`;
+          const input = { plan: typeof p.planContent === "string" ? p.planContent : "" };
+          const metadata = { toolCallId: requestId, planApprovalRequestId: requestId };
+          const toolName = "ExitPlanMode";
+          const startedAt = Date.now();
+          let projected = false;
+          await prompt.project(async () => {
+            await onEvent({ type: "tool_call", toolName, input, startedAt, metadata: { ...metadata, phase: "start" } });
+            projected = true;
+          });
+          if (!isCurrent()) break;
+          if (!projected) {
+            respond(id, { outcome: "abandoned" });
+            break;
+          }
+
+          const cancel = () => cancelPendingRequest(requestId);
+          prompt.signal.addEventListener("abort", cancel, { once: true });
+          let result: Awaited<ReturnType<typeof requestToolApproval>>;
+          try {
+            result = await requestToolApproval({ requestId, runId: cs.runId, toolName, toolInput: input,
+              kind: "tool_approval", suppressAlwaysAllowRule: true, timestamp: startedAt });
+          } catch (error) {
+            respond(id, { outcome: "abandoned" });
+            await prompt.project(() => onEvent({ type: "tool_call", toolName, input, startedAt, endedAt: Date.now(),
+              error: error instanceof Error ? error.message : String(error), metadata: { ...metadata, phase: "complete", planStatus: "failed" } }));
+            break;
+          } finally {
+            prompt.signal.removeEventListener("abort", cancel);
+          }
+          if (!isCurrent()) break;
+          const feedback = !result.approved ? result.answer?.trim() : undefined;
+          const outcome = result.approved ? "approved" : feedback ? "cancelled" : "abandoned";
+          respond(id, { outcome, ...(feedback && { feedback }) });
+          await prompt.project(() => onEvent({ type: "tool_call", toolName, input, startedAt, endedAt: Date.now(),
+            output: { planStatus: result.approved ? "applied" : "dismissed" },
+            metadata: { ...metadata, phase: "complete", ...(feedback && { planRevisionRequested: true }) } }));
           break;
         }
 
@@ -1600,7 +1659,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
     if (mode) {
       try {
-        await applyCursorSessionMode(server, sessionId, mode);
+        await applyCursorSessionMode(server, sessionId, mode === "agent" && grokServers.has(server) ? "default" : mode);
       } catch {
         logWarn(`Failed to set mode to ${mode}`);
       }

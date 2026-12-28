@@ -379,7 +379,8 @@ interface WorkspaceEventsProps {
   onFollowUpAnchorChange?: (anchor: FollowUpAnchor | null) => void;
   onApplyPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
   onDismissPlan?: (toolCallId: number) => Promise<PlanDecisionResult>;
-  hasPendingPlanApproval?: boolean;
+  onRevisePlan?: (toolCallId: number, feedback: string) => Promise<PlanDecisionResult>;
+  pendingPlanApprovalId?: string;
   /** Questions and approvals already present their own waiting UI. */
   hasPendingUserInput?: boolean;
   floatingChat?: boolean;
@@ -421,7 +422,8 @@ export function WorkspaceEvents({
   onFollowUpAnchorChange,
   onApplyPlan,
   onDismissPlan,
-  hasPendingPlanApproval = false,
+  onRevisePlan,
+  pendingPlanApprovalId,
   floatingChat = false,
   history,
 }: WorkspaceEventsProps) {
@@ -745,6 +747,7 @@ export function WorkspaceEvents({
         group.type === "tool_calls" && group.events.length === 1
           ? toolEventPlanName(group.events[0])
           : null;
+      const planRequestId = firstEvent?.metadata?.planApprovalRequestId;
       // The turn's changes card sits where its session bar does: right after
       // the turn's last group, so it reads as the turn's outcome.
       const turnForBar = sessionBarForThis?.turn;
@@ -800,14 +803,15 @@ export function WorkspaceEvents({
                 key={`${activeRun?.id}:${group.events[0].id}`}
                 event={group.events[0]}
                 interactionMode={
-                  variant === "claude" && planToolName === "exitplanmode"
+                  planRequestId || (variant === "claude" && planToolName === "exitplanmode")
                     ? "live-approval"
                     : "follow-up"
                 }
-                hasPendingApproval={hasPendingPlanApproval}
+                hasPendingApproval={!!pendingPlanApprovalId && (!planRequestId || pendingPlanApprovalId === planRequestId)}
                 isRunActive={isRunning}
                 onApplyPlan={onApplyPlan}
                 onDismissPlan={onDismissPlan}
+                onRevisePlan={planRequestId ? onRevisePlan : undefined}
               />
             ) : (
               <ToolCallGroup group={group} />
@@ -852,7 +856,8 @@ export function WorkspaceEvents({
       variant,
       onApplyPlan,
       onDismissPlan,
-      hasPendingPlanApproval,
+      onRevisePlan,
+      pendingPlanApprovalId,
       isRunning,
       floatingChat,
       promptProviders,
