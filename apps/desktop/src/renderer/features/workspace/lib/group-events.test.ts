@@ -78,6 +78,33 @@ describe("groupEvents", () => {
     expect(finished[0]).toMatchObject({ id: pending[0].id, type: "info", isRunning: false, events: [complete] });
   });
 
+  it.each(["approved", "denied"])("shows the %s decision once whether the Guardian warning arrives first or last", (status) => {
+    const metadata = { source: "codex_runtime_status", providerTurnId: "turn", phase: "complete" };
+    const rationale = "Native assessment.";
+    const guardianWarning = (id: number, turn: string, reason: string) => {
+      const content = `Automatic approval review ${status} (risk: low, authorization: high): ${reason}`;
+      return mapArtifactToEvent({ id, runId: "run", kind: "log", content, metadata: { ...metadata,
+        providerTurnId: turn, statusId: `${turn}:warning:guardianWarning:${content}`, status: "warning", level: "warn" } });
+    };
+    const warning = guardianWarning(2, "turn", rationale);
+    const review = mapArtifactToEvent({ id: 3, runId: "run", kind: "log",
+      content: `The automatic safety review ${status} this action. ${rationale}`,
+      metadata: JSON.stringify({ ...metadata, statusId: "review:1", kind: "review", status, level: status === "denied" ? "warn" : "info",
+        riskLevel: "low", userAuthorization: "high", rationale }) });
+    const tool = ev({ id: "command", type: "tool_call", content: "Bash: npm test" });
+    const nextTool = { ...tool, id: "next-command" };
+
+    expect(groupEvents([warning])[0].events).toEqual([warning]);
+    expect(groupEvents([warning, review])).toEqual(groupEvents([review]));
+    expect(groupEvents([review, tool, warning, nextTool])).toEqual(groupEvents([review, tool, nextTool]));
+
+    const nextReview = { ...review, id: "another-review", metadata: { ...review.metadata, statusId: "review:2" } };
+    const otherReason = guardianWarning(4, "turn", "Different assessment.");
+    const otherTurn = guardianWarning(5, "other", rationale);
+    expect(groupEvents([review, warning, nextReview, otherReason, otherTurn]).flatMap(group => group.events))
+      .toEqual([review, nextReview, otherReason, otherTurn]);
+  });
+
   it("omits routine Codex hook statuses without splitting adjacent tool calls", () => {
     const hook = { source: "codex_runtime_status", statusId: "hook:1", kind: "hook", level: "info" };
     const start = ev({ id: "hook-start", type: "log", content: "Before tool use hook is running.",

@@ -138,11 +138,30 @@ function hasComputerUse(events: RunEvent[]): boolean {
   return events.some((event) => toolEventPlanName(event)?.startsWith("mcp__cua_repl__"));
 }
 
+/** Codex can echo a review as a guardianWarning before or after completion.
+ * The warning has no review ID. Match its exact turn-scoped status ID instead,
+ * leaving standalone warnings and each native review row intact. */
+function mirroredReviewWarningIds(events: RunEvent[]): Set<string> {
+  const ids = new Set<string>();
+  for (const { type, metadata } of events) {
+    if (type !== "log" || metadata?.source !== "codex_runtime_status" || metadata.isFromSubagent) continue;
+    const { statusId, phase, status, providerTurnId, riskLevel, userAuthorization, rationale } = metadata;
+    if (typeof statusId !== "string" || !statusId.startsWith("review:") || phase !== "complete") continue;
+    if (status !== "approved" && status !== "denied") continue;
+    if (typeof providerTurnId !== "string" || typeof riskLevel !== "string" ||
+        typeof userAuthorization !== "string" || typeof rationale !== "string") continue;
+    const message = `Automatic approval review ${status} (risk: ${riskLevel}, authorization: ${userAuthorization}): ${rationale}`;
+    ids.add(`${providerTurnId}:warning:guardianWarning:${message}`);
+  }
+  return ids;
+}
+
 export function groupEvents(events: RunEvent[], providerId?: string): EventGroup[] {
   const groups: EventGroup[] = [];
   let worktreeLog: RunEvent | undefined;
   const compactionGroups = new Map<string, EventGroup>();
   const runtimeStatusGroups = new Map<string, EventGroup>();
+  let mirroredWarnings: Set<string> | undefined;
   let currentToolGroup: RunEvent[] = [];
   let lastBrowserToolGroup: EventGroup | undefined;
 
@@ -315,6 +334,10 @@ export function groupEvents(events: RunEvent[], providerId?: string): EventGroup
         const { statusId, level, phase } = event.metadata;
         // Persisted log artifacts use "log" as their kind, but retain the hook status ID.
         if (statusId.startsWith("hook:") && level !== "warn" && level !== "error") continue;
+        if (statusId.includes(":warning:guardianWarning:")) {
+          mirroredWarnings ??= mirroredReviewWarningIds(events);
+          if (mirroredWarnings.has(statusId)) continue;
+        }
         flushToolGroup();
         const running = phase === "start";
         const existing = runtimeStatusGroups.get(statusId);
