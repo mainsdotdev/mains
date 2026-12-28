@@ -6134,6 +6134,50 @@ final class MainsUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Computer disconnected"].exists)
     }
 
+    func testOfflineFilesListOpensAndRemovesFiles() {
+        continueAfterFailure = false
+        let app = makeApplication()
+        app.launchArguments += ["-appearancePreference", "dark"]
+        _ = pairFixture(app, code: "ios-test")
+        app.buttons["openAtlas"].tap()
+        let closePreview = app.buttons["Close preview"]
+        for id in ["fixture-atlas-doc", "fixture-atlas-image"] {
+            let item = app.buttons["atlasItem-" + id]
+            XCTAssertTrue(item.waitForExistence(timeout: 8)); item.tap()
+            let options = app.buttons["fileOptions"]
+            XCTAssertTrue(options.waitForExistence(timeout: 8)); options.tap()
+            let keep = app.buttons["keepFileOffline"]
+            XCTAssertTrue(keep.waitForExistence(timeout: 5)); keep.tap()
+            closePreview.tap()
+            XCTAssertTrue(closePreview.waitForNonExistence(timeout: 5))
+        }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        openSidebar(app)
+        app.buttons["openSettings"].tap()
+        let settings = app.buttons["offlineFilesSettings"]
+        for _ in 0..<8 where !settings.isHittable { app.swipeUp() }
+        attachScreenshot(app, name: "Settings – offline files")
+        settings.tap()
+        let files = app.collectionViews.firstMatch.buttons
+        XCTAssertTrue(files.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(files.count, 2)
+        XCTAssertEqual(files.firstMatch.frame.height, 60, accuracy: 4, "Files use the same row height as Activity.")
+        attachScreenshot(app, name: "Offline files")
+        files.firstMatch.tap()
+        XCTAssertTrue(closePreview.waitForExistence(timeout: 8)); closePreview.tap()
+        XCTAssertTrue(closePreview.waitForNonExistence(timeout: 5))
+        for remaining in [1, 0] {
+            files.firstMatch.swipeLeft()
+            let remove = app.buttons["Remove"]
+            XCTAssertTrue(remove.waitForExistence(timeout: 5)); remove.tap()
+            XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+            if remaining > 0 { XCTAssertEqual(files.count, remaining) }
+        }
+        XCTAssertTrue(app.staticTexts["No offline files"].waitForExistence(timeout: 5))
+        attachScreenshot(app, name: "Offline files – empty")
+    }
+
     func testOfflineAtlasPageAndFileOpenAfterRelaunch() async throws {
         continueAfterFailure = false
         let app = makeApplication()
