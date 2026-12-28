@@ -65,6 +65,23 @@ function prompt(metadata: Record<string, unknown> = {}): EventGroup {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
+it("renders one neutral Claude model switch in both workspace and Mate chats", () => {
+  const groups = groupEvents([
+    mapArtifactToEvent({ id: 1, runId: "run", kind: "log",
+      content: "Sonnet 5.6's safeguards stopped the response above · continuing once with that noted",
+      metadata: { source: "informational", level: "info" } }),
+    mapArtifactToEvent({ id: 2, runId: "run", kind: "log",
+      content: "[model] claude-sonnet-5-6 declined (bio) — continuing on claude-sonnet-5-5",
+      metadata: { source: "model_refusal_fallback", level: "warn", originalModel: "claude-sonnet-5-6", fallbackModel: "claude-sonnet-5-5" } }),
+  ], "claude_code");
+  for (const rows of [groups, assistantTranscriptGroups(groups)]) {
+    const view = render(<>{rows.map(group => <InfoGroup key={group.id} group={group} />)}</>);
+    expect(view.container.textContent).toBe("Sonnet 5.6's safeguards stopped the response. Continuing with Sonnet 5.5.");
+    expect(view.container.querySelector(".text-warning")).toBeNull();
+    view.unmount();
+  }
+});
+
 it("shows a sent chat selection as an annotation and keeps the message separate", () => {
   render(<InfoGroup group={prompt({ attachments: [], browserAnnotations: [],
     chatSelections: [{ id: "first", text: "The" }] })} />);

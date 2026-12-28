@@ -431,6 +431,46 @@ describe("groupEvents — subagent machinery stays out of the chat", () => {
 });
 
 describe("groupEvents / warning and error logs", () => {
+  const retry = mapArtifactToEvent({ id: 30, runId: "run", kind: "log",
+    content: "Sonnet 5.6's safeguards stopped the response above · continuing once with that noted",
+    metadata: { source: "informational", informationalLevel: "notice", level: "info" } });
+  const fallback = mapArtifactToEvent({ id: 32, runId: "run", kind: "log",
+    content: "[model] claude-sonnet-5-6 declined (bio) — continuing on claude-sonnet-5-5",
+    metadata: JSON.stringify({ source: "model_refusal_fallback", level: "warn", category: "bio",
+      originalModel: "claude-sonnet-5-6", fallbackModel: "claude-sonnet-5-5" }) });
+  const notice = "Sonnet 5.6's safeguards stopped the response. Continuing with Sonnet 5.5.";
+
+  it("updates the Claude retry notice in place when the fallback arrives after an SDK echo", () => {
+    const echo = ev({ id: "echo", type: "log", metadata: { level: "sdk-user" } });
+    const live = groupEvents([retry, echo]);
+    const completed = reconcileEventGroups(live, groupEvents([retry, echo, fallback]));
+    expect(completed).toHaveLength(2);
+    expect(completed[0]).toMatchObject({ id: live[0].id, type: "info", events: [
+      { content: notice, metadata: { level: "info", category: "bio" } },
+    ] });
+    expect(completed[1]).toBe(live[1]);
+    expect(live[0].events[0]).toEqual(retry);
+    expect(fallback.metadata?.level).toBe("warn");
+  });
+
+  it("shows a single neutral fallback even without an earlier notice", () => {
+    for (const events of [[fallback], [fallback, retry]]) {
+      expect(groupEvents(events)).toMatchObject([{ events: [{ content: notice, metadata: { level: "info" } }] }]);
+    }
+  });
+
+  it("keeps separate turns, different models, unrelated notices and failed retries distinct", () => {
+    const prompt = ev({ id: "prompt", metadata: { kind: "user-prompt" } });
+    const otherModel = { ...retry, content: retry.content.replace("Sonnet 5.6", "Opus 5") };
+    const otherNotice = { ...retry, content: "Session ready." };
+    const failed = ev({ id: "failed", type: "log", content: "[model] No fallback was available",
+      metadata: { source: "model_refusal_no_fallback", level: "error" } });
+    expect(groupEvents([retry, prompt, fallback])).toHaveLength(3);
+    expect(groupEvents([otherModel, fallback])).toHaveLength(2);
+    expect(groupEvents([otherNotice, fallback])).toHaveLength(2);
+    expect(groupEvents([retry, failed]).flatMap(group => group.events)).toEqual([retry, failed]);
+  });
+
   it.each(["codex_auth_recovery", "codex_model_rerouted"])("keeps long %s status messages visible", (source) => {
     const event = ev({ id: "provider-status", type: "log", content: "Provider status details ".repeat(20),
       metadata: { level: "info", source } });
