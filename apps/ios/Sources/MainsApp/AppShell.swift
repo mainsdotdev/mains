@@ -14,7 +14,7 @@ extension EnvironmentValues {
 
 enum AppRoute: Hashable {
     case conversation(String, mate: MateConversationSource? = nil)
-    case searchMessage(String, HistoryCursor), workspace(String), project(String), settings, workInbox, atlas, atlasPage(String)
+    case searchMessage(String, HistoryCursor), settings, workInbox, atlas, atlasPage(String)
     case mates, newMate([MateTeam]), creatingMate(NewMateCreationRequest), mate(String), mateInfo(String)
 }
 
@@ -23,10 +23,6 @@ struct AppShell: View {
     @ObserveHotReload private var hotReload
     #endif
     private enum ActivityWatch { case hidden, events, polling }
-    private struct TargetChat {
-        let route: AppRoute
-        let runID: String
-    }
 
     let session: BackendSession
     let openPairing: () -> Void
@@ -35,7 +31,6 @@ struct AppShell: View {
     @State private var showingArchivedMates = false
     @State private var newMateDraft = NewMateDraft()
     @State private var homeRunID: String?
-    @State private var targetChat: TargetChat?
     @State private var promptHandoff = PromptHandoff()
     @State private var drawerOpen = false
     @State private var drag: CGFloat = 0
@@ -120,23 +115,6 @@ struct AppShell: View {
                                     onFork: { path.append(.conversation($0)) }, initialCursor: cursor,
                                     onNavigate: { path.append($0) })
                                     .id("\(session.ownership):\(id):\(cursor.timestamp):\(cursor.id)")
-                                case .workspace(let id), .project(let id):
-                                    if let targetChat, targetChat.route == route {
-                                        let runID = targetChat.runID
-                                        ConversationView(session: session, runID: runID, openComputer: showSettings,
-                                                         onFork: { path.append(.conversation($0)) },
-                                                         onNavigate: { path.append($0) })
-                                            .id("\(session.ownership):\(runID)")
-                                    } else {
-                                        TargetComposerView(session: session, target: route == .workspace(id) ? .workspace(id) : .project(id),
-                                            onCreated: { runID in
-                                                drawerViewport.dismissKeyboard()
-                                                var transaction = Transaction(animation: nil)
-                                                transaction.disablesAnimations = true
-                                                withTransaction(transaction) { targetChat = TargetChat(route: route, runID: runID) }
-                                            }, isCurrentTarget: { path.last == route && mainPaneInteractive })
-                                            .id(session.ownership)
-                                    }
                                 case .settings: ComputerView(session: session)
                                 case .workInbox: WorkInboxView(session: session, openConversation: { path.append(.conversation($0)) }, openSettings: showSettings)
                                 case .atlas: AtlasView(session: session, openPage: { path.append(.atlasPage($0)) }, openConversation: { path.append(.conversation($0)) })
@@ -214,8 +192,8 @@ struct AppShell: View {
                                     showsContent: isHome || sidebar.isInline || sidebar.blocksContent || progress > 0,
                                     layoutWidth: sidebar.sidebarWidth, overlayProgress: supportsInline ? nil : progress,
                                     headerTopInset: headerTopInset, leadingInset: leadingInset, closeDrawer: closeDrawer,
-                                    openConversation: { open(.conversation($0)) }, openWorkspace: { open(.workspace($0)) },
-                                    composeInProject: { open(.project($0)) },
+                                    openConversation: { open(.conversation($0)) }, openWorkspace: startChat(inWorkspace:),
+                                    composeInProject: startChat(inProject:),
                                     startConversation: startSidebarConversation, search: showSearch, settings: showSettings,
                                     openHome: goHome, openWorkInbox: { open(.workInbox) }, openAtlas: { open(.atlas) }, openMates: { open(.mates) })
                             .background(sidebar.isInline ? Color(.systemBackground) : .clear)
@@ -313,7 +291,6 @@ struct AppShell: View {
         .onChange(of: session.retiredConversation) { _, retired in
             guard let retired else { return }
             if homeRunID == retired.runID { homeRunID = nil }
-            if targetChat?.runID == retired.runID { targetChat = nil }
             path.removeAll { route in
                 switch route {
                 case .conversation(let id, _), .searchMessage(let id, _): id == retired.runID
@@ -321,23 +298,13 @@ struct AppShell: View {
                 }
             }
         }
-        .onChange(of: session.retiredWorkspace) { _, retired in
-            guard let retired else { return }
-            path.removeAll { route in
-                if case .workspace(let id) = route { return id == retired.workspaceID }
-                return false
-            }
-        }
         .onChange(of: session.pairing?.deviceId) { _, _ in
             resetSearch()
             showingArchivedMates = false
             drawerSnapshot = nil
-            path = []; homeRunID = nil; targetChat = nil; drawerOpen = false
+            path = []; homeRunID = nil; drawerOpen = false
         }
-        .onChange(of: path) { _, path in
-            drawerSnapshot = nil
-            if let targetChat, !path.contains(targetChat.route) { self.targetChat = nil }
-        }
+        .onChange(of: path) { _, _ in drawerSnapshot = nil }
         .onChange(of: homeRunID) { _, _ in drawerSnapshot = nil }
         .onChange(of: reduceMotion) { _, _ in drawerSnapshot = nil }
     }
@@ -396,7 +363,6 @@ struct AppShell: View {
     private var preparingVoiceHere: Bool {
         guard mainPaneInteractive else { return false }
         if let mate = session.voiceMate { return path.last == .mate(mate.id) }
-        if case .workspace = path.last { return targetChat == nil && session.voiceSpaceID == session.selectedSpaceID }
         return path.isEmpty && homeRunID == nil && session.voiceSpaceID == session.selectedSpaceID
     }
 
@@ -404,7 +370,6 @@ struct AppShell: View {
         guard mainPaneInteractive else { return nil }
         switch path.last {
         case .conversation(let id, _), .searchMessage(let id, _): return id
-        case .workspace, .project: return targetChat?.route == path.last ? targetChat?.runID : nil
         case .settings, .workInbox, .atlas, .atlasPage, .mates, .newMate, .creatingMate, .mate, .mateInfo: return nil
         case nil: return homeRunID
         }
@@ -427,10 +392,22 @@ struct AppShell: View {
     }
     private func startSidebarConversation() {
         guard let mode = session.selectedSpace?.mode else { return }
+        startNewChat(mode: mode) { if mode != "developer" { $0.collectionID = nil } }
+    }
+    private func startChat(inProject id: String) {
+        guard let mode = session.selectedSpace?.mode, mode != "developer" else { return }
+        startNewChat(mode: mode) { $0.collectionID = id }
+    }
+    private func startChat(inWorkspace id: String) {
+        startNewChat(mode: "developer") { $0.workspaceID = id }
+    }
+    /// Every new chat starts on Home, with its project or workspace preselected.
+    private func startNewChat(mode: String, select: (inout HomeTarget) -> Void) {
         do {
             try session.beginNewChat(mode: mode)
-            if let id = session.selectedSpaceID, var target = session.homeTargets[id], mode != "developer" {
-                target.collectionID = nil
+            if let id = session.selectedSpaceID {
+                var target = session.homeTargets[id] ?? HomeTarget()
+                select(&target)
                 session.selectTarget(target, spaceID: id)
             }
             goHome()
@@ -482,20 +459,6 @@ struct AppShell: View {
         if case .conversation(let id, _) = route {
             if session.viewingRunID != id { leaveCurrentConversation() }
         } else { leaveCurrentConversation() }
-        if case .project = route, let mode = session.selectedSpace?.mode, mode != "developer" {
-            do { try session.beginNewChat(mode: mode) }
-            catch { session.actionError = error.localizedDescription }
-        }
-        if case .workspace(let id) = route {
-            do { try session.beginNewChat(mode: "developer") }
-            catch { session.actionError = error.localizedDescription }
-            if let space = session.selectedSpace, space.mode == "developer",
-               session.workspaces.contains(where: { $0.id == id && $0.isReplica != true }) {
-                var target = session.homeTargets[space.id] ?? HomeTarget()
-                target.workspaceID = id; session.selectTarget(target, spaceID: space.id)
-            }
-        }
-        targetChat = nil
         path = [route]; closeDrawerAfterNavigation()
     }
     private func showSearch() {
@@ -511,15 +474,18 @@ struct AppShell: View {
             }
         }
     }
-    private func finishSearch(to route: AppRoute?, animation: Animation) {
+    private func finishSearch(to destination: SearchView.Destination?, animation: Animation) {
         guard searchMounted, searchExpanded else { return }
-        if let route {
+        if let destination {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 drawerSnapshot = nil
                 drawerOpen = false
-                open(route)
+                switch destination {
+                case .route(let route): open(route)
+                case .workspace(let id): startChat(inWorkspace: id)
+                }
             }
         }
         searchTransitionID += 1
@@ -535,7 +501,7 @@ struct AppShell: View {
         searchTransitionID += 1
         searchExpanded = false; searchMounted = false
     }
-    private func goHome() { leaveCurrentConversation(); path = []; homeRunID = nil; targetChat = nil; closeDrawerAfterNavigation() }
+    private func goHome() { leaveCurrentConversation(); path = []; homeRunID = nil; closeDrawerAfterNavigation() }
     private func leaveCurrentConversation() {
         if let runID = session.viewingRunID { session.leaveConversation(runID) }
     }

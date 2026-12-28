@@ -136,7 +136,3 @@ public struct PendingWorkspaceAction: Sendable {
     let owner: Int
 }
 
-public struct RetiredWorkspace: Equatable, Sendable {
-    public let id: String
-    public let workspaceID: String
-}

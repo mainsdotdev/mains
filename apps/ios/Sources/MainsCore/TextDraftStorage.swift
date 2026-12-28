@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 public struct TextDraftKey: Codable, Hashable, Sendable {
-    public enum Owner: String, Codable, Sendable { case conversation, home, workspace, collection }
+    public enum Owner: String, Codable, Sendable { case conversation, home }
     public let backendID: String
     public let deviceID: String
     public let owner: Owner

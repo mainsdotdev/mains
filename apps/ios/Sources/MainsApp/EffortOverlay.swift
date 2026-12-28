@@ -348,8 +348,7 @@ private struct EffortOverlayView: View {
     private func switchDraft(to space: Space) {
         guard let sourceID = context.spaceID, !modelSelectionBlocked else { return }
         do {
-            try session.switchDraftProvider(from: sourceID, to: space.id, mode: context.mode,
-                                            workspaceID: context.workspaceID, collectionID: context.projectID)
+            try session.switchDraftProvider(from: sourceID, to: space.id, mode: context.mode)
         } catch { handoffError = error.localizedDescription }
     }
 

@@ -46,7 +46,8 @@ struct HomeView: View {
     @Environment(\.launchIntroVisible) private var launchIntroVisible
     @ScaledMetric(relativeTo: .title) private var greetingFontSize: CGFloat = 25
     private var space: Space? { session.selectedSpace }
-    private var workspaceID: String? { space.flatMap { session.homeTargets[$0.id]?.workspaceID } }
+    private var target: HomeTarget? { space.flatMap { session.homeTargets[$0.id] } }
+    private var workspaceID: String? { target?.workspaceID }
     private var activeDeparture: CardDeparture? {
         guard let cardDeparture, cardDeparture.owner == session.ownership, cardDeparture.spaceID == space?.id else { return nil }
         return cardDeparture
@@ -130,6 +131,8 @@ struct HomeView: View {
             composerFocused = false
             workspaceToast.dismiss()
         }
+        // Starting a chat in a project from the sidebar returns to the regular composer.
+        .onChange(of: target) { _, _ in closeSelectedCard() }
         .onChange(of: space?.mode) { _, _ in resetCardPresentation(); targetPicker = false; workspaceToast.dismiss() }
         .onChange(of: space?.providerId) { _, _ in resetCardPresentation(); workspaceToast.dismiss() }
         .onChange(of: session.homeCardPreferences) { _, _ in resetCardPresentation() }
@@ -866,8 +869,6 @@ struct HomeComposerArea: View {
     @Binding var optionsSheet: Bool
     @Binding var consent: ConsentContext?
     let editorExpanded: Bool
-    let fixedWorkspace: Workspace?
-    let fixedProject: ProjectCollection?
     let onWorkspaceRequired: (() -> Void)?
     let focusChanged: ((Bool) -> Void)?
     let focusRequest: Bool?
@@ -877,38 +878,29 @@ struct HomeComposerArea: View {
     @Bindable private var draft: ConversationDraft
     @Environment(PromptHandoff.self) private var promptHandoff: PromptHandoff?
     private var target: HomeTarget { session.homeTargets[space.id] ?? HomeTarget() }
-    private var workspaceID: String? { fixedWorkspace?.id ?? target.workspaceID }
+    private var workspaceID: String? { target.workspaceID }
     private var workspace: Workspace? { session.workspaces.first { $0.id == workspaceID && $0.isReplica != true } }
     private var workspaceIcon: String? { session.projects.first { $0.id == workspace?.projectId }?.icon }
     private var collection: ProjectCollection? { session.collections.first { $0.id == target.collectionID } }
-    private var hasFixedTarget: Bool { fixedWorkspace != nil || fixedProject != nil }
     private var uncertain: Bool { session.pendingMessage?.status == .uncertain }
     private var ready: Bool { session.isConnected && !session.sending && !uncertain && session.pendingFork == nil && session.pendingConversationAction == nil }
     private var targetReady: Bool { space.mode != "developer" || workspace != nil && session.gitStates.first(where: { $0.workspaceId == workspace?.id })?.pathExists != false }
     init(session: BackendSession, space: Space, targetPicker: Binding<Bool>, modelSheet: Binding<Bool>, optionsSheet: Binding<Bool>,
-         consent: Binding<ConsentContext?>, editorExpanded: Bool, fixedWorkspace: Workspace? = nil,
-         fixedProject: ProjectCollection? = nil, cardDraft: ConversationDraft? = nil,
+         consent: Binding<ConsentContext?>, editorExpanded: Bool, cardDraft: ConversationDraft? = nil,
          onWorkspaceRequired: (() -> Void)? = nil,
          focusChanged: ((Bool) -> Void)? = nil, focusRequest: Bool? = nil, isCurrent: @escaping () -> Bool = { true },
          onCreated: @escaping (String) -> Void) {
         self.session = session; self.space = space; _targetPicker = targetPicker; _modelSheet = modelSheet; _optionsSheet = optionsSheet
         _consent = consent; self.editorExpanded = editorExpanded
         self.onWorkspaceRequired = onWorkspaceRequired
-        self.fixedWorkspace = fixedWorkspace; self.fixedProject = fixedProject
         self.focusChanged = focusChanged; self.focusRequest = focusRequest; self.isCurrent = isCurrent; self.onCreated = onCreated
         isCardDraft = cardDraft != nil
-        if let cardDraft {
-            draft = cardDraft
-        } else if let fixedProject {
-            draft = session.homeDraft(for: space.id, collectionID: fixedProject.id)
-        } else {
-            draft = session.homeDraft(for: space.id, workspaceID: fixedWorkspace?.id)
-        }
+        draft = cardDraft ?? session.homeDraft(for: space.id)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !editorExpanded {
-                if !hasFixedTarget, session.isDemo, draft.text.isEmpty {
+                if session.isDemo, draft.text.isEmpty {
                     Button {
                         draft.text = "Review this workspace and suggest the next steps"
                     } label: {
@@ -950,7 +942,7 @@ struct HomeComposerArea: View {
                     }
                 } else if let failure = draft.failure {
                     ChatNotice(title: draft.failureTitle, message: failure, symbol: "exclamationmark.circle", warning: true) {
-                        if !hasFixedTarget, !targetReady {
+                        if !targetReady {
                             Button("Choose a workspace") { targetPicker = true }.accessibilityIdentifier("chooseRequiredWorkspace")
                         }
                         if let unsent = draft.unsentText {
@@ -960,7 +952,7 @@ struct HomeComposerArea: View {
                         Button("Dismiss") { draft.dismissFailure() }
                     }
                 }
-                if !hasFixedTarget && !isCardDraft {
+                if !isCardDraft {
                     Button { targetPicker = true } label: {
                         HStack(spacing: 8) {
                             if space.mode == "developer" {
@@ -978,7 +970,7 @@ struct HomeComposerArea: View {
                     .disabled(!ready).padding(.horizontal, 16).accessibilityIdentifier("chooseTarget")
                 }
             }
-            MessageComposer(session: session, context: ComposerContext(space: space, workspace: fixedWorkspace, project: fixedProject),
+            MessageComposer(session: session, context: ComposerContext(space: space),
                          draft: draft, canSend: ready, collapsesWhenUnfocused: true,
                          model: { modelSheet = true }, options: { optionsSheet = true }, send: prepareSend,
                          focusChanged: focusChanged, focusRequest: focusRequest)
@@ -1003,7 +995,7 @@ struct HomeComposerArea: View {
         let settings = session.settings(for: space)
         do {
             let id = try await session.send(submission.text, spaceID: space.id, mode: space.mode, workspaceID: workspaceID,
-                collectionID: fixedProject?.id ?? collection?.id, settings: settings, attachments: submission.attachments,
+                collectionID: collection?.id, settings: settings, attachments: submission.attachments,
                 contextSkills: submission.contextSkills, contextScope: submission.contextScope)
             guard owner == session.ownership else { return }
             draft.accept(submission)
@@ -1023,16 +1015,8 @@ struct HomeComposerArea: View {
         guard isCurrent(), session.pendingMessage?.id == pending.id else { return }
         let owner = session.ownership
         do {
-            if let inputID = pending.queueInputID, hasFixedTarget {
-                _ = try await session.checkQueuedInput(inputID)
-                return
-            }
             let id = try await session.checkDelivery()
             guard owner == session.ownership else { return }
-            if hasFixedTarget {
-                guard session.selectedSpaceID == space.id,
-                      pending.startsConversation(spaceID: space.id, workspaceID: fixedWorkspace?.id, collectionID: fixedProject?.id) else { return }
-            }
             draft.dismissFailure()
             if isCurrent() { onCreated(id) }
         } catch {
@@ -1041,9 +1025,7 @@ struct HomeComposerArea: View {
     }
     private func validateTarget() -> Bool {
         guard !targetReady else { return true }
-        if fixedWorkspace != nil {
-            draft.showFailure("This workspace’s folder is unavailable on your computer.", title: "Workspace unavailable")
-        } else { onWorkspaceRequired?() }
+        onWorkspaceRequired?()
         return false
     }
 }

@@ -9,7 +9,6 @@ struct ComposerContext {
     let spaceID: String?
     let runID: String?
     let workspaceID: String?
-    private(set) var projectID: String?
     private(set) var allowsDraftProviderChange = false
     let lockedProfile: Bool
     let mate: Mate?
@@ -19,10 +18,10 @@ struct ComposerContext {
         if runID == nil, let name { return "Start a run in \(name)" }
         return "Continue this run…"
     }
-    init(space: Space, runID: String? = nil, workspace: Workspace? = nil, project: ProjectCollection? = nil, cardDraft: Bool = false) {
-        projectID = project?.id; allowsDraftProviderChange = runID == nil && !cardDraft
-        providerId = space.providerId; mode = space.mode; name = workspace?.name ?? project?.name ?? space.name
-        spaceID = space.id; self.runID = runID; workspaceID = workspace?.id; lockedProfile = false; mate = nil
+    init(space: Space, runID: String? = nil, cardDraft: Bool = false) {
+        allowsDraftProviderChange = runID == nil && !cardDraft
+        providerId = space.providerId; mode = space.mode; name = space.name
+        spaceID = space.id; self.runID = runID; workspaceID = nil; lockedProfile = false; mate = nil
     }
     init(run: Conversation, mateName: String? = nil) {
         target = run.target
