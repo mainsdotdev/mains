@@ -139,6 +139,7 @@ authentication. [Standalone server guide](apps/server/README.md)
 | `apps/desktop` | The Electron desktop app (React 19 renderer, SQLite + Drizzle ORM) |
 | `apps/server` | Standalone Node backend, browser UI packaging, and `mains` CLI |
 | `apps/ios` | The native iPhone app (SwiftUI, iOS 26+) |
+| [`apps/android`](apps/android/README.md) | Native Android client in development (Kotlin, Jetpack Compose, Android 10+) |
 | `apps/mobile` | Expo client for iOS and Android |
 | `apps/bridge` | The Bridge hub for encrypted sync (Cloudflare Worker and SQLite Durable Objects) |
 | `apps/shares` | Conversation sharing service and browser viewer |

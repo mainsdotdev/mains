@@ -1,0 +1,29 @@
+<resources>
+  <string name="nav_back">Back</string>
+  <string name="nav_home">Home</string>
+  <string name="nav_new">New</string>
+  <string name="nav_activity">Activity</string>
+  <string name="nav_settings">Computer settings</string>
+  <string name="nav_recents">Recents</string>
+  <string name="nav_earlier">Earlier</string>
+  <string name="nav_pending">Needs attention</string>
+  <string name="nav_running">In progress</string>
+  <string name="nav_completed">Completed</string>
+  <string name="nav_activity_empty">No recent conversations</string>
+  <string name="nav_cards">Show all suggestions</string>
+  <string name="nav_cards_close">Collapse suggestions</string>
+  <string name="nav_start">Start a run in %1$s</string>
+  <string name="nav_continue">Continue this run…</string>
+  <string name="nav_dictate">Dictate message</string>
+  <string name="nav_dictation_unavailable">Voice input is unavailable on this device.</string>
+  <string name="nav_ran">Ran</string>
+  <string name="nav_read">Read</string>
+  <string name="nav_searched">Searched</string>
+  <string name="nav_wrote">Wrote</string>
+  <string name="nav_edited">Edited</string>
+  <string name="nav_summary_ran">Ran commands</string>
+  <string name="nav_summary_read">Read files</string>
+  <string name="nav_summary_searched">Searched</string>
+  <string name="nav_summary_wrote">Wrote files</string>
+  <string name="nav_summary_edited">Edited files</string>
+</resources>

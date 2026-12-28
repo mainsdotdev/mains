@@ -1,0 +1,11 @@
+<resources>
+  <color name="project_amber">#FFB900</color>
+  <color name="project_blue">#51A2FF</color>
+  <color name="project_green">#00C950</color>
+  <color name="project_olive">#ABAB9C</color>
+  <color name="project_orange">#FF8904</color>
+  <color name="project_red">#FF6467</color>
+  <color name="project_rose">#FF637E</color>
+  <color name="project_sky">#00A6F4</color>
+  <color name="project_violet">#A684FF</color>
+</resources>
