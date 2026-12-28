@@ -1277,6 +1277,78 @@ describe("Cursor ACP transcript", () => {
     expect(fixture.calls.find((message) => message.id === 102 && !message.method)?.result).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
   });
 
+  it("remembers an explicitly allowed Grok command only in its conversation and directory", async () => {
+    fixture.onRpc = (message) => {
+      if (message.method !== "initialize") return false;
+      fixture.respond(message.id!, { agentCapabilities: { _meta: { "x.ai/capabilities": {} } } });
+      return true;
+    };
+    let permissionId = 100;
+    async function withPrompt(session: Awaited<ReturnType<typeof acquire>>, check: () => Promise<void>) {
+      let prompt: RpcMessage | undefined;
+      fixture.onPrompt = (message) => { prompt = message; };
+      const turn = driver.executePrompt(session.session, session.prompt, () => {}, new AbortController().signal);
+      try {
+        await vi.waitFor(() => expect(prompt).toBeDefined());
+        await check();
+      } finally {
+        if (prompt) fixture.finish(prompt);
+        await turn;
+        await driver.cleanup!(session.session);
+      }
+    }
+    async function request(sessionId: string, input: Record<string, unknown> = {}, requester = sessionId) {
+      const id = ++permissionId;
+      fixture.send({ id, method: "session/request_permission", params: { sessionId, toolCall: {
+        kind: "execute", title: "Execute `pnpm lint`",
+        rawInput: { variant: "Bash", command: "pnpm lint", description: "Run ESLint", is_background: false, ...input },
+        _meta: { "x.ai/requestingSessionId": requester },
+      }, options: [
+        { kind: "allow_always", optionId: "all-bash" },
+        { kind: "allow_once", optionId: `once-${id}` },
+        { kind: "reject_once", optionId: "reject" },
+      ] } });
+      await vi.waitFor(() => expect(fixture.calls.find((call) => call.id === id && !call.method)?.result)
+        .toEqual({ outcome: { outcome: "selected", optionId: `once-${id}` } }));
+    }
+
+    const first = await acquire();
+    await withPrompt(first, async () => {
+      await request(first.sessionId!);
+      expect(mocks.approval).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        sessionApprovalScope: "command", toolInput: expect.objectContaining({ command: "pnpm lint", cwd: "/fixture" }),
+      }));
+      // The ordinary Allow above did not remember anything.
+      mocks.approval.mockResolvedValueOnce({ approved: true, answer: "acceptForSession" });
+      await request(first.sessionId!);
+      expect(mocks.approval).toHaveBeenCalledTimes(2);
+      await request(first.sessionId!, { description: "Recheck lint" });
+      expect(mocks.approval).toHaveBeenCalledTimes(2);
+    });
+
+    const resumed = await driver.resumeSession!({
+      runId: "run-1", accountId: "account-1", execution: { cwd: "/fixture", workspaceId: null }, message: "Continue",
+    });
+    await withPrompt(resumed, async () => {
+      await request(resumed.sessionId!);
+      expect(mocks.approval).toHaveBeenCalledTimes(2);
+      await request(resumed.sessionId!, { command: "pnpm lint && pnpm build" });
+      await request(resumed.sessionId!, { cwd: "/other" });
+      expect(mocks.approval).toHaveBeenCalledTimes(4);
+      expect(mocks.approval.mock.lastCall?.[0].toolInput.cwd).toBe("/other");
+      mocks.approval.mockResolvedValueOnce({ approved: true, answer: "acceptForSession" });
+      await request(resumed.sessionId!, {}, "delegated-session");
+      expect(mocks.approval.mock.lastCall?.[0].sessionApprovalScope).toBeUndefined();
+    });
+
+    const other = await acquire("other-run");
+    await withPrompt(other, async () => {
+      await request(other.sessionId!);
+      expect(mocks.approval.mock.lastCall?.[0].runId).toBe("other-run");
+      expect(mocks.approval).toHaveBeenCalledTimes(6);
+    });
+  });
+
   it("does not send an already canceled prompt", async () => {
     const acquired = await acquire();
     const abort = new AbortController();

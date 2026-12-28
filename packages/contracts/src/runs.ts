@@ -647,6 +647,8 @@ export interface ToolApprovalRequest {
   defaultToNo?: boolean;
   /** Only this call can be approved; offer no persistent permission grant. */
   suppressAlwaysAllowRule?: boolean;
+  /** The provider can remember this exact shell command and directory for the conversation. */
+  sessionApprovalScope?: "command";
   /** Claude could not run its Auto check. A person must review this call. */
   autoModeUnchecked?: boolean;
   timestamp: number;
@@ -666,7 +668,7 @@ export interface ToolApprovalResolvedEvent {
  * Body of `runs:toolApprovalResponse`. `answer` formats mirror the desktop's
  * dialog: chosen option labels joined with ", " or free text for a question;
  * a JSON-encoded StructuredQuestionAnswer for questions that opt in;
- * "acceptForSession" to allow a tool for the rest of the run; a JSON object
+ * "acceptForSession" to allow a tool at the request's session scope; a JSON object
  * string for an elicitation form; "cancel" with approved: false to cancel it.
  */
 export interface ToolApprovalResponse {

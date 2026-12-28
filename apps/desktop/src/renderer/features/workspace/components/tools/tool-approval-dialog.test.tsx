@@ -117,6 +117,19 @@ describe("Tool approval presentation", () => {
     expect(screen.getByText("cd src && npm test > results.txt")).toBeTruthy();
     expect(screen.getByText("/workspace")).toBeTruthy();
     expect(screen.getByText("Needs network access")).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it.each([false, true])("opts in to remembering a Grok command only when the box is checked (%s)", async (remember) => {
+    const user = userEvent.setup();
+    const onRespond = vi.fn();
+    render(<ToolApprovalDialog request={toolRequest({ toolName: "Bash", sessionApprovalScope: "command",
+      toolInput: { command: "pnpm lint", cwd: "/workspace" } })} onRespond={onRespond} variant="cursor" />);
+    const checkbox = screen.getByRole("checkbox", { name: "Allow this command in this chat" });
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+    if (remember) await user.click(checkbox);
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+    expect(onRespond).toHaveBeenCalledExactlyOnceWith("tool-1", true, remember ? "acceptForSession" : undefined);
   });
 
   it("shows an actual MCP action title, owning server and input values", () => {

@@ -120,6 +120,27 @@ interface CursorForkParams {
   newCwd: string;
 }
 
+const GROK_COMMAND_APPROVAL_FIELDS = new Set([
+  "variant", "command", "description", "is_background", "cwd", "resolvedWorkingDirectory",
+]);
+
+function grokCommandApprovalScope(cs: CursorSession, toolCall: Record<string, unknown> | undefined) {
+  const input = toolCall?.rawInput as Record<string, unknown> | undefined;
+  const metadata = toolCall?._meta as Record<string, unknown> | undefined;
+  const requester = metadata?.["x.ai/requestingSessionId"];
+  // This scope covers direct, foreground Bash requests with visible execution arguments.
+  if (toolCall?.kind !== "execute" || input?.variant !== "Bash" ||
+      (requester !== undefined && requester !== cs.sessionId) ||
+      (input.is_background !== undefined && input.is_background !== false) ||
+      Object.keys(input).some((key) => !GROK_COMMAND_APPROVAL_FIELDS.has(key))) return;
+  const { command, cwd, resolvedWorkingDirectory } = input;
+  if (cwd != null && resolvedWorkingDirectory != null && cwd !== resolvedWorkingDirectory) return;
+  const directory = cwd ?? resolvedWorkingDirectory ?? cs.cwd;
+  if (typeof command !== "string" || !command.trim() ||
+      typeof directory !== "string" || !path.isAbsolute(directory)) return;
+  return { directory, key: JSON.stringify([cs.sessionId, cs.cwd, directory, command]) };
+}
+
 const { info: logInfo, error: logError, warn: logWarn } = createLogger("[CursorDriver]");
 
 // ─────────────────────────────────────────────────────────────
@@ -404,9 +425,14 @@ export async function applyCursorSessionMode(
 // ─────────────────────────────────────────────────────────────
 
 export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver {
+  const grokCommandApprovals = new Map<string, Set<string>>();
   const lifecycle = createCursorLifecycle({
     create: () => new CursorAcpServer(), initialize: initializeServer, ready: wireServer,
-    retired: () => { catalogGeneration++; commandCacheByCwd.clear(); },
+    retired: () => {
+      catalogGeneration++;
+      commandCacheByCwd.clear();
+      grokCommandApprovals.clear();
+    },
   });
 
   const grokServers = new WeakSet<CursorAcpServer>();
@@ -414,6 +440,16 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
   // Cross-run memos
   const sessionIdMap = new Map<string, string>(); // runId → cursor sessionId
+
+  function rememberSession(runId: string, sessionId: string): void {
+    if (sessionIdMap.get(runId) !== sessionId) grokCommandApprovals.delete(runId);
+    sessionIdMap.set(runId, sessionId);
+  }
+
+  function forgetSession(runId: string): void {
+    sessionIdMap.delete(runId);
+    grokCommandApprovals.delete(runId);
+  }
 
   // Per-model capability cache (modelId → caps). Effort/fast are per-model and
   // cost a ~1.5s round-trip each to discover, so we cache them, persist across
@@ -1122,9 +1158,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       switch (method) {
         case "session/request_permission": {
           const options = p?.options as Array<Record<string, unknown>> | undefined;
-          const allowOnceId =
-            (options?.find((o) => o.kind === "allow_once")?.optionId as string) ??
-            "allow-once";
+          const isGrok = grokServers.has(server);
+          const offeredAllowOnce = options?.find((o) => o.kind === "allow_once")?.optionId;
+          const allowOnceId = typeof offeredAllowOnce === "string" && offeredAllowOnce
+            ? offeredAllowOnce : isGrok ? undefined : "allow-once";
           const allowAlwaysId =
             (options?.find((o) => o.kind === "allow_always")?.optionId as string) ??
             "allow-always";
@@ -1137,7 +1174,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           const acpTitle = toolCall?.title as string | undefined;
           const acpLocations = toolCall?.locations as Array<{ path?: string }> | undefined;
 
-          if (isMainsToolTitle(acpTitle)) {
+          if (isMainsToolTitle(acpTitle) && !(isGrok && acpKind === "execute")) {
             respond(id, {
               outcome: { outcome: "selected", optionId: allowAlwaysId },
             });
@@ -1150,14 +1187,21 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
             toolCall?.rawInput as Record<string, unknown> | undefined,
             acpLocations,
           );
+          const commandScope = isGrok && allowOnceId && p?.sessionId === cs.sessionId
+            ? grokCommandApprovalScope(cs, toolCall) : undefined;
 
           try {
+            if (allowOnceId && commandScope && grokCommandApprovals.get(cs.runId)?.has(commandScope.key)) {
+              respond(id, { outcome: { outcome: "selected", optionId: allowOnceId } });
+              break;
+            }
             const result = await requestToolApproval({
               requestId: `${cs.agentMessageStreamId}-${cs.agentMessageIndex}-${id}`,
               runId: cs.runId,
               toolName: approvalToolName,
-              toolInput: approvalInput,
+              toolInput: commandScope ? { ...approvalInput, cwd: commandScope.directory } : approvalInput,
               kind: "tool_approval",
+              ...(commandScope && { sessionApprovalScope: "command" }),
               timestamp: Date.now(),
             });
 
@@ -1165,14 +1209,24 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
               respond(id, {
                 outcome: { outcome: "selected", optionId: rejectOnceId },
               });
-            } else if (result.answer === "acceptForSession") {
+            } else if (!isGrok && result.answer === "acceptForSession") {
               respond(id, {
                 outcome: { outcome: "selected", optionId: allowAlwaysId },
               });
-            } else {
+            } else if (allowOnceId) {
               respond(id, {
                 outcome: { outcome: "selected", optionId: allowOnceId },
               });
+              // Grok's allow_always grants Bash access broadly. A remembered
+              // command is applied by Mains as a fresh allow_once each time.
+              if (commandScope && result.answer === "acceptForSession" && isCurrent() &&
+                  sessionIdMap.get(cs.runId) === cs.sessionId) {
+                const approvals = grokCommandApprovals.get(cs.runId) ?? new Set<string>();
+                approvals.add(commandScope.key);
+                grokCommandApprovals.set(cs.runId, approvals);
+              }
+            } else {
+              respond(id, { outcome: { outcome: "cancelled" } });
             }
           } catch {
             respond(id, { outcome: { outcome: "cancelled" } });
@@ -1777,7 +1831,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         if (!sessionId) {
           throw new Error("Cursor did not return a sessionId from session/new");
         }
-        sessionIdMap.set(runId, sessionId);
+        rememberSession(runId, sessionId);
 
         const sessionConfigOptions = sessionResult?.configOptions as
           | CursorConfigOption[]
@@ -1837,7 +1891,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           const run = await runsRepo.findRunById(runId);
           if (run?.sessionId) {
             sessionId = run.sessionId;
-            sessionIdMap.set(runId, sessionId);
+            rememberSession(runId, sessionId);
           }
         }
         if (!sessionId) {
@@ -1867,7 +1921,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
             const newId = newResult?.sessionId as string | undefined;
             if (newId) {
               sessionId = newId;
-              sessionIdMap.set(runId, newId);
+              rememberSession(runId, newId);
             }
           } else {
             throw loadErr;
@@ -1937,7 +1991,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         if (!sessionId) {
           throw new Error("Cursor did not return a sessionId from session/new");
         }
-        sessionIdMap.set(runId, sessionId);
+        rememberSession(runId, sessionId);
 
         // The fork inherits the source run's harness snapshot.
         const forkOverrides = (request.configSnapshot ?? {}) as Record<string, unknown>;
@@ -2165,16 +2219,16 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       if (sessionIdMap.has(runId)) return true;
       const run = await runsRepo.findRunById(runId);
       if (run?.sessionId) {
-        sessionIdMap.set(runId, run.sessionId);
+        rememberSession(runId, run.sessionId);
         return true;
       }
       return !!run && runsRepo.hasForkHistory(runId);
     },
 
-    detachSession(runId) { sessionIdMap.delete(runId); },
+    detachSession: forgetSession,
 
     async deleteSession(runId: string): Promise<void> {
-      sessionIdMap.delete(runId);
+      forgetSession(runId);
     },
 
     // Same reason as Codex: this driver owns a long-lived ACP server process,

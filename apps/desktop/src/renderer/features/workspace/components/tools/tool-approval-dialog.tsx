@@ -303,7 +303,8 @@ function ToolApprovalDialogContents({
   const structuredQuestion = request.questionAnswerFormat === "structured";
   const canEnterCustomAnswer = !isCursor || structuredQuestion;
   const unchecked = request.autoModeUnchecked === true;
-  const canAllowForSession = isCodex && !unchecked && !request.suppressAlwaysAllowRule;
+  const canRememberCommand = request.sessionApprovalScope === "command";
+  const canAllowForSession = (isCodex || canRememberCommand) && !unchecked && !request.suppressAlwaysAllowRule;
   const pluginLogos = usePluginLogoMap();
   const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
   const [freeText, setFreeText] = useState("");
@@ -789,7 +790,7 @@ function ToolApprovalDialogContents({
               checked={allowForSession}
               onChange={() => setAllowForSession((v) => !v)}
             />
-            Allow for this run
+            {canRememberCommand ? "Allow this command in this chat" : "Allow for this run"}
           </Text>
         ) : (
           <span />
