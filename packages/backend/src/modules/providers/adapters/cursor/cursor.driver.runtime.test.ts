@@ -69,6 +69,7 @@ class AcpFixture extends EventEmitter {
 
 const diagnostic = "Error: RetriableError: WritableIterable is closed";
 const reports = (events: WorkRunEvent[]) => events.filter((event) => event.type === "artifact" && event.kind === "report" && !event.ephemeral);
+const forkRequest = { runId: "branch", sourceRunId: "original", accountId: "account", execution: { cwd: "/fixture", workspaceId: "workspace" } };
 
 describe("Cursor ACP transcript", () => {
   let fixture: AcpFixture;
@@ -119,10 +120,155 @@ describe("Cursor ACP transcript", () => {
     await expect(limit).resolves.toBeNull();
   });
 
-  it("replays the frozen Cursor snapshot only when the first user message arrives", async () => {
+  it("updates Grok's context window before, during, and after a prompt", async () => {
+    const snapshots = [0, 75_000, 30_000];
+    fixture.onRpc = (message) => {
+      if (message.method === "initialize") {
+        fixture.respond(message.id!, { agentCapabilities: { _meta: { "x.ai/capabilities": {} } } });
+      } else if (message.method === "_x.ai/session/info") {
+        expect(message.params).toEqual({ sessionId: "session-1" });
+        fixture.respond(message.id!, { result: { model: "grok-4.7", context: { used: snapshots.shift(), total: 256_000 } } });
+      } else {
+        return false;
+      }
+      return true;
+    };
+    const acquired = await acquire();
+    const usage: WorkRunEvent[] = [];
+    let prompt: RpcMessage | undefined;
+    fixture.onPrompt = (message) => { prompt = message; };
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const running = driver.executePrompt(acquired.session, acquired.prompt, (event) => {
+        if (event.type === "context_usage") usage.push(event);
+      }, new AbortController().signal);
+      await vi.waitFor(() => {
+        expect(prompt).toBeDefined();
+        expect(usage).toMatchObject([{ totalTokens: 0, maxTokens: 256_000, percentage: 0, model: "grok-4.7" }]);
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(usage.at(-1)).toMatchObject({ totalTokens: 75_000, percentage: 29 }));
+      fixture.send({ method: "session/update", params: {
+        sessionId: acquired.sessionId, _meta: { totalTokens: 88_000 },
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OK" } },
+      } });
+      await vi.waitFor(() => expect(usage.at(-1)).toMatchObject({ totalTokens: 88_000, percentage: 34 }));
+      fixture.respond(prompt!.id!, { stopReason: "end_turn", _meta: { totalTokens: 550_000, usage: { inputTokens: 520_000 } } });
+
+      await expect(running).resolves.toMatchObject({ status: "succeeded" });
+      expect(usage.map((event) => event.type === "context_usage" && event.totalTokens)).toEqual([0, 75_000, 88_000, 30_000]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(snapshots).toEqual([]);
+      expect(fixture.calls.filter((call) => call.method === "_x.ai/session/info")).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+      await driver.cleanup?.(acquired.session);
+    }
+  });
+
+  it("accepts valid ACP context usage only for the active conversation", async () => {
+    const acquired = await acquire();
+    const usage: WorkRunEvent[] = [];
+    fixture.onPrompt = (message) => {
+      fixture.update("another-session", { sessionUpdate: "usage_update", used: 80, size: 100 });
+      fixture.update(acquired.sessionId!, { sessionUpdate: "usage_update", used: -1, size: 100 });
+      fixture.send({ method: "session/update", params: {
+        sessionId: acquired.sessionId, _meta: { isReplay: true }, update: { sessionUpdate: "usage_update", used: 95, size: 100 },
+      } });
+      fixture.update(acquired.sessionId!, { sessionUpdate: "usage_update", used: 45, size: 100 });
+      fixture.update(acquired.sessionId!, { sessionUpdate: "usage_update", used: 45, size: 100 });
+      fixture.finish(message);
+    };
+
+    await driver.executePrompt(acquired.session, acquired.prompt, (event) => {
+      if (event.type === "context_usage") usage.push(event);
+    }, new AbortController().signal);
+    expect(usage).toMatchObject([{ totalTokens: 45, maxTokens: 100, percentage: 45 }]);
+    expect(fixture.calls.some((call) => call.method === "_x.ai/session/info")).toBe(false);
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("saves a native idle fork and loads it with its own bridge on the first message after restart", async () => {
     const { runsRepo } = await import("../../../runs/runs.repo");
-    const branch = { sessionId: null } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
-    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch);
+    type SavedRun = NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as SavedRun);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.respond(message.id!, { newSessionId: "fork-native" });
+      return true;
+    };
+
+    const fork = await driver.forkIdleSession!(forkRequest);
+    expect(fork).toEqual({ sessionId: "fork-native" });
+    expect(fixture.calls.slice(-1)).toMatchObject([{
+      method: "_x.ai/session/fork", params: { sourceSessionId: "source-native", sourceCwd: "/fixture", newCwd: "/fixture" },
+    }]);
+    expect(mocks.bridges).toHaveLength(0);
+    expect(fixture.calls.some((call) => call.method?.startsWith("session/"))).toBe(false);
+
+    await driver.shutdown!();
+    fixture = new AcpFixture();
+    driver = createCursorDriver({ binary: "/fixture/agent" });
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: fork.sessionId } as SavedRun);
+    expect(await driver.canResumeSession!(forkRequest.runId)).toBe(true);
+    const acquired = await driver.resumeSession!({ ...forkRequest, message: "First branch question", hasForkHistory: true });
+    expect(acquired).toMatchObject({ sessionId: "fork-native", prompt: "First branch question" });
+    expect(fixture.calls.filter((call) => call.method?.startsWith("session/"))).toMatchObject([{
+      method: "session/load", params: { sessionId: "fork-native", cwd: "/fixture", mcpServers: [{ name: "mains" }] },
+    }]);
+    expect(runsRepo.findArtifactsByRun).not.toHaveBeenCalled();
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it("uses the new native ID when forking with a message", async () => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.respond(message.id!, { newSessionId: "fork-native" });
+      return true;
+    };
+
+    const acquired = await driver.forkSession!({ ...forkRequest, message: "Continue here", extraInstructions: "Apply the project rules" });
+    expect(acquired.sessionId).toBe("fork-native");
+    expect(acquired.prompt).toBe("<mode_instructions>\nApply the project rules\n</mode_instructions>\n\nContinue here");
+    expect(fixture.calls.filter((call) => call.method?.includes("session/"))).toMatchObject([
+      { method: "_x.ai/session/fork", params: { sourceSessionId: "source-native" } },
+      { method: "session/load", params: { sessionId: "fork-native", mcpServers: [{ name: "mains" }] } },
+    ]);
+    expect(runsRepo.findArtifactsByRun).not.toHaveBeenCalled();
+    await driver.cleanup?.(acquired.session);
+  });
+
+  it.each([
+    [{ result: { newSessionId: "source-native" } }, "did not return an independent forked session"],
+    [{ error: { code: -32603, message: "Fork storage failed" } }, "Fork storage failed"],
+  ])("fails a native fork without replacing the conversation (%s)", async (reply, expectedError) => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.send({ id: message.id, ...reply });
+      return true;
+    };
+
+    await expect(driver.forkSession!({ ...forkRequest, message: "Continue here" })).rejects.toThrow(expectedError);
+    expect(fixture.calls.some((call) => call.method?.startsWith("session/"))).toBe(false);
+    expect(runsRepo.findArtifactsByRun).not.toHaveBeenCalled();
+    expect(mocks.bridges[0].stop).toHaveBeenCalledOnce();
+  });
+
+  it("replays the frozen Cursor snapshot on the first message when the CLI lacks native fork", async () => {
+    const { runsRepo } = await import("../../../runs/runs.repo");
+    type SavedRun = NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;
+    const branch = { sessionId: null } as SavedRun;
+    vi.mocked(runsRepo.findRunById).mockResolvedValueOnce({ sessionId: "source-native" } as SavedRun)
+      .mockResolvedValueOnce(branch).mockResolvedValueOnce(branch).mockResolvedValueOnce(branch);
+    fixture.onRpc = (message) => {
+      if (message.method !== "_x.ai/session/fork") return false;
+      fixture.send({ id: message.id, error: { code: -32601, message: "Method not found" } });
+      return true;
+    };
     vi.mocked(runsRepo.hasForkHistory).mockReturnValueOnce(true);
     const base = { runId: "branch", kind: "report" as const, path: null, contentHash: null,
       blobData: null, entityId: null, createdAt: new Date() };
@@ -131,11 +277,10 @@ describe("Cursor ACP transcript", () => {
       { ...base, id: 2, content: "Earlier answer", metadata: { forkHistory: true, source: "agent_message" } },
       { ...base, id: 3, content: "My question", metadata: { source: "user" } },
     ]);
-    const request = { runId: "branch", accountId: "account", execution: { cwd: "/fixture", workspaceId: null } };
-    expect(await driver.forkIdleSession!({ ...request, sourceRunId: "original" })).toEqual({ sessionId: null });
-    expect(await driver.canResumeSession!(request.runId)).toBe(true);
-    expect(fixture.calls).toEqual([]);
-    const acquired = await driver.resumeSession!({ ...request, message: "My question", hasForkHistory: true });
+    expect(await driver.forkIdleSession!(forkRequest)).toEqual({ sessionId: null });
+    expect(await driver.canResumeSession!(forkRequest.runId)).toBe(true);
+    expect(fixture.calls.some((call) => call.method?.startsWith("session/"))).toBe(false);
+    const acquired = await driver.resumeSession!({ ...forkRequest, message: "My question", hasForkHistory: true });
     expect(runsRepo.findArtifactsByRun).toHaveBeenCalledWith("branch");
     expect(acquired.prompt).toContain("Earlier question");
     expect(acquired.prompt).toContain("Earlier answer");

@@ -320,7 +320,7 @@ export interface WorkRunPromptSuggestionEvent {
 }
 
 /**
- * Context-window usage snapshot, emitted at turn boundaries. Renderer-only
+ * Context-window usage snapshot, emitted during a turn or at its boundaries. Renderer-only
  * (ephemeral): used to drive a live context-fill indicator. Not persisted.
  */
 export interface WorkRunContextUsageEvent {
@@ -329,7 +329,7 @@ export interface WorkRunContextUsageEvent {
   totalTokens: number;
   /** Effective context window size for the active model. */
   maxTokens: number;
-  /** 0–100 fill percentage (as reported by the SDK). */
+  /** 0–100 fill percentage. */
   percentage: number;
   /** Model the snapshot was computed for. */
   model?: string;
@@ -591,7 +591,7 @@ export type IdleForkRequest = Omit<WorkRunForkRequest, "message" | "context" | "
 };
 
 export interface IdleForkSession {
-  /** Cursor replays the saved history on the first user message. */
+  /** A legacy Cursor fork can defer native session creation to the first message. */
   sessionId: string | null;
   model?: string | null;
 }

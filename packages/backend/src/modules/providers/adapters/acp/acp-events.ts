@@ -2,9 +2,16 @@ import type {
   CommandInfo,
   DriverOutcome,
   ModelInfo,
+  WorkRunContextUsageEvent,
   WorkRunEvent,
 } from "../../../../../shared/adapter.types";
 import { automaticTextModel } from "../automatic-text-model";
+
+export function acpContextUsage(used: unknown, size: unknown): WorkRunContextUsageEvent | undefined {
+  if (typeof used !== "number" || !Number.isSafeInteger(used) || used < 0) return;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return;
+  return { type: "context_usage", totalTokens: used, maxTokens: size, percentage: Math.min(100, Math.round((used / size) * 100)) };
+}
 
 interface AcpChoice {
   value?: string;
@@ -282,16 +289,8 @@ export function projectSessionUpdate(
       break;
     }
     case "usage_update": {
-      const used = typeof update.used === "number" ? update.used : undefined;
-      const size = typeof update.size === "number" ? update.size : undefined;
-      if (used !== undefined && size && size > 0) {
-        events.push({
-          type: "context_usage",
-          totalTokens: used,
-          maxTokens: size,
-          percentage: Math.max(0, Math.min(100, Math.round((used / size) * 100))),
-        });
-      }
+      const usage = acpContextUsage(update.used, update.size);
+      if (usage) events.push(usage);
       break;
     }
     default:

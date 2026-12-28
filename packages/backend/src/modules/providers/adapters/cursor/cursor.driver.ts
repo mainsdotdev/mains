@@ -1,4 +1,5 @@
-import { CursorAcpServer } from "./cursor-acp";
+import { CursorAcpError, CursorAcpServer } from "./cursor-acp";
+import { trackCursorContextUsage } from "./cursor-context-usage";
 import { captureCursorImage } from "./cursor-images";
 import { createCursorLifecycle, CursorCanceledError, type CursorRunOwner, type CursorPromptOwner } from "./cursor-lifecycle";
 import { readCursorUsage } from "./cursor-usage";
@@ -56,6 +57,7 @@ import type {
 } from "../../../../../shared/adapter.types";
 import { requestToolApproval } from "../../../runs/user-input-broker";
 import { saveNativeTitle } from "../../../runs/native-title";
+import { managedRunDir } from "../../../runs/run-execution";
 import { runsRepo } from "../../../runs/runs.repo";
 import {
   adoptConfig,
@@ -109,6 +111,12 @@ interface CursorSession {
    * even when title/kind aren't re-sent and we can't pattern-match again.
    */
   skippedToolCallIds: Set<string>;
+}
+
+interface CursorForkParams {
+  sourceSessionId: string;
+  sourceCwd: string;
+  newCwd: string;
 }
 
 const { info: logInfo, error: logError, warn: logWarn } = createLogger("[CursorDriver]");
@@ -400,7 +408,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     retired: () => { catalogGeneration++; commandCacheByCwd.clear(); },
   });
 
-  const deletesSessions = new WeakSet<CursorAcpServer>();
+  const grokServers = new WeakSet<CursorAcpServer>();
+  const noSessionInfo = new WeakSet<CursorAcpServer>();
 
   // Cross-run memos
   const sessionIdMap = new Map<string, string>(); // runId → cursor sessionId
@@ -503,7 +512,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     // Only this CLI generation has `agent sessions delete`. An older one would
     // read those words as a prompt.
     const vendor = (initResult?.agentCapabilities as { _meta?: Record<string, unknown> } | undefined)?._meta;
-    if (vendor && Object.keys(vendor).some((key) => key.startsWith("x.ai/"))) deletesSessions.add(server);
+    if (vendor && Object.keys(vendor).some((key) => key.startsWith("x.ai/"))) grokServers.add(server);
 
     const authMethods = initResult?.authMethods as Array<{ id: string }> | undefined;
     if (authMethods && authMethods.length > 0) {
@@ -1080,6 +1089,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       case "current_mode_update":
       case "config_option_update":
       case "user_message_chunk":
+      case "usage_update":
         break;
 
       default:
@@ -1396,8 +1406,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
 
   /**
    * Reconstruct a compact transcript of a source run from mains' stored data —
-   * the original goal plus the assistant's persisted messages. Used to seed a
-   * forked session, since cursor-agent has no native server-side fork.
+   * the original goal plus the assistant's persisted messages. Used for old
+   * CLI builds and forks saved before the source had a native session.
    */
   async function buildSourceTranscript(sourceRunId: string, frozen: boolean): Promise<string | null> {
     try {
@@ -1438,17 +1448,18 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
   }
 
   async function buildForkPrompt(request: WorkRunForkRequest): Promise<string> {
-    // A fork is a fresh Cursor session, so the mode/space delta must ride this
-    // prompt too — the replayed transcript alone doesn't carry it.
-    const modePrefix = request.extraInstructions
-      ? `<mode_instructions>\n${request.extraInstructions}\n</mode_instructions>\n\n`
-      : "";
     const frozen = request.sourceRunId === request.runId;
     const transcript = await buildSourceTranscript(request.sourceRunId, frozen);
     if (frozen && !transcript) throw new Error("The saved Cursor fork history is unavailable.");
+    return formatForkPrompt(request, transcript);
+  }
+
+  function formatForkPrompt(request: WorkRunForkRequest, transcript?: string | null): string {
+    const modePrefix = request.extraInstructions
+      ? `<mode_instructions>\n${request.extraInstructions}\n</mode_instructions>\n\n`
+      : "";
     const preamble = modePrefix + (transcript
-      ? "This run was forked from a previous Cursor conversation. Cursor has no native " +
-        "session fork, so the prior context is replayed below for continuity.\n\n" +
+      ? "This run was forked from a previous Cursor conversation. Here is the saved context for continuity.\n\n" +
         `${transcript}\n\n---\n\n`
       : "");
 
@@ -1468,6 +1479,34 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       }
     }
     return prompt;
+  }
+
+  async function nativeForkParams({ runId, sourceRunId, execution }: Pick<WorkRunForkRequest, "runId" | "sourceRunId" | "execution">): Promise<CursorForkParams | null> {
+    // An existing branch without a native ID must use its frozen Mains snapshot.
+    if (runId === sourceRunId) return null;
+    const source = await runsRepo.findRunById(sourceRunId);
+    if (!source?.sessionId) return null;
+    const sourceCwd = execution.workspaceId === null && (source.mode === "work" || source.mode === "chat")
+      ? managedRunDir(sourceRunId, source.mode)
+      : execution.cwd;
+    return { sourceSessionId: source.sessionId, sourceCwd, newCwd: execution.cwd };
+  }
+
+  async function forkNativeSession(server: CursorAcpServer, params: CursorForkParams): Promise<string | null> {
+    let result: unknown;
+    try {
+      result = await server.sendRequest("_x.ai/session/fork", params, 30_000, lifecycle.signal(server));
+    } catch (error) {
+      if (!(error instanceof CursorAcpError) || error.code !== -32601) throw error;
+      lifecycle.check(server);
+      return null;
+    }
+    lifecycle.check(server);
+    const { newSessionId } = (result ?? {}) as { newSessionId?: unknown };
+    if (typeof newSessionId !== "string" || !newSessionId.trim() || newSessionId === params.sourceSessionId) {
+      throw new Error("Grok Build did not return an independent forked session.");
+    }
+    return newSessionId;
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -1714,10 +1753,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       });
     },
 
-    // Cursor has no native session/fork. Defer session/new until the user
-    // writes, then replay the branch's frozen snapshot, even after a restart.
-    async forkIdleSession() {
-      return { sessionId: null };
+    async forkIdleSession(request) {
+      const params = await nativeForkParams(request);
+      // The native copy is saved on disk. The first turn loads it with its own MCP bridge.
+      return { sessionId: params ? await forkNativeSession(await lifecycle.ensure(), params) : null };
     },
 
     async resumeSession(request: WorkRunContinueRequest): Promise<AcquiredSession> {
@@ -1815,14 +1854,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     async forkSession(request: WorkRunForkRequest): Promise<AcquiredSession> {
       const { runId, sourceRunId } = request;
       const resolvedModel = request.model || config.defaultModel || undefined;
-      const prompt = await buildForkPrompt(request);
-
-      // Cursor ACP has no native fork (`session/fork` is unsupported), so we
-      // create a fresh session and seed it with the source run's transcript.
-      // The original session is never touched — no cross-run contamination.
-      logInfo(
-        `Forking run ${sourceRunId} → ${runId} (seeded new session; cursor has no native fork)`,
-      );
+      const params = await nativeForkParams(request);
+      const fallbackPrompt = params ? undefined : await buildForkPrompt(request);
 
       const mainsCtx: MainsToolContext = {
         workspaceId: request.execution.workspaceId,
@@ -1830,12 +1863,18 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         runId,
       };
       return acquireCursorSession(mainsCtx, request.mode, async (mainsMcp, server, owner) => {
+        const nativeId = params ? await forkNativeSession(server, params) : null;
+        owner.assertActive();
+        const prompt = nativeId ? formatForkPrompt(request) : fallbackPrompt ?? await buildForkPrompt(request);
+        owner.assertActive();
+        logInfo(`Forking run ${sourceRunId} → ${runId} (${nativeId ? "native fork" : "saved transcript"})`);
 
-        const sessionResult = (await server.sendRequest("session/new", {
+        const sessionResult = (await server.sendRequest(nativeId ? "session/load" : "session/new", {
           cwd: request.execution.cwd,
           mcpServers: mainsMcp ? [mainsMcp.mcpConfig] : [],
+          ...(nativeId && { sessionId: nativeId }),
         })) as Record<string, unknown>;
-        const sessionId = sessionResult?.sessionId as string | undefined;
+        const sessionId = nativeId ?? (sessionResult?.sessionId as string | undefined);
         if (!sessionId) {
           throw new Error("Cursor did not return a sessionId from session/new");
         }
@@ -1910,11 +1949,22 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
         execution.cancel(); sendCancel();
       };
       const emitQueued: WorkRunEventHandler = (event) => execution.project(() => onEvent(event));
+      const isGrok = grokServers.has(server);
+      const contextUsage = trackCursorContextUsage(cs.sessionId, isGrok, (event) => { void emitQueued(event); });
+      const refreshContext = async (usageSignal: AbortSignal) => {
+        if (!isGrok || noSessionInfo.has(server) || usageSignal.aborted) return;
+        try {
+          await contextUsage.refresh(() => server.sendRequest("_x.ai/session/info", { sessionId: cs.sessionId }, 1_500, usageSignal), usageSignal);
+        } catch (error) {
+          if (error instanceof CursorAcpError && error.code === -32601) noSessionInfo.add(server);
+        }
+      };
       const toolCalls = new Set<string>();
       try {
         execution = cs.owner.begin(cs.sessionId, {
           ownsToolCall: (id) => toolCalls.has(id),
           onNotification(method, params) {
+            if (method === "session/update") contextUsage.observe(params);
             if (method === "cursor/generate_image") {
               void execution.project(async () => {
                 const event = await captureCursorImage(cs.runId, cs.cwd, params);
@@ -1949,8 +1999,22 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       if (signal.aborted) onAbort();
 
       let outcome!: DriverOutcome;
+      const stopPolling = new AbortController();
+      let contextPoll: ReturnType<typeof setInterval> | undefined;
       try {
         cs.mcpServer.setEventHandler(emitQueued);
+        if (isGrok && !noSessionInfo.has(server)) {
+          const pollSignal = AbortSignal.any([execution.signal, stopPolling.signal]);
+          let polling = false;
+          const poll = () => {
+            if (polling) return;
+            polling = true;
+            void refreshContext(pollSignal).finally(() => { polling = false; });
+          };
+          poll();
+          // Some Grok builds only include the streamed context count on occasional updates.
+          contextPoll = setInterval(poll, 5_000);
+        }
         try {
           const promptResult = (await execution.run(() => server.sendRequest(
             "session/prompt",
@@ -1969,6 +2033,9 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
             sendCancel();
           }
         }
+        clearInterval(contextPoll);
+        stopPolling.abort();
+        if (execution.running) await refreshContext(execution.signal);
         await execution.drain();
         cs.mcpServer.setEventHandler(null);
 
@@ -1998,6 +2065,8 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           });
         }
       } finally {
+        clearInterval(contextPoll);
+        stopPolling.abort();
         try {
           try { await execution.drain(); }
           finally {
@@ -2323,7 +2392,7 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
       } finally {
         try { await lifecycle.release(server); }
         finally {
-          if (sessionId && deletesSessions.has(server)) {
+          if (sessionId && grokServers.has(server)) {
             await deleteTextSession(sessionId);
             // The CLI keeps the prompt in a folder named after the session's cwd, which only this call used.
             fs.rmSync(path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), "sessions", encodeURIComponent(cwd)),

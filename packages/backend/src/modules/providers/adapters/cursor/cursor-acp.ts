@@ -23,6 +23,12 @@ interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
+export class CursorAcpError extends Error {
+  constructor(message: string, readonly code: number) {
+    super(`${message} (code: ${code})`);
+  }
+}
+
 function isServerRequest(msg: unknown): msg is JsonRpcRequest {
   return typeof msg === "object" && msg !== null && "method" in msg && "id" in msg;
 }
@@ -204,7 +210,7 @@ export class CursorAcpServer {
     }
 
     if (isResponse(parsed)) {
-      this.settle(record, parsed.id, parsed.error ? new Error(`${parsed.error.message} (code: ${parsed.error.code})`) : undefined, parsed.result);
+      this.settle(record, parsed.id, parsed.error ? new CursorAcpError(parsed.error.message, parsed.error.code) : undefined, parsed.result);
     } else if (isServerRequest(parsed)) {
       this.serverRequestHandler?.(parsed.id, parsed.method, parsed.params);
     } else if (isServerNotification(parsed)) {
