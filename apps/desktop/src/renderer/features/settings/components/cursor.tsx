@@ -4,12 +4,14 @@ import {
   ProviderAccountSection,
   ProviderCliSection,
   ProviderSettingsLayout,
+  ProviderUsageSection,
+  buildProviderUsageRows,
   useProviderSettings,
 } from "./provider-settings-shared";
 import type { CursorAdapterConfig } from "../../../../shared/adapter.types";
 import { PROVIDER_IDS } from "../../../../shared/provider-ids";
 import { getProviderVariant } from "@/lib/provider-variants";
-import { useGetProviderAccountInfoQuery } from "@/lib/redux/api/providersApi";
+import { useGetProviderAccountInfoQuery, useGetProviderRateLimitsQuery } from "@/lib/redux/api/providersApi";
 
 export default function CursorSettings() {
   const { provider, isLoading, error } =
@@ -19,6 +21,12 @@ export default function CursorSettings() {
     useGetProviderAccountInfoQuery(PROVIDER_IDS.cursor);
   const account = accountInfo?.account;
   const cli = accountInfo?.cli;
+  const usage = useGetProviderRateLimitsQuery(PROVIDER_IDS.cursor, {
+    skip: !provider?.isEnabled || isLoadingAccount,
+    refetchOnMountOrArgChange: 30,
+    pollingInterval: 60_000,
+    skipPollingIfUnfocused: true,
+  });
 
   return (
     <ProviderSettingsLayout
@@ -61,6 +69,14 @@ export default function CursorSettings() {
           </SettingsRow>
         )}
       </ProviderCliSection>
+      {provider?.isEnabled && !isLoadingAccount && (
+        <ProviderUsageSection
+          isLoading={usage.isLoading}
+          rows={buildProviderUsageRows(usage.currentData)}
+          readout="percentLeft"
+          notice={usage.isError ? "Couldn’t load Cursor usage limits." : undefined}
+        />
+      )}
     </ProviderSettingsLayout>
   );
 }

@@ -1,6 +1,7 @@
 import { CursorAcpServer } from "./cursor-acp";
 import { captureCursorImage } from "./cursor-images";
 import { createCursorLifecycle, CursorCanceledError, type CursorRunOwner, type CursorPromptOwner } from "./cursor-lifecycle";
+import { readCursorUsage } from "./cursor-usage";
 import { providerProcessPath, providerLoginCommand } from "../../providers.utils";
 // ─────────────────────────────────────────────────────────────
 // Cursor ProviderDriver
@@ -34,6 +35,7 @@ import { CHANNELS } from "@mains/contracts/channels";
 import { PROVIDER_IDS } from "@mains/contracts/provider-ids";
 import { emit } from "../../../../ipc-kit";
 import { getBackendRuntime } from "../../../../runtime/backend-runtime";
+import { createAsyncResourceLifecycle } from "../../../../runtime/async-resource-lifecycle";
 import { findCursorBinaryPath } from "../../providers.utils";
 import type {
   AcquiredSession,
@@ -44,6 +46,7 @@ import type {
   DriverOutcome,
   ModelInfo,
   ProviderDriver,
+  RateLimitInfo,
   WorkRunContinueRequest,
   WorkRunEvent,
   WorkRunEventHandler,
@@ -416,6 +419,16 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
   // `available_commands_update` notification (not in the session/new response).
   const commandCacheByCwd = new Map<string, CommandInfo[]>();
   let catalogGeneration = 0;
+
+  const quota = createAsyncResourceLifecycle<RateLimitInfo | null>({
+    ttlMs: 90_000,
+    retryMs: 1_000,
+    async load(_key, { signal }) {
+      const binary = config.binary || findCursorBinaryPath();
+      if (!binary) return null;
+      return readCursorUsage(binary, { ...process.env, ...buildAcpEnv(binary) }, signal);
+    },
+  });
 
   function findCursorBinary(): string {
     if (config.binary) return config.binary;
@@ -2045,10 +2058,12 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
     invalidateCatalogs() {
       catalogGeneration++;
       commandCacheByCwd.clear();
+      quota.invalidate();
       // Effort/fast capabilities are model metadata, independent of the account.
     },
 
     async shutdown(): Promise<void> {
+      quota.dispose();
       await lifecycle.shutdown();
       sessionIdMap.clear();
 
@@ -2210,6 +2225,10 @@ export function createCursorDriver(config: CursorAdapterConfig): ProviderDriver 
           }
         }
       }
+    },
+
+    async getRateLimits(): Promise<RateLimitInfo | null> {
+      return (await quota.read()).value;
     },
 
     async getAccountInfo(): Promise<AccountInfo> {

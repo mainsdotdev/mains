@@ -92,6 +92,33 @@ describe("Cursor ACP transcript", () => {
     vi.restoreAllMocks(); vi.clearAllMocks();
   });
 
+  it.each([
+    ["weekly", "Weekly usage limit"],
+    ["monthly", "Monthly usage limit"],
+  ])("reads and shares the %s account quota without opening an ACP session", async (period, label) => {
+    const resetsAt = "2027-01-04T11:30:00Z";
+    const adapter = createWorkRunAdapter(driver);
+    const first = adapter.getRateLimits!();
+    const second = adapter.getRateLimits!();
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    fixture.stdout.write(JSON.stringify({ status: "ok", period, usedPercent: 42.5, resetsAt }));
+    fixture.emit("close", 0, null);
+
+    const expected = { limitId: "cursor", primary: { label, usedPercent: 42.5, resetsAt: Date.parse(resetsAt) / 1000 } };
+    await expect(Promise.all([first, second])).resolves.toEqual([expected, expected]);
+    await expect(adapter.getRateLimits!()).resolves.toEqual(expected);
+    expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("/fixture/agent", ["usage", "--json"], expect.any(Object));
+    expect(fixture.calls).toEqual([]);
+  });
+
+  it("returns no quota for a CLI that only supports the interactive usage command", async () => {
+    const limit = driver.getRateLimits!();
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    fixture.stderr.write("Error: `grok usage` can’t show your plan’s usage here yet. Run /usage inside grok instead.");
+    fixture.emit("close", 1, null);
+    await expect(limit).resolves.toBeNull();
+  });
+
   it("replays the frozen Cursor snapshot only when the first user message arrives", async () => {
     const { runsRepo } = await import("../../../runs/runs.repo");
     const branch = { sessionId: null } as NonNullable<Awaited<ReturnType<typeof runsRepo.findRunById>>>;

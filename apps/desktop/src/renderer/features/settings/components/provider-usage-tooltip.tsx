@@ -12,6 +12,7 @@ import { buildAntigravityUsageRows } from "../lib/antigravity-usage";
 import { buildClaudeUsageRows } from "../lib/claude-usage";
 import { buildCodexUsageRows } from "../lib/codex-usage";
 import {
+  buildProviderUsageRows,
   formatResetDate,
   formatUsageRemaining,
   type ProviderUsageRow,
@@ -41,9 +42,7 @@ export function ProviderUsageContent({
         ? buildCodexUsageRows(data)
         : providerId === PROVIDER_IDS.claude
           ? buildClaudeUsageRows(data)
-          : [data?.primary, data?.secondary].flatMap((window) =>
-              window ? [{ ...window, label: window.label ?? "Usage limit" }] : [],
-            );
+          : buildProviderUsageRows(data);
   const validRows = rows.filter((row) => row.usedPercent === null || Number.isFinite(row.usedPercent));
 
   return (

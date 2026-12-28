@@ -31,6 +31,7 @@ const spaces: Space[] = [
     icon: "icon:claude",
   },
   { id: "codex-space", name: "Codex", providerId: "codex", icon: "icon:codex" },
+  { id: "cursor-space", name: "Cursor", providerId: "cursor", icon: "icon:cursor" },
   {
     id: "copilot-space",
     name: "Copilot",
@@ -234,6 +235,20 @@ describe("space usage hover cards", () => {
     expect(card.getByText("Weekly usage limit")).toBeTruthy();
     expect(card.getByText("70% left")).toBeTruthy();
     expect(card.getByText("85% left")).toBeTruthy();
+  });
+
+  it("shows Cursor’s remaining plan quota and reset time", async () => {
+    mocks.invoke.mockResolvedValue({ success: true, data: {
+      primary: { label: "Weekly usage limit", usedPercent: 42.5, resetsAt: 1900000000 },
+    } });
+    renderSelector();
+    await hover("Cursor");
+
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.providers.getRateLimits, ["cursor"]);
+    const card = within(screen.getByRole("tooltip"));
+    expect(card.getByText(`${(57.5).toLocaleString()}% left`)).toBeTruthy();
+    expect(card.getByText(/^Resets /)).toBeTruthy();
+    expect(card.getByRole("progressbar", { name: "Weekly usage limit" }).getAttribute("aria-valuenow")).toBe("57.5");
   });
 
   it("polls only summaries on hover and renders finite and unlimited Codex spending", async () => {

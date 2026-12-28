@@ -17,7 +17,7 @@ import {
 import type { AccountInfo } from "@/lib/redux/api/providersApi";
 import { getProviderVariantById, type ProviderVariant, type ProviderVariantDescriptor } from "@/lib/provider-variants";
 import { extractErrorMessage } from "@/lib/extract-error-message";
-import type { TextGenerationConfig } from "../../../../shared/adapter.types";
+import type { RateLimitInfo, TextGenerationConfig } from "../../../../shared/adapter.types";
 import { TextGenerationSection } from "./text-generation-section";
 
 type ProviderData = ReturnType<typeof useGetProviderByIdQuery>["data"];
@@ -342,6 +342,14 @@ export interface ProviderUsageRow {
   resetsAt?: number;
   used?: number;
   total?: number;
+}
+
+export function buildProviderUsageRows(usage: RateLimitInfo | null | undefined): ProviderUsageRow[] {
+  return [usage?.primary, usage?.secondary].flatMap((window) =>
+    window && Number.isFinite(window.usedPercent)
+      ? [{ ...window, label: window.label ?? "Usage limit", percentDigits: 1 as const }]
+      : [],
+  );
 }
 
 export interface ProviderUsageSummary {
