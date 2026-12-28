@@ -933,8 +933,9 @@ Use a dedicated simulator
 
 ## Source layout
 
-The native demo uses a sanitized snapshot with the native model and provider
-catalogue applied. Regenerate or verify the bundled fixture from `apps/ios`.
+The native demo uses the sanitized seed at `scripts/fixtures/demo-snapshot.json`
+with the native model and provider catalogue applied. Regenerate or verify the
+bundled fixture from `apps/ios`.
 
 ```sh
 node scripts/sync-demo.mjs

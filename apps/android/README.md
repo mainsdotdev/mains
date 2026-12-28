@@ -1,6 +1,6 @@
 # Mains for Android
 
-A native Kotlin client for a paired Mains computer. It uses Jetpack Compose and Material 3, supports English and Turkish, and follows the system light or dark theme. The Expo client stays in `apps/mobile`.
+A native Kotlin client for a paired Mains computer. It uses Jetpack Compose and Material 3, supports English and Turkish, and follows the system light or dark theme.
 
 Pair using a QR code or a pasted link, or try the local demo. Home shows a time-based greeting, up to three managed cards when available and a composer. Opening a card lets you review and add its text to a draft. Choose Chat, Work or Code, then a provider and optional model. Code requires an available local workspace. Work and Chat can use an optional project.
 
@@ -222,7 +222,7 @@ Start an emulator from Device Manager or connect a development phone. With one t
 adb shell am start -n dev.mains.android.dev/dev.mains.android.MainActivity
 ```
 
-**Mains Dev** installs as `dev.mains.android.dev`. The unsigned release configuration uses the provisional ID `dev.mains.android`. Confirm the publishing identity and signing history before any Play rollout. The existing Expo package uses `dev.mains.mobile`.
+**Mains Dev** installs as `dev.mains.android.dev`. The unsigned release configuration uses the provisional ID `dev.mains.android`. The previous Android client used `dev.mains.mobile`. Confirm the publishing identity and signing history before any Play rollout.
 
 ## Pairing
 
@@ -314,5 +314,5 @@ MAINS_ANDROID_FIXTURE=1 MAINS_IOS_ATLAS_FIXTURE=1 ./gradlew :app:testDebugUnitTe
 
 - `app/src/main/java/dev/mains/android/core` owns pairing, encrypted storage, the WebSocket transport, command payloads, chat state, transcript reconciliation and the local demo.
 - `MainsViewModel` owns the paired computer or demo session. The Compose lifecycle starts and pauses the connection.
-- `ui` owns Compose screens and platform interactions. Resources include translations, themes, a vector mark from `apps/mobile` and icons adapted from the iOS registry.
+- `ui` owns Compose screens and platform interactions. Resources include translations, themes, the Mains vector mark and icons adapted from the iOS registry.
 - `app/src/test` covers pairing validation, Atlas, search and saved results, project drafts, moving and deleting chats, receipt recovery, settings and permissions, queued edits, ordering and recovery, targets, command identity, handoff, Codex goals, context selection and editing, forks, history, streaming, reconnection, tool permissions, form validation, question and plan decisions, delivery checks, math, Markdown, tool ordering, attachment limits and the optional contract fixtures.

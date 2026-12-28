@@ -866,7 +866,7 @@ struct RoundControl: View {
     }
 }
 
-/// Matches mobile's SidebarIcon: two leading-aligned strokes on a 24-unit grid.
+/// Two leading-aligned strokes on a 24-unit grid.
 struct SidebarIcon: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload
@@ -907,7 +907,7 @@ struct SidebarControl: View {
     }
 }
 
-/// Uses the same vector registry and stored icon tokens as desktop and Expo.
+/// Uses the desktop vector registry and stored icon tokens.
 struct RegistryIcon: View {
     #if DEBUG && targetEnvironment(simulator)
     @ObserveHotReload private var hotReload

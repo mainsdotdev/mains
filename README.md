@@ -140,13 +140,11 @@ authentication. [Standalone server guide](apps/server/README.md)
 | `apps/server` | Standalone Node backend, browser UI packaging, and `mains` CLI |
 | `apps/ios` | The native iPhone app (SwiftUI, iOS 26+) |
 | [`apps/android`](apps/android/README.md) | Native Android client in development (Kotlin, Jetpack Compose, Android 10+) |
-| `apps/mobile` | Expo client for iOS and Android |
 | `apps/bridge` | The Bridge hub for encrypted sync (Cloudflare Worker and SQLite Durable Objects) |
 | `apps/shares` | Conversation sharing service and browser viewer |
 | `apps/webhooks` | Webhook relay for Pulse, Mate routines, and Playbooks |
 | `packages/backend` | Shared database, domain services, agent runtimes, and transport |
 | `packages/contracts` | Shared IPC channels, WebSocket protocol, provider IDs, and modes |
-| `packages/icons` | Shared space and project icons for desktop and iPhone |
 
 Run npm commands from the directory of the app or package you are working on.
 The backend and contracts use `file:` dependencies, so apps pick up changes

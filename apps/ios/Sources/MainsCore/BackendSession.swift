@@ -2311,9 +2311,8 @@ public final class BackendSession {
         return result
     }
     private static func contextRead(_ candidate: any BackendTransport, _ channel: String, _ args: [JSONValue]) async -> Result<JSONValue, Error> {
-        // Discovery may start Codex and read its installed-plugin catalogue.
-        // Use the same deadline as the React Native transport, not the short
-        // ordinary-read default; no mutation/retry deadline changes here.
+        // Discovery gets 30 seconds because it may start Codex and read its
+        // installed-plugin catalogue.
         do { return .success(try await candidate.invoke(channel, args: args, timeout: 30)) } catch { return .failure(error) }
     }
 
